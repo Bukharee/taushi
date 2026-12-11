@@ -107,6 +107,7 @@ static char crop_right[8] = "0";
 static char crop_top[8] = "0";
 static char crop_bottom[8] = "0";
 static float scale_value = 100.0f;
+static float text_size_value = 48.0f;
 static float rotation_value = 0.0f;
 static float opacity_value = 100.0f;
 static float volume_value = 80.0f;
@@ -421,7 +422,7 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
         "#00A355", t->text, TA_UI_TEXT_LEFT);
       prop_label(ctx, ui, x, y + 158, w, "Size");
       ta_ui_slider(ctx, ui, ta_rect(x, y + 174, w, 28), "Size",
-        &scale_value, 12.0f, 160.0f, "px", 0);
+        &text_size_value, 12.0f, 160.0f, "px", 0);
       y += 210;
     }
     y = section_bar(ctx, ui, x, y, w, "Appearance", &show_appearance, 0);
