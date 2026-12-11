@@ -90,8 +90,12 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (!ctx || !ui || !ui->theme || !title) { return 0; }
   t = ui->theme;
   if (!id) { id = ta_get_id(ctx, title, (int) strlen(title)); }
-  ta_update_control(ctx, id, rect, 0);
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
+  if (ctx->focus == id && t->focus_width > 0) {
+    ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
+      (float) (t->radius_xs + t->focus_width), t->focus_ring);
+  }
   if (hover) {
     ta_ui_round_rect(ctx, tui_inset(rect, 1), (float) t->radius_xs,
       t->surface_hover);
@@ -108,7 +112,12 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_icon(ctx, ui, (open && *open) ? TA_UI_ICON_CHEVRON_DOWN
       : TA_UI_ICON_CHEVRON_RIGHT, ir, t->text_muted);
   }
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hover && open) {
+  if (open &&
+      (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+         ctx->mouse_pressed_id == id && hover) ||
+       (ctx->focus == id &&
+         ((ctx->key_released & TA_KEY_SPACE) ||
+          (ctx->key_pressed & TA_KEY_RETURN))))) {
     *open = !*open;
     changed = 1;
   }
