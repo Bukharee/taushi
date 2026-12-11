@@ -54,6 +54,12 @@ int main(void) {
   assert(strlen(ctx->input_text) == TA_INPUT_TEXT_CAPACITY - 1);
   assert(ta_utf8_validate(ctx->input_text, strlen(ctx->input_text)));
 
+  ctx->key_pressed = 0;
+  ctx->key_down = 0;
+  ta_input_keydown(ctx, TA_KEY_COPY);
+  assert((ctx->key_pressed & TA_KEY_COPY) != 0);
+  assert((ctx->key_down & TA_KEY_COPY) == 0);
+
   printf("input text ok: capacity=%d\n", TA_INPUT_TEXT_CAPACITY);
   return 0;
 }

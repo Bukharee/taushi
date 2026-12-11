@@ -508,7 +508,10 @@ void ta_input_scroll(ta_Context *ctx, int x, int y) {
 
 void ta_input_keydown(ta_Context *ctx, int key) {
   ctx->key_pressed |= key;
-  ctx->key_down |= key;
+  if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
+      TA_KEY_PASTE))) {
+    ctx->key_down |= key;
+  }
 }
 
 
