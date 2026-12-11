@@ -8,32 +8,47 @@
 #include "taushi_ui_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
-int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
-  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags)
+static void text_input_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  ta_Id id, int flags)
 {
-  const ta_UiTheme *t;
-  ta_Color fill, border;
-  int focus, hover;
-  int res;
-  int textbox_options;
-  if (!ctx || !ui || !ui->theme || !buffer || capacity <= 0) { return 0; }
-  t = ui->theme;
-  focus = ctx->focus == id;
-  hover = ctx->hover == id;
+  const ta_UiTheme *t = ui->theme;
+  int focus = ctx->focus == id;
+  int hover = ctx->hover == id;
+  ta_Color fill = hover ? t->input_hover : t->input;
+  ta_Color border = (flags & TA_UI_PLAIN)
+    ? tui_with_alpha(t->border, 0) : t->border;
   /* Focus is a ring around the field, not a tinted fill. A tinted field
   ** changes the perceived value area and reads as selection, not focus. */
-  fill = hover ? t->input_hover : t->input;
-  border = (flags & TA_UI_PLAIN) ? tui_with_alpha(t->border, 0) : t->border;
   if (focus && t->focus_width > 0) {
     ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
       (float) (t->radius_md + t->focus_width), t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
-  textbox_options = TA_OPT_NOFRAME |
-    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : 0) |
+}
+
+static int textbox_options_for_flags(int flags)
+{
+  return TA_OPT_NOFRAME |
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE) |
     ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0);
+}
+
+int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags)
+{
+  const ta_UiTheme *t;
+  int res;
+  int textbox_options;
+  if (!ctx || !ui || !ui->theme || !buffer || capacity <= 0) { return 0; }
+  t = ui->theme;
+  ta_update_control(ctx, id, rect,
+    TA_OPT_HOLDFOCUS |
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
+  text_input_frame(ctx, ui, rect, id, flags);
+  textbox_options = textbox_options_for_flags(flags);
   res = ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
     ta_Rect pr = tui_inset(rect, t->pad_x);
@@ -42,6 +57,146 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   return res;
 }
+
+int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, float minimum, float maximum, float step, int precision,
+  char *buffer, int capacity, ta_Id id, int flags)
+{
+  int interactive;
+  int focus_before;
+  int focus;
+  int gained_focus;
+  int textbox_was_active;
+  int increment_changed = 0;
+  int res = 0;
+  int textbox_options;
+  int event_index;
+  char *end;
+  double parsed;
+  if (!ctx || !ui || !ui->theme || !value || !buffer || capacity <= 0) {
+    return 0;
+  }
+  interactive = !(flags & TA_UI_DISABLED);
+  focus_before = ctx->focus == id;
+  textbox_was_active = ctx->textbox.id == id;
+  ta_update_control(ctx, id, rect, TA_OPT_HOLDFOCUS |
+    (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT));
+  focus = ctx->focus == id;
+  gained_focus = focus && (!focus_before || !textbox_was_active);
+
+  /* Format the model value when this field is not the active editor. */
+  if (!focus || gained_focus) {
+    snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+  }
+
+  if (focus && interactive) {
+    float delta = step != 0.0f ? step : 1.0f;
+    for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
+      ta_EditEvent *event = &ctx->edit_events[event_index];
+      if (event->command == TA_EDIT_INCREMENT) {
+        *value += (event->flags & TA_EDIT_FLAG_SHIFT) ? delta * 10.0f : delta;
+        event->command = 0;
+        increment_changed = 1;
+      } else if (event->command == TA_EDIT_DECREMENT) {
+        *value -= (event->flags & TA_EDIT_FLAG_SHIFT) ? delta * 10.0f : delta;
+        event->command = 0;
+        increment_changed = 1;
+      }
+    }
+    if (increment_changed) {
+      if (*value < minimum) { *value = minimum; }
+      if (*value > maximum) { *value = maximum; }
+      snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+      if (ctx->textbox.id == id) {
+        ctx->textbox.cursor = (uint32_t) strlen(buffer);
+        ctx->textbox.anchor = ctx->textbox.cursor;
+      }
+      res |= TA_RES_CHANGE;
+    }
+  }
+
+  text_input_frame(ctx, ui, rect, id, flags);
+  textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC |
+    (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+  res |= ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
+
+  if (gained_focus && ctx->focus == id) {
+    ctx->textbox.anchor = 0;
+    ctx->textbox.cursor = (uint32_t) strlen(buffer);
+  }
+
+  if (focus && interactive) {
+    parsed = strtod(buffer, &end);
+    if (end != buffer && *end == '\0') {
+      float clamped = (float) parsed;
+      if (clamped < minimum) { clamped = minimum; }
+      if (clamped > maximum) { clamped = maximum; }
+      if (clamped != *value) {
+        *value = clamped;
+        res |= TA_RES_CHANGE;
+      }
+    }
+  }
+
+  /* Commit on Enter/blur. Invalid intermediate text reverts to the model. */
+  if ((focus_before || gained_focus) && ctx->focus != id) {
+    if (*value < minimum) { *value = minimum; }
+    if (*value > maximum) { *value = maximum; }
+    snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+  }
+  return res;
+}
+
+
+int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, int *selected, int value)
+{
+  const ta_UiTheme *t;
+  ta_Id id;
+  int hover;
+  int res = 0;
+  int size = 14;
+  ta_Rect circle;
+  if (!ctx || !ui || !ui->theme || !selected) { return 0; }
+  t = ui->theme;
+  ta_push_id(ctx, &selected, (int) sizeof(selected));
+  id = ta_get_id(ctx, &value, (int) sizeof(value));
+  ta_pop_id(ctx);
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
+  hover = ctx->hover == id;
+  if (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+        ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+      (ctx->focus == id && (ctx->key_released & TA_KEY_SPACE))) {
+    if (*selected != value) {
+      *selected = value;
+      res |= TA_RES_CHANGE;
+    }
+  }
+  ta_ui_frame(ctx, ui, rect,
+    hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
+    (float) t->radius_md, 0);
+  if (label) {
+    ta_Rect lr = tui_inset(rect, t->pad_x);
+    lr.w -= 20;
+    ta_ui_label(ctx, ui, ui->fonts.label, lr, label, t->text_muted,
+      TA_UI_TEXT_LEFT);
+  }
+  circle = ta_rect(rect.x + rect.w - t->pad_x - size,
+    rect.y + (rect.h - size) / 2, size, size);
+  if (ctx->focus == id && t->focus_width > 0) {
+    ta_ui_round_rect(ctx, tui_expand(circle, t->focus_width + 2),
+      (float) (size / 2 + t->focus_width + 2), t->focus_ring);
+  }
+  ta_ui_frame(ctx, ui, circle,
+    *selected == value ? t->brand : tui_with_alpha(t->surface, 0),
+    t->border_strong, (float) (size / 2), t->border_width);
+  if (*selected == value) {
+    ta_Rect dot = tui_inset(circle, 4);
+    ta_ui_round_rect(ctx, dot, (float) (dot.w / 2), t->brand_text);
+  }
+  return res;
+}
+
 
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
