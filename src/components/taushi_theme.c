@@ -130,7 +130,8 @@ static void theme_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
   if (shadow) { draw_shadow(ctx, t, rect, (float) radius); }
 
   if (focus && t->focus_width > 0) {
-    ta_ui_focus_outline(ctx, rect, t->focus_width, t->focus_ring);
+    ta_ui_focus_outline(ctx, rect, (float) radius, t->focus_width,
+      t->focus_ring);
   }
 
   if (border_width > 0 && border.a > 0) {

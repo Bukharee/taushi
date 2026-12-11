@@ -22,7 +22,8 @@ static void text_input_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   /* Focus is a ring around the field, not a tinted fill. A tinted field
   ** changes the perceived value area and reads as selection, not focus. */
   if (focus && t->focus_width > 0) {
-    ta_ui_focus_outline(ctx, rect, t->focus_width, t->focus_ring);
+    ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
+      t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
@@ -455,7 +456,8 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   pct = max > min ? (*value - min) / (max - min) : 0.0f;
   pct = tui_clampf(pct, 0.0f, 1.0f);
   if (focus && t->focus_width > 0) {
-    ta_ui_focus_outline(ctx, rect, t->focus_width, t->focus_ring);
+    ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
+      t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect,
     hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
@@ -529,8 +531,8 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   box = ta_rect(rect.x + rect.w - t->pad_x - size,
     rect.y + (rect.h - size) / 2, size, size);
   if (ctx->focus == id && t->focus_width > 0) {
-    ta_ui_focus_outline(ctx, tui_expand(box, 2), t->focus_width,
-      t->focus_ring);
+    ta_ui_focus_outline(ctx, tui_expand(box, 2),
+      (float) (t->radius_xs + 2), t->focus_width, t->focus_ring);
   }
   ta_ui_frame(ctx, ui, box,
     *checked ? t->brand : tui_with_alpha(t->surface, 0), t->border_strong,

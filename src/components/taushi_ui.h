@@ -110,8 +110,8 @@ void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);
 /* Focus rings are outlines, not a filled rect behind the control. A filled
 ** ring under a translucent field tints the whole value surface. */
-void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, int thickness,
-  ta_Color color);
+void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, float radius,
+  int thickness, ta_Color color);
 void ta_ui_circle_ring(ta_Context *ctx, ta_Rect rect, int thickness,
   ta_Color color);
 void ta_ui_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

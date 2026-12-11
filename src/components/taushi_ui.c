@@ -37,18 +37,75 @@ void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   cmd->p0 = radius;
 }
 
-void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, int thickness,
-  ta_Color color)
+static ta_Rect focus_intersect(ta_Rect first, ta_Rect second)
 {
-  if (!ctx || thickness <= 0 || color.a == 0) { return; }
-  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y - thickness,
-    rect.w + thickness * 2, thickness), color);
-  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y + rect.h,
-    rect.w + thickness * 2, thickness), color);
-  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y, thickness, rect.h),
-    color);
-  ta_draw_rect(ctx, ta_rect(rect.x + rect.w, rect.y, thickness, rect.h),
-    color);
+  int x0 = ta_max(first.x, second.x);
+  int y0 = ta_max(first.y, second.y);
+  int x1 = ta_min(first.x + first.w, second.x + second.w);
+  int y1 = ta_min(first.y + first.h, second.y + second.h);
+  return ta_rect(x0, y0, ta_max(0, x1 - x0), ta_max(0, y1 - y0));
+}
+
+void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, float radius,
+  int thickness, ta_Color color)
+{
+  int corner_radius;
+  ta_Rect previous_clip;
+  ta_Rect ring;
+  ta_Rect clip;
+  if (!ctx || rect.w <= 0 || rect.h <= 0 || thickness <= 0 ||
+      color.a == 0) {
+    return;
+  }
+  corner_radius = (int) radius;
+  if (corner_radius < 0) { corner_radius = 0; }
+  if (corner_radius > rect.w / 2) { corner_radius = rect.w / 2; }
+  if (corner_radius > rect.h / 2) { corner_radius = rect.h / 2; }
+
+  /* Straight segments between the rounded corners. */
+  ta_draw_rect(ctx, ta_rect(rect.x + corner_radius, rect.y - thickness,
+    rect.w - corner_radius * 2, thickness), color);
+  ta_draw_rect(ctx, ta_rect(rect.x + corner_radius, rect.y + rect.h,
+    rect.w - corner_radius * 2, thickness), color);
+  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y + corner_radius,
+    thickness, rect.h - corner_radius * 2), color);
+  ta_draw_rect(ctx, ta_rect(rect.x + rect.w, rect.y + corner_radius,
+    thickness, rect.h - corner_radius * 2), color);
+
+  if (corner_radius == 0) { return; }
+  previous_clip = ta_get_clip_rect(ctx);
+  ring = ta_rect(rect.x - thickness, rect.y - thickness,
+    (corner_radius + thickness) * 2,
+    (corner_radius + thickness) * 2);
+  clip = focus_intersect(previous_clip,
+    ta_rect(rect.x - thickness, rect.y - thickness,
+      corner_radius + thickness, corner_radius + thickness));
+  ta_set_clip(ctx, clip);
+  ta_ui_circle_ring(ctx, ring, thickness, color);
+
+  ring.x = rect.x + rect.w - corner_radius * 2 - thickness;
+  clip = focus_intersect(previous_clip,
+    ta_rect(rect.x + rect.w - corner_radius, rect.y - thickness,
+      corner_radius + thickness, corner_radius + thickness));
+  ta_set_clip(ctx, clip);
+  ta_ui_circle_ring(ctx, ring, thickness, color);
+
+  ring.y = rect.y + rect.h - corner_radius * 2 - thickness;
+  clip = focus_intersect(previous_clip,
+    ta_rect(rect.x + rect.w - corner_radius,
+      rect.y + rect.h - corner_radius,
+      corner_radius + thickness, corner_radius + thickness));
+  ta_set_clip(ctx, clip);
+  ta_ui_circle_ring(ctx, ring, thickness, color);
+
+  ring.x = rect.x - thickness;
+  clip = focus_intersect(previous_clip,
+    ta_rect(rect.x - thickness, rect.y + rect.h - corner_radius,
+      corner_radius + thickness, corner_radius + thickness));
+  ta_set_clip(ctx, clip);
+  ta_ui_circle_ring(ctx, ring, thickness, color);
+
+  ta_set_clip(ctx, previous_clip);
 }
 
 void ta_ui_circle_ring(ta_Context *ctx, ta_Rect rect, int thickness,

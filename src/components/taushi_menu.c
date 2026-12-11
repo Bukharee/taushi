@@ -75,7 +75,8 @@ static void menu_draw_opener(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     border = theme->border_strong;
   }
   if (focus && theme->focus_width > 0) {
-    ta_ui_focus_outline(ctx, rect, theme->focus_width, theme->focus_ring);
+    ta_ui_focus_outline(ctx, rect, (float) theme->radius_md,
+      theme->focus_width, theme->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) theme->radius_md,
     theme->border_width);
