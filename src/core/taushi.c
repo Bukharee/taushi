@@ -83,38 +83,42 @@ ta_Vec2 ta_vec2(int x, int y) {
 }
 
 
-ta_Rect ta_rect(int x, int y, int w, int h) {
+ta_Rect ta_rect(int x, int y, int width, int height) {
   ta_Rect result;
-  result.x = x; result.y = y; result.w = w; result.h = h;
+  result.x = x; result.y = y; result.w = width; result.h = height;
   return result;
 }
 
 
-ta_Color ta_color(int r, int g, int b, int a) {
+ta_Color ta_color(int red, int green, int blue, int alpha) {
   ta_Color result;
-  result.r = r; result.g = g; result.b = b; result.a = a;
+  result.r = red; result.g = green; result.b = blue; result.a = alpha;
   return result;
 }
 
 
-static ta_Rect expand_rect(ta_Rect rect, int n) {
-  return ta_rect(rect.x - n, rect.y - n, rect.w + n * 2, rect.h + n * 2);
+static ta_Rect expand_rect(ta_Rect rect, int amount) {
+  return ta_rect(rect.x - amount, rect.y - amount,
+    rect.w + amount * 2, rect.h + amount * 2);
 }
 
 
-static ta_Rect intersect_rects(ta_Rect r1, ta_Rect r2) {
-  int x1 = ta_max(r1.x, r2.x);
-  int y1 = ta_max(r1.y, r2.y);
-  int x2 = ta_min(r1.x + r1.w, r2.x + r2.w);
-  int y2 = ta_min(r1.y + r1.h, r2.y + r2.h);
-  if (x2 < x1) { x2 = x1; }
-  if (y2 < y1) { y2 = y1; }
-  return ta_rect(x1, y1, x2 - x1, y2 - y1);
+static ta_Rect intersect_rects(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x = ta_max(first_rect.x, second_rect.x);
+  int min_y = ta_max(first_rect.y, second_rect.y);
+  int max_x = ta_min(first_rect.x + first_rect.w,
+    second_rect.x + second_rect.w);
+  int max_y = ta_min(first_rect.y + first_rect.h,
+    second_rect.y + second_rect.h);
+  if (max_x < min_x) { max_x = min_x; }
+  if (max_y < min_y) { max_y = min_y; }
+  return ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
 }
 
 
-static int rect_overlaps_vec2(ta_Rect r, ta_Vec2 p) {
-  return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+static int rect_overlaps_vec2(ta_Rect rect, ta_Vec2 position) {
+  return position.x >= rect.x && position.x < rect.x + rect.w &&
+    position.y >= rect.y && position.y < rect.y + rect.h;
 }
 
 
@@ -1069,14 +1073,14 @@ static void textbox_delete(char *buffer, uint32_t *length, uint32_t start,
 
 
 static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
-  uint32_t at, const char *input)
+  uint32_t position, const char *input)
 {
   uint32_t capacity;
   size_t input_length;
   size_t offset = 0;
   size_t added_bytes = 0;
   if (!buffer || buffer_size <= 0 || !input || !input[0]) { return 0; }
-  if (at > *length) { at = *length; }
+  if (position > *length) { position = *length; }
   capacity = (uint32_t) buffer_size - 1;
   if (*length > capacity) { *length = capacity; }
   input_length = strlen(input);
@@ -1088,8 +1092,9 @@ static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
     offset += decoded.size;
   }
   if (added_bytes == 0) { return 0; }
-  memmove(buffer + at + added_bytes, buffer + at, *length - at + 1);
-  memcpy(buffer + at, input, added_bytes);
+  memmove(buffer + position + added_bytes, buffer + position,
+    *length - position + 1);
+  memcpy(buffer + position, input, added_bytes);
   *length += (uint32_t) added_bytes;
   return (uint32_t) added_bytes;
 }
@@ -1141,10 +1146,10 @@ static int textbox_copy_selection(ta_Context *context, const char *buffer,
 }
 
 
-static uint32_t textbox_paste_text(char *buffer, int buffer_size, uint32_t *length,
-  uint32_t at, const char *input)
+static uint32_t textbox_paste_text(char *buffer, int buffer_size,
+  uint32_t *length, uint32_t position, const char *input)
 {
-  return textbox_insert(buffer, buffer_size, length, at, input);
+  return textbox_insert(buffer, buffer_size, length, position, input);
 }
 
 

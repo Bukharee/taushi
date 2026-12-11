@@ -369,7 +369,7 @@ void ta_layout_width(ta_Context *context, int width);
 void ta_layout_height(ta_Context *context, int height);
 void ta_layout_begin_column(ta_Context *context);
 void ta_layout_end_column(ta_Context *context);
-void ta_layout_set_next(ta_Context *context, ta_Rect r, int relative);
+void ta_layout_set_next(ta_Context *context, ta_Rect rect, int relative);
 ta_Rect ta_layout_next(ta_Context *context);
 
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
@@ -379,7 +379,9 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
 
 #define ta_button(context, label)             ta_button_ex(context, label, 0, TA_OPT_ALIGNCENTER)
 #define ta_textbox(context, buffer, buffer_size)       ta_textbox_ex(context, buffer, buffer_size, 0)
-#define ta_slider(context, value, lo, hi)     ta_slider_ex(context, value, lo, hi, 0, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
+#define ta_slider(context, value, low, high) \
+  ta_slider_ex(context, value, low, high, 0, TA_SLIDER_FMT, \
+    TA_OPT_ALIGNCENTER)
 #define ta_number(context, value, step)       ta_number_ex(context, value, step, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
 #define ta_header(context, label)             ta_header_ex(context, label, 0)
 #define ta_begin_treenode(context, label)     ta_begin_treenode_ex(context, label, 0)
