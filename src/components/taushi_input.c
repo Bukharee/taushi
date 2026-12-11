@@ -147,53 +147,133 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 }
 
 
+static ta_Id radio_item_id(ta_Context *context, int value)
+{
+  return ta_get_id(context, &value, (int) sizeof(value));
+}
+
+static int radio_item_activated(ta_Context *context, ta_Id id, ta_Rect rect)
+{
+  return ((context->mouse_released & TA_MOUSE_LEFT) &&
+      context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+    (context->focus == id && (context->key_released & TA_KEY_SPACE));
+}
+
+static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
+  ta_Rect rect, const char *label, int is_selected, ta_Id id)
+{
+  const ta_UiTheme *theme = ui->theme;
+  int is_hovered = context->hover == id;
+  int has_focus = context->focus == id;
+  int circle_size = 14;
+  ta_Rect circle;
+  ta_Rect label_rect;
+  ta_ui_frame(context, ui, rect,
+    is_hovered ? theme->surface_hover : theme->input,
+    tui_with_alpha(theme->border, 0), (float) theme->radius_md, 0);
+  if (label) {
+    label_rect = tui_inset(rect, theme->pad_x);
+    label_rect.w -= 20;
+    ta_ui_label(context, ui, ui->fonts.label, label_rect, label,
+      theme->text_muted, TA_UI_TEXT_LEFT);
+  }
+  circle = ta_rect(rect.x + rect.w - theme->pad_x - circle_size,
+    rect.y + (rect.h - circle_size) / 2, circle_size, circle_size);
+  if (has_focus && theme->focus_width > 0) {
+    ta_ui_circle_ring(context, tui_expand(circle, 2), theme->focus_width,
+      theme->focus_ring);
+  }
+  ta_ui_frame(context, ui, circle,
+    is_selected ? theme->brand : tui_with_alpha(theme->surface, 0),
+    theme->border_strong, (float) (circle_size / 2), theme->border_width);
+  if (is_selected) {
+    ta_Rect dot = tui_inset(circle, 4);
+    ta_ui_round_rect(context, dot, (float) (dot.w / 2), theme->brand_text);
+  }
+}
+
 int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *selected, int value)
 {
-  const ta_UiTheme *t;
   ta_Id id;
-  int hover;
-  int res = 0;
-  int size = 14;
-  ta_Rect circle;
+  int changed = 0;
   if (!ctx || !ui || !ui->theme || !selected) { return 0; }
-  t = ui->theme;
   ta_push_id(ctx, &selected, (int) sizeof(selected));
-  id = ta_get_id(ctx, &value, (int) sizeof(value));
+  id = radio_item_id(ctx, value);
   ta_pop_id(ctx);
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
-  hover = ctx->hover == id;
-  if (((ctx->mouse_released & TA_MOUSE_LEFT) &&
-        ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
-      (ctx->focus == id && (ctx->key_released & TA_KEY_SPACE))) {
-    if (*selected != value) {
-      *selected = value;
-      res |= TA_RES_CHANGE;
+  if (radio_item_activated(ctx, id, rect) && *selected != value) {
+    *selected = value;
+    changed |= TA_RES_CHANGE;
+  }
+  radio_item_frame(ctx, ui, rect, label, *selected == value, id);
+  return changed;
+}
+
+int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiRadioItem *items, int count, int *selected, ta_Id id)
+{
+  ta_Id group_id;
+  int changed = 0;
+  int selected_index = -1;
+  int focus_index = -1;
+  int tab_stop_index;
+  int index;
+  if (!ctx || !ui || !ui->theme || !items || count <= 0 || !selected) {
+    return 0;
+  }
+  group_id = id ? id : ta_get_id(ctx, &selected, (int) sizeof(selected));
+  ta_push_id(ctx, &group_id, (int) sizeof(group_id));
+
+  /* Stable item ids follow the caller's values, so non-contiguous values are
+  ** first-class and reordering the array does not change an item's identity. */
+  for (index = 0; index < count; index++) {
+    ta_Id item_id = radio_item_id(ctx, items[index].value);
+    if (ctx->focus == item_id) { focus_index = index; }
+    if (*selected == items[index].value) { selected_index = index; }
+  }
+  tab_stop_index = focus_index >= 0 ? focus_index
+    : (selected_index >= 0 ? selected_index : 0);
+
+  for (index = 0; index < count; index++) {
+    const ta_UiRadioItem *item = &items[index];
+    ta_Id item_id = radio_item_id(ctx, item->value);
+    ta_update_control(ctx, item_id, item->rect,
+      index == tab_stop_index ? TA_OPT_FOCUSABLE : 0);
+    if (radio_item_activated(ctx, item_id, item->rect) &&
+        *selected != item->value) {
+      *selected = item->value;
+      changed |= TA_RES_CHANGE;
+    }
+    radio_item_frame(ctx, ui, item->rect, item->label,
+      *selected == item->value, item_id);
+  }
+
+  /* Navigation belongs to the group, not to each radio, so the same key
+  ** press cannot move selection twice. Focus follows the selected row. */
+  if (focus_index >= 0) {
+    int target_index = -1;
+    if (ctx->key_pressed & (TA_KEY_UP | TA_KEY_LEFT)) {
+      target_index = (focus_index + count - 1) % count;
+    }
+    if (ctx->key_pressed & (TA_KEY_DOWN | TA_KEY_RIGHT)) {
+      target_index = (focus_index + 1) % count;
+    }
+    if (ctx->key_pressed & TA_KEY_HOME) { target_index = 0; }
+    if (ctx->key_pressed & TA_KEY_END) { target_index = count - 1; }
+    if (target_index >= 0) {
+      if (*selected != items[target_index].value) {
+        *selected = items[target_index].value;
+        changed |= TA_RES_CHANGE;
+      }
+      if (target_index != focus_index) {
+        ta_set_focus(ctx, radio_item_id(ctx, items[target_index].value));
+      }
     }
   }
-  ta_ui_frame(ctx, ui, rect,
-    hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
-    (float) t->radius_md, 0);
-  if (label) {
-    ta_Rect lr = tui_inset(rect, t->pad_x);
-    lr.w -= 20;
-    ta_ui_label(ctx, ui, ui->fonts.label, lr, label, t->text_muted,
-      TA_UI_TEXT_LEFT);
-  }
-  circle = ta_rect(rect.x + rect.w - t->pad_x - size,
-    rect.y + (rect.h - size) / 2, size, size);
-  if (ctx->focus == id && t->focus_width > 0) {
-    ta_ui_circle_ring(ctx, tui_expand(circle, 2), t->focus_width,
-      t->focus_ring);
-  }
-  ta_ui_frame(ctx, ui, circle,
-    *selected == value ? t->brand : tui_with_alpha(t->surface, 0),
-    t->border_strong, (float) (size / 2), t->border_width);
-  if (*selected == value) {
-    ta_Rect dot = tui_inset(circle, 4);
-    ta_ui_round_rect(ctx, dot, (float) (dot.w / 2), t->brand_text);
-  }
-  return res;
+
+  ta_pop_id(ctx);
+  return changed;
 }
 
 
