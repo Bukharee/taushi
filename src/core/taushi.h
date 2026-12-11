@@ -98,7 +98,10 @@ enum {
   TA_OPT_NUMERIC      = (1 << 13),
   /* Register this control as a Tab stop. Widgets set this explicitly so
   ** scrollbars, resize handles and custom hit regions are not tab stops. */
-  TA_OPT_FOCUSABLE    = (1 << 14)
+  TA_OPT_FOCUSABLE    = (1 << 14),
+  /* Allow interaction while a modal popup is open. Only the popup contents
+  ** and its opener should use this. */
+  TA_OPT_POPUP_CHILD  = (1 << 15)
 };
 
 enum {
@@ -353,6 +356,11 @@ struct ta_Context {
   ta_Id focus_order[TA_FOCUS_ORDER_CAPACITY];
   int focus_order_count;
   int focus_move;
+  /* Component-kit modal popup state. The popup itself is a normal core
+  ** container/root; these fields only gate pointer input underneath it. */
+  ta_Id ui_popup_owner;
+  int ui_popup_frame;
+  int popup_modal;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
@@ -371,6 +379,10 @@ int ta_failed(const ta_Context *context);
 
 void ta_begin(ta_Context *context);
 void ta_end(ta_Context *context);
+/* Open a popup container at an explicit rect, and draw it at that rect while
+** it stays open. Popups are roots, so z-order is handled by the core. */
+void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);
+int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect);
 void ta_set_focus(ta_Context *context, ta_Id id);
 ta_Id ta_get_id(ta_Context *context, const void *data, int size);
 void ta_push_id(ta_Context *context, const void *data, int size);

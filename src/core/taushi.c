@@ -330,6 +330,12 @@ void ta_end(ta_Context *context) {
   }
   context->edit_event_count = 0;
   context->input_text[0] = '\0';
+
+  /* A popup whose owner was not drawn this frame cannot stay modal. */
+  if (context->ui_popup_owner && context->ui_popup_frame != context->frame) {
+    context->ui_popup_owner = 0;
+  }
+  if (!context->ui_popup_owner) { context->popup_modal = 0; }
   if (context->textbox.id && context->focus != context->textbox.id) {
     memset(&context->textbox, 0, sizeof(context->textbox));
     context->composition_text[0] = '\0';
@@ -478,6 +484,13 @@ static ta_Container* get_container(ta_Context *context, ta_Id id, int options) {
   container->open = 1;
   ta_bring_to_front(context, container);
   return container;
+}
+
+
+static ta_Container* find_container(ta_Context *context, ta_Id id) {
+  int index = ta_pool_get(context, context->container_pool,
+    TA_CONTAINERPOOL_SIZE, id);
+  return index >= 0 ? &context->containers[index] : NULL;
 }
 
 
@@ -1126,6 +1139,7 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
 
   if (context->focus == id) { context->updated_focus = 1; }
   if (options & TA_OPT_NOINTERACT) { return; }
+  if (context->popup_modal && !(options & TA_OPT_POPUP_CHILD)) { return; }
   if ((options & TA_OPT_FOCUSABLE) &&
       context->focus_order_count < TA_FOCUS_ORDER_CAPACITY) {
     for (i = 0; i < context->focus_order_count; i++) {
@@ -2366,13 +2380,29 @@ void ta_end_window(ta_Context *context) {
 
 
 void ta_open_popup(ta_Context *context, const char *name) {
+  ta_open_popup_at(context, name,
+    ta_rect(context->mouse_pos.x, context->mouse_pos.y, 1, 1));
+}
+
+
+void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
   ta_Container *container = ta_get_container(context, name);
+  if (!container) { return; }
   /* set as hover root so popup isn't closed in begin_window_ex()  */
   context->hover_root = context->next_hover_root = container;
-  /* position at mouse cursor, open and bring-to-front */
-  container->rect = ta_rect(context->mouse_pos.x, context->mouse_pos.y, 1, 1);
+  container->rect = rect;
   container->open = 1;
   ta_bring_to_front(context, container);
+}
+
+
+int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
+  ta_Id id = ta_get_id(context, name, strlen(name));
+  ta_Container *container = find_container(context, id);
+  if (container && container->open) { container->rect = rect; }
+  return ta_begin_window_ex(context, name, rect,
+    TA_OPT_POPUP | TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
+    TA_OPT_CLOSED);
 }
 
 
