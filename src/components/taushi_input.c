@@ -16,17 +16,25 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Color fill, border;
   int focus, hover;
   int res;
+  int textbox_options;
   if (!ctx || !ui || !ui->theme || !buffer || capacity <= 0) { return 0; }
   t = ui->theme;
   focus = ctx->focus == id;
   hover = ctx->hover == id;
-  fill = focus ? t->input_focus : hover ? t->input_hover : t->input;
+  /* Focus is a ring around the field, not a tinted fill. A tinted field
+  ** changes the perceived value area and reads as selection, not focus. */
+  fill = hover ? t->input_hover : t->input;
   border = (flags & TA_UI_PLAIN) ? tui_with_alpha(t->border, 0) : t->border;
-  if (focus) { border = t->focus_ring; }
+  if (focus && t->focus_width > 0) {
+    ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
+      (float) (t->radius_md + t->focus_width), t->focus_ring);
+  }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
-  res = ta_textbox_raw(ctx, buffer, capacity, id, rect,
-    TA_OPT_NOFRAME | ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : 0));
+  textbox_options = TA_OPT_NOFRAME |
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : 0) |
+    ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0);
+  res = ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
     ta_Rect pr = tui_inset(rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,

@@ -55,7 +55,10 @@ enum {
 enum {
   TA_UI_DISABLED    = 1u << 0,
   TA_UI_ALIGN_LEFT  = 1u << 1,
-  TA_UI_PLAIN       = 1u << 2
+  TA_UI_PLAIN       = 1u << 2,
+  /* Numeric text fields accept an optional sign, digits and one decimal
+  ** point. Parse and clamp the buffer at the call site when it is committed. */
+  TA_UI_NUMERIC     = 1u << 3
 };
 
 enum {

@@ -173,7 +173,8 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->border_strong = white_alpha(44);
   t->input = white_alpha(14);
   t->input_hover = white_alpha(24);
-  t->input_focus = white_alpha(12);
+  /* Focus is shown by the ring; keep the value surface stable. */
+  t->input_focus = t->input;
   t->primary = rgba(232, 232, 236, 255);
   t->primary_text = rgba(22, 22, 24, 255);
   t->brand = rgba(87, 156, 255, 255);
@@ -217,7 +218,8 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->border_strong = white_alpha(38);
   t->input = white_alpha(13);
   t->input_hover = white_alpha(26);
-  t->input_focus = rgba(0, 163, 85, 24);
+  /* No green wash behind a focused field; the brand ring carries focus. */
+  t->input_focus = t->input;
   t->primary = rgba(229, 229, 229, 255);
   t->primary_text = rgba(23, 23, 23, 255);
   t->brand = rgba(0, 163, 85, 255);
