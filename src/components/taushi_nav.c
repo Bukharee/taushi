@@ -17,17 +17,24 @@ static ta_Id tab_id(ta_Context *ctx, const int *active, const char *label) {
   return id;
 }
 
+static ta_Font tab_font(const ta_Ui *ui)
+{
+  return ui->fonts.caption ? ui->fonts.caption : ui->fonts.label;
+}
+
 static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int index)
 {
   const ta_UiTheme *t = ui->theme;
-  int height = ta_min(rect.h, t->control_sm);
-  int y = rect.y + (rect.h - height) / 2;
+  ta_Font font = tab_font(ui);
+  int height = ctx->text_height(font) + 4;
+  int y;
   int x = rect.x;
   int i;
+  if (height > rect.h) { height = rect.h; }
+  y = rect.y + (rect.h - height) / 2;
   for (i = 0; i <= index; i++) {
-    int width = ctx->text_width(ui->fonts.label, labels[i], -1) +
-      t->pad_x * 2;
+    int width = ctx->text_width(font, labels[i], -1) + t->pad_x * 2;
     if (i == index) { return ta_rect(x, y, width, height); }
     x += width + t->gap / 2;
   }
@@ -69,7 +76,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ta_ui_round_rect(ctx, item, (float) t->radius_xs,
         t->surface_raised);
     }
-    ta_ui_label(ctx, ui, ui->fonts.label, item, labels[i],
+    ta_ui_label(ctx, ui, tab_font(ui), item, labels[i],
       i == *active || hover ? t->text : t->text_muted,
       TA_UI_TEXT_CENTER);
     if ((ctx->mouse_released & TA_MOUSE_LEFT) &&

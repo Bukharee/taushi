@@ -352,9 +352,10 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
   line_v(ctx, area.x, area.y, area.h, t->border);
   ta_push_clip_rect(ctx, area);
   ta_push_id(ctx, "inspector", 9);
-  ta_ui_tabs(ctx, ui, ta_rect(x, area.y + 8, w, 28), tabs, 3,
+  ta_ui_tabs(ctx, ui, ta_rect(x, area.y, w, 32), tabs, 3,
     &inspector_tab);
-  y = area.y + 48;
+  line_h(ctx, area.x, area.y + 32, area.w, t->border);
+  y = area.y + 44;
   ta_push_clip_rect(ctx, ta_rect(area.x + 1, y - 4, area.w - 1,
     area.h - (y - area.y) - 4));
 
