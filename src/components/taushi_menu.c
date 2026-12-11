@@ -7,6 +7,12 @@
 
 #include "taushi_ui_internal.h"
 
+static int menu_pointer_on(ta_Rect rect, ta_Vec2 pointer)
+{
+  return pointer.x >= rect.x && pointer.x < rect.x + rect.w &&
+    pointer.y >= rect.y && pointer.y < rect.y + rect.h;
+}
+
 static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
   ta_Rect anchor, const ta_UiMenuItem *items, int count)
 {
@@ -134,11 +140,13 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     TA_OPT_FOCUSABLE | (was_open ? TA_OPT_POPUP_CHILD : 0));
 
   if (was_open) {
+    int pointer_on_opener = (ctx->mouse_pressed & TA_MOUSE_LEFT) &&
+      menu_pointer_on(rect, ctx->mouse_pos);
     ctx->ui_popup_frame = ctx->frame;
     ctx->popup_modal = 1;
     if (ctx->ui_menu_active < 0) { ctx->ui_menu_active = 0; }
     if (ctx->ui_menu_active >= count) { ctx->ui_menu_active = count - 1; }
-    if (ctx->key_pressed & TA_KEY_ESCAPE) {
+    if (pointer_on_opener || (ctx->key_pressed & TA_KEY_ESCAPE)) {
       menu_close_popup(ctx, id);
     } else {
       if (ctx->key_pressed & TA_KEY_UP) {
