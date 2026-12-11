@@ -9,6 +9,7 @@
 #include "taushi_text_ui.h"
 #include "taushi_theme.h"
 #include "taushi_ui.h"
+#include "taushi_accessibility.h"
 #include "editor_ui.h"
 #include "sf_icons.h"
 #include "taushi_spellcheck_macos.h"
@@ -25,6 +26,7 @@ static _Alignas(16) unsigned char text_memory[32 * 1024 * 1024];
 static ta_MemoryArena context_arena;
 static ta_MemoryArena text_arena;
 static ta_Context *ctx;
+static ta_MacAccessibility *mac_accessibility;
 static ta_MetalBackend *metal;
 static ta_Backend *backend;
 static ta_TextBackend *text_backend;
@@ -271,6 +273,7 @@ static void render_frame(void) {
   ta_begin(ctx);
   editor_ui_frame(ctx, &ui, view_width, view_height);
   ta_end(ctx);
+  ta_macos_accessibility_update(mac_accessibility);
   ta_get_frame(ctx, &frame);
   frame.time = [NSDate timeIntervalSinceReferenceDate];
   frame.flags = TA_FRAME_ALLOW_SKIP;
@@ -329,6 +332,9 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void) event;
   return YES;
+}
+- (id)accessibilityFocusedUIElement {
+  return ta_macos_accessibility_focused_element(mac_accessibility);
 }
 - (void)mouseMoved:(NSEvent*)event {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -811,6 +817,13 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   ctx->clipboard.set_text = clipboard_set;
   ctx->clipboard.get_text = clipboard_get;
   ta_spellcheck_macos_install(ctx);
+  mac_accessibility = ta_macos_accessibility_create((__bridge void*) view,
+    ctx);
+  if (!mac_accessibility) {
+    fprintf(stderr, "accessibility bridge creation failed\n");
+    [NSApp terminate:nil];
+    return;
+  }
 
   metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, NULL);
   if (!metal) {
@@ -845,6 +858,8 @@ static ta_EditCommand edit_command_for_modified_key(int key,
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void) notification;
   [timer invalidate];
+  ta_macos_accessibility_destroy(mac_accessibility);
+  mac_accessibility = NULL;
   destroy_editor_font(&font_body);
   destroy_editor_font(&font_small);
   destroy_editor_font(&font_label);

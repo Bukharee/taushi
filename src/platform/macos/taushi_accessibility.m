@@ -1,0 +1,457 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#import <Cocoa/Cocoa.h>
+#include <string.h>
+
+#include "taushi_accessibility.h"
+
+static void copy_string(char *destination, size_t capacity,
+  const char *source)
+{
+  size_t length;
+  if (!destination || capacity == 0) { return; }
+  if (!source) {
+    destination[0] = '\0';
+    return;
+  }
+  length = strlen(source);
+  if (length >= capacity) { length = capacity - 1; }
+  memcpy(destination, source, length);
+  destination[length] = '\0';
+}
+
+static NSAccessibilityRole accessibility_role_for_node(
+  const ta_AccessibilityNode *node)
+{
+  switch (node->role) {
+    case TA_ACCESSIBILITY_ROLE_BUTTON:
+      return NSAccessibilityButtonRole;
+    case TA_ACCESSIBILITY_ROLE_CHECKBOX:
+      return NSAccessibilityCheckBoxRole;
+    case TA_ACCESSIBILITY_ROLE_RADIO_BUTTON:
+      return NSAccessibilityRadioButtonRole;
+    case TA_ACCESSIBILITY_ROLE_TEXT_FIELD:
+      return NSAccessibilityTextFieldRole;
+    case TA_ACCESSIBILITY_ROLE_SLIDER:
+      return NSAccessibilitySliderRole;
+    case TA_ACCESSIBILITY_ROLE_TAB:
+      return NSAccessibilityRadioButtonRole;
+    case TA_ACCESSIBILITY_ROLE_DISCLOSURE:
+      return NSAccessibilityDisclosureTriangleRole;
+    case TA_ACCESSIBILITY_ROLE_POPUP_BUTTON:
+      return NSAccessibilityPopUpButtonRole;
+    case TA_ACCESSIBILITY_ROLE_OPTION:
+      return NSAccessibilityMenuItemRole;
+    default:
+      return NSAccessibilityUnknownRole;
+  }
+}
+
+static BOOL node_is_toggle(const ta_AccessibilityNode *node) {
+  return node->role == TA_ACCESSIBILITY_ROLE_CHECKBOX ||
+    node->role == TA_ACCESSIBILITY_ROLE_RADIO_BUTTON ||
+    node->role == TA_ACCESSIBILITY_ROLE_TAB ||
+    node->role == TA_ACCESSIBILITY_ROLE_OPTION;
+}
+
+static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
+  return node->role == TA_ACCESSIBILITY_ROLE_SLIDER &&
+    node->has_numeric_value;
+}
+
+
+@interface TaushiAccessibilityElement : NSAccessibilityElement {
+  char _last_label[TA_ACCESSIBILITY_LABEL_CAPACITY];
+  char _last_value[TA_ACCESSIBILITY_VALUE_CAPACITY];
+  NSAccessibilityRole _last_role;
+  int _has_cached_state;
+  int _last_checked;
+  int _last_selected;
+  int _last_expanded;
+  int _last_numeric;
+  double _last_numeric_value;
+  double _last_numeric_minimum;
+  double _last_numeric_maximum;
+  BOOL _is_updating;
+  NSString *_label_string;
+  NSString *_value_string;
+  NSNumber *_value_number;
+  NSNumber *_minimum_number;
+  NSNumber *_maximum_number;
+}
+@property (nonatomic, assign) ta_Id node_id;
+@property (nonatomic, assign) ta_Context *context;
+- (void)resetState;
+- (BOOL)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame;
+@end
+
+
+@implementation TaushiAccessibilityElement
+
+- (void)resetState {
+  _last_label[0] = '\0';
+  _last_value[0] = '\0';
+  _last_role = nil;
+  _has_cached_state = 0;
+  _last_checked = 0;
+  _last_selected = 0;
+  _last_expanded = 0;
+  _last_numeric = 0;
+  _last_numeric_value = 0.0;
+  _last_numeric_minimum = 0.0;
+  _last_numeric_maximum = 0.0;
+  _is_updating = NO;
+  _label_string = nil;
+  _value_string = nil;
+  _value_number = nil;
+  _minimum_number = nil;
+  _maximum_number = nil;
+  self.accessibilityLabel = nil;
+  [super setAccessibilityValue:nil];
+  self.accessibilitySelected = NO;
+  self.accessibilityExpanded = NO;
+  self.accessibilityEnabled = NO;
+  [super setAccessibilityFocused:NO];
+  self.accessibilitySubrole = nil;
+}
+
+- (BOOL)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame {
+  NSAccessibilityRole role = accessibility_role_for_node(node);
+  BOOL value_changed = NO;
+  BOOL is_toggle = node_is_toggle(node);
+  BOOL is_numeric = node_is_numeric_slider(node);
+  int checked = node->is_checked || node->is_selected;
+
+  _is_updating = YES;
+
+  if (_has_cached_state) {
+    if (is_toggle) {
+      value_changed = _last_checked != checked ||
+        _last_selected != node->is_selected;
+    } else if (is_numeric) {
+      value_changed = _last_numeric_value != node->numeric_value;
+    } else {
+      value_changed = strcmp(_last_value, node->value) != 0;
+    }
+  }
+
+  if (role != _last_role) {
+    self.accessibilityRole = role;
+    _last_role = role;
+  }
+  if (node->role == TA_ACCESSIBILITY_ROLE_TAB) {
+    self.accessibilitySubrole = NSAccessibilityTabButtonSubrole;
+  } else {
+    self.accessibilitySubrole = nil;
+  }
+
+  if (strcmp(_last_label, node->label) != 0) {
+    copy_string(_last_label, sizeof(_last_label), node->label);
+    if (node->label[0]) {
+      _label_string = [NSString stringWithUTF8String:node->label];
+      if (!_label_string) {
+        _label_string = [[NSString alloc] initWithBytes:node->label
+          length:strlen(node->label) encoding:NSUTF8StringEncoding];
+      }
+    } else {
+      _label_string = nil;
+    }
+    self.accessibilityLabel = _label_string;
+  }
+
+  if (is_toggle) {
+    if (!_has_cached_state || _last_checked != checked) {
+      _value_number = [NSNumber numberWithBool:checked != 0];
+      self.accessibilityValue = _value_number;
+    }
+    self.accessibilitySelected = node->is_selected != 0;
+  } else if (is_numeric) {
+    if (!_has_cached_state ||
+        _last_numeric_value != node->numeric_value) {
+      _value_number = [NSNumber numberWithDouble:node->numeric_value];
+      self.accessibilityValue = _value_number;
+    }
+    if (!_has_cached_state ||
+        _last_numeric_minimum != node->numeric_minimum) {
+      _minimum_number = [NSNumber numberWithDouble:node->numeric_minimum];
+      self.accessibilityMinValue = _minimum_number;
+    }
+    if (!_has_cached_state ||
+        _last_numeric_maximum != node->numeric_maximum) {
+      _maximum_number = [NSNumber numberWithDouble:node->numeric_maximum];
+      self.accessibilityMaxValue = _maximum_number;
+    }
+  } else {
+    if (!_has_cached_state || strcmp(_last_value, node->value) != 0) {
+      copy_string(_last_value, sizeof(_last_value), node->value);
+      if (node->value[0]) {
+        _value_string = [NSString stringWithUTF8String:node->value];
+        if (!_value_string) {
+          _value_string = [[NSString alloc] initWithBytes:node->value
+            length:strlen(node->value) encoding:NSUTF8StringEncoding];
+        }
+      } else {
+        _value_string = nil;
+      }
+      self.accessibilityValue = _value_string;
+    }
+  }
+
+  if (node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE) {
+    self.accessibilityExpanded = node->is_expanded != 0;
+  }
+  self.accessibilityEnabled = node->is_disabled == 0;
+  self.accessibilityFocused = node->is_focused != 0;
+  self.accessibilityFrame = frame;
+
+  _last_checked = checked;
+  _last_selected = node->is_selected;
+  _last_expanded = node->is_expanded;
+  _last_numeric = is_numeric;
+  _last_numeric_value = node->numeric_value;
+  _last_numeric_minimum = node->numeric_minimum;
+  _last_numeric_maximum = node->numeric_maximum;
+  _has_cached_state = 1;
+  _is_updating = NO;
+  return value_changed;
+}
+
+- (BOOL)accessibilityPerformPress {
+  if (!self.context || self.node_id == 0) { return NO; }
+  ta_accessibility_request_press(self.context, self.node_id);
+  return YES;
+}
+
+- (void)setAccessibilityValue:(id)value {
+  NSString *text = nil;
+  if (_is_updating) {
+    [super setAccessibilityValue:value];
+    return;
+  }
+  if ([value isKindOfClass:[NSString class]]) {
+    text = (NSString*) value;
+  } else if ([value isKindOfClass:[NSNumber class]]) {
+    text = [(NSNumber*) value stringValue];
+  }
+  if (text && self.context && self.node_id != 0) {
+    ta_accessibility_request_set_value(self.context, self.node_id,
+      [text UTF8String]);
+  }
+}
+
+- (void)setAccessibilityFocused:(BOOL)focused {
+  [super setAccessibilityFocused:focused];
+  if (_is_updating) { return; }
+  if (focused && self.context && self.node_id != 0) {
+    ta_set_focus(self.context, self.node_id);
+  }
+}
+
+@end
+
+
+@interface TaushiMacAccessibilityBridge : NSObject {
+  __weak NSView *_view;
+  ta_Context *_context;
+  NSMutableArray<TaushiAccessibilityElement *> *_pool;
+  NSArray *_children;
+  TaushiAccessibilityElement *_focused_element;
+  ta_Id _children_ids[TA_ACCESSIBILITY_NODE_CAPACITY];
+  int _children_id_count;
+}
+- (instancetype)initWithView:(NSView *)view context:(ta_Context *)context;
+- (void)update;
+- (void)detach;
+- (NSArray *)children;
+- (id)focusedElement;
+@end
+
+
+@implementation TaushiMacAccessibilityBridge
+
+- (instancetype)initWithView:(NSView *)view context:(ta_Context *)context {
+  int index;
+  self = [super init];
+  if (!self) { return nil; }
+  _view = view;
+  _context = context;
+  _pool = [NSMutableArray arrayWithCapacity:TA_ACCESSIBILITY_NODE_CAPACITY];
+  for (index = 0; index < TA_ACCESSIBILITY_NODE_CAPACITY; index++) {
+    TaushiAccessibilityElement *element =
+      [[TaushiAccessibilityElement alloc] init];
+    element.context = context;
+    element.accessibilityParent = view;
+    element.accessibilityEnabled = NO;
+    [_pool addObject:element];
+  }
+  _children = @[];
+  view.accessibilityElement = YES;
+  view.accessibilityRole = NSAccessibilityGroupRole;
+  view.accessibilityLabel = @"Taushi editor";
+  view.accessibilityChildren = _children;
+  return self;
+}
+
+- (void)detach {
+  _view.accessibilityChildren = @[];
+  _view = nil;
+  _context = NULL;
+  _children = @[];
+  _focused_element = nil;
+  _children_id_count = 0;
+}
+
+- (void)update {
+  int node_count;
+  int slot_for_node[TA_ACCESSIBILITY_NODE_CAPACITY];
+  BOOL matched[TA_ACCESSIBILITY_NODE_CAPACITY];
+  BOOL children_changed = NO;
+  TaushiAccessibilityElement *focused_element = nil;
+  int index;
+  int next_free = 0;
+
+  if (!_view || !_context) { return; }
+  node_count = ta_accessibility_node_count(_context);
+  if (node_count > TA_ACCESSIBILITY_NODE_CAPACITY) {
+    node_count = TA_ACCESSIBILITY_NODE_CAPACITY;
+  }
+
+  for (index = 0; index < TA_ACCESSIBILITY_NODE_CAPACITY; index++) {
+    matched[index] = NO;
+  }
+  for (index = 0; index < node_count; index++) {
+    const ta_AccessibilityNode *node =
+      ta_accessibility_node_at(_context, index);
+    int slot;
+    slot_for_node[index] = -1;
+    if (!node) { continue; }
+    for (slot = 0; slot < TA_ACCESSIBILITY_NODE_CAPACITY; slot++) {
+      TaushiAccessibilityElement *element = _pool[slot];
+      if (element.node_id == node->id) {
+        matched[slot] = YES;
+        slot_for_node[index] = slot;
+        break;
+      }
+    }
+  }
+  for (index = 0; index < node_count; index++) {
+    const ta_AccessibilityNode *node =
+      ta_accessibility_node_at(_context, index);
+    TaushiAccessibilityElement *element;
+    NSRect frame;
+    BOOL value_changed;
+    if (!node) { continue; }
+    if (slot_for_node[index] < 0) {
+      while (next_free < TA_ACCESSIBILITY_NODE_CAPACITY &&
+          matched[next_free]) {
+        next_free++;
+      }
+      if (next_free >= TA_ACCESSIBILITY_NODE_CAPACITY) { break; }
+      slot_for_node[index] = next_free;
+      matched[next_free] = YES;
+      element = _pool[next_free];
+      [element resetState];
+      element.node_id = node->id;
+      next_free++;
+    }
+    element = _pool[slot_for_node[index]];
+    frame = NSMakeRect(node->bounds.x, node->bounds.y,
+      node->bounds.w, node->bounds.h);
+    if (_view.window) {
+      NSRect window_frame = [_view convertRect:frame toView:nil];
+      frame = [_view.window convertRectToScreen:window_frame];
+    } else {
+      frame = NSZeroRect;
+    }
+    value_changed = [element applyNode:node frame:frame];
+    if (value_changed) {
+      NSAccessibilityPostNotification(element,
+        NSAccessibilityValueChangedNotification);
+    }
+    if (node->is_focused) { focused_element = element; }
+  }
+
+  children_changed = node_count != _children_id_count;
+  for (index = 0; index < node_count && !children_changed; index++) {
+    const ta_AccessibilityNode *node =
+      ta_accessibility_node_at(_context, index);
+    if (!node || _children_ids[index] != node->id) {
+      children_changed = YES;
+    }
+  }
+  if (children_changed) {
+    NSMutableArray *children = [NSMutableArray arrayWithCapacity:
+      (NSUInteger) node_count];
+    for (index = 0; index < node_count; index++) {
+      const ta_AccessibilityNode *node =
+        ta_accessibility_node_at(_context, index);
+      if (!node) { continue; }
+      [children addObject:_pool[slot_for_node[index]]];
+      _children_ids[index] = node->id;
+    }
+    _children_id_count = node_count;
+    _children = [children copy];
+    _view.accessibilityChildren = _children;
+  }
+
+  if (focused_element != _focused_element) {
+    _focused_element = focused_element;
+    NSAccessibilityPostNotification(
+      focused_element ? (id) focused_element : (id) _view,
+      NSAccessibilityFocusedUIElementChangedNotification);
+  }
+}
+
+- (NSArray *)children {
+  return _children;
+}
+
+- (id)focusedElement {
+  return _focused_element;
+}
+
+@end
+
+
+ta_MacAccessibility *ta_macos_accessibility_create(void *view,
+  ta_Context *context)
+{
+  TaushiMacAccessibilityBridge *bridge;
+  if (!view || !context) { return NULL; }
+  bridge = [[TaushiMacAccessibilityBridge alloc]
+    initWithView:(__bridge NSView *) view context:context];
+  return (__bridge_retained ta_MacAccessibility *) bridge;
+}
+
+void ta_macos_accessibility_destroy(ta_MacAccessibility *accessibility) {
+  TaushiMacAccessibilityBridge *bridge;
+  if (!accessibility) { return; }
+  bridge = (__bridge_transfer TaushiMacAccessibilityBridge *) accessibility;
+  [bridge detach];
+  bridge = nil;
+}
+
+void ta_macos_accessibility_update(ta_MacAccessibility *accessibility) {
+  if (!accessibility) { return; }
+  [(__bridge TaushiMacAccessibilityBridge *) accessibility update];
+}
+
+NSArray *ta_macos_accessibility_children(
+  ta_MacAccessibility *accessibility)
+{
+  if (!accessibility) { return @[]; }
+  return [(__bridge TaushiMacAccessibilityBridge *) accessibility children];
+}
+
+id ta_macos_accessibility_focused_element(
+  ta_MacAccessibility *accessibility)
+{
+  if (!accessibility) { return nil; }
+  return [(__bridge TaushiMacAccessibilityBridge *) accessibility
+    focusedElement];
+}

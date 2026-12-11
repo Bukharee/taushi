@@ -168,6 +168,18 @@ if(APPLE)
   target_compile_options(taushi_spellcheck_macos PRIVATE -fobjc-arc -fmodules)
   taushi_export_name(taushi_spellcheck_macos spellcheck_macos)
 
+  add_library(taushi_macos_accessibility STATIC
+    src/platform/macos/taushi_accessibility.m)
+  taushi_target(taushi_macos_accessibility
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/macos
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+  target_link_libraries(taushi_macos_accessibility PUBLIC taushi_core)
+  target_link_libraries(taushi_macos_accessibility PRIVATE
+    ${TAUSHI_COCOA_FRAMEWORK})
+  target_compile_options(taushi_macos_accessibility PRIVATE
+    -fobjc-arc -fmodules)
+  taushi_export_name(taushi_macos_accessibility macos_accessibility)
+
   if(TAUSHI_ENABLE_CORETEXT)
     add_library(taushi_text_coretext STATIC
       src/text/coretext/taushi_text_coretext.m)
@@ -320,6 +332,15 @@ if(TAUSHI_BUILD_TESTS)
       ${TAUSHI_COCOA_FRAMEWORK}
       ${TAUSHI_COREGRAPHICS_FRAMEWORK})
     add_test(NAME sf_icons_test COMMAND sf_icons_test)
+
+    taushi_test(macos_accessibility_test
+      test/macos_accessibility_test.m)
+    target_compile_options(macos_accessibility_test PRIVATE
+      -fobjc-arc -fmodules)
+    target_link_libraries(macos_accessibility_test PRIVATE
+      taushi_macos_accessibility
+      ${TAUSHI_COCOA_FRAMEWORK})
+    add_test(NAME macos_accessibility_test COMMAND macos_accessibility_test)
   endif()
 
   if(TARGET taushi_text_coretext)
@@ -355,9 +376,11 @@ if(TAUSHI_BUILD_DEMOS)
       demo/macos/sf_icons.m)
     target_include_directories(taushi-metal-demo PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/demo
-      ${CMAKE_CURRENT_SOURCE_DIR}/demo/macos)
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo/macos
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/macos)
     target_link_libraries(taushi-metal-demo PRIVATE
       taushi_components
+      taushi_macos_accessibility
       taushi_text_ui
       taushi_text_coretext
       taushi_spellcheck_macos
@@ -422,6 +445,9 @@ endif()
 if(TARGET taushi_spellcheck_macos)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_spellcheck_macos)
 endif()
+if(TARGET taushi_macos_accessibility)
+  list(APPEND TAUSHI_INSTALL_TARGETS taushi_macos_accessibility)
+endif()
 if(TARGET taushi_text_coretext)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_text_coretext)
 endif()
@@ -456,6 +482,10 @@ if(TARGET taushi_metal)
 endif()
 if(TARGET taushi_spellcheck_macos)
   install(FILES src/platform/macos/taushi_spellcheck_macos.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+endif()
+if(TARGET taushi_macos_accessibility)
+  install(FILES src/platform/macos/taushi_accessibility.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
 endif()
 if(TARGET taushi_text_coretext)

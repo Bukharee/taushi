@@ -1,0 +1,96 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#import <Cocoa/Cocoa.h>
+
+#include "taushi.h"
+#include "taushi_memory.h"
+#include "taushi_accessibility.h"
+
+static int text_width(ta_Font font, const char *text, int len) {
+  (void) font;
+  if (len < 0) { len = (int) strlen(text); }
+  return len * 6;
+}
+
+static int text_height(ta_Font font) {
+  (void) font;
+  return 12;
+}
+
+int main(void) {
+  @autoreleasepool {
+    static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
+    ta_MemoryArena arena;
+    ta_Context *ctx;
+    NSView *view;
+    ta_MacAccessibility *bridge;
+    NSArray *children;
+    id button_element;
+    id checkbox_element;
+    ta_AccessibilityNode *node;
+    char value[TA_ACCESSIBILITY_VALUE_CAPACITY];
+
+    assert(ta_arena_init(&arena, memory, sizeof(memory)));
+    ctx = ta_context_create(&arena, NULL);
+    assert(ctx);
+    ctx->text_width = text_width;
+    ctx->text_height = text_height;
+
+    view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+
+    ta_begin(ctx);
+    node = ta_accessibility_register(ctx, 11, TA_ACCESSIBILITY_ROLE_BUTTON,
+      ta_rect(10, 10, 100, 28), "Apply", NULL);
+    assert(node);
+    node->is_focused = 1;
+    node = ta_accessibility_register(ctx, 12, TA_ACCESSIBILITY_ROLE_CHECKBOX,
+      ta_rect(10, 50, 100, 28), "Visible", NULL);
+    assert(node);
+    node->is_checked = 1;
+    node->is_disabled = 1;
+    ta_end(ctx);
+
+    bridge = ta_macos_accessibility_create((__bridge void*) view, ctx);
+    assert(bridge);
+    ta_macos_accessibility_update(bridge);
+
+    children = ta_macos_accessibility_children(bridge);
+    assert(children.count == 2);
+    button_element = children[0];
+    checkbox_element = children[1];
+    assert([button_element accessibilityRole] == NSAccessibilityButtonRole);
+    assert([[button_element accessibilityLabel] isEqualToString:@"Apply"]);
+    assert([button_element isAccessibilityEnabled]);
+    assert([button_element isAccessibilityFocused]);
+    assert([checkbox_element accessibilityRole] ==
+      NSAccessibilityCheckBoxRole);
+    assert([[checkbox_element accessibilityLabel] isEqualToString:@"Visible"]);
+    assert(![checkbox_element isAccessibilityEnabled]);
+    assert([[checkbox_element accessibilityValue] boolValue]);
+    assert(ta_macos_accessibility_focused_element(bridge) == button_element);
+
+    /* Press and set-value actions go back through the core action queue. */
+    assert([button_element accessibilityPerformPress]);
+    assert(ta_accessibility_consume_press(ctx, 11));
+    [button_element setAccessibilityValue:@"typed"];
+    assert(ta_accessibility_consume_set_value(ctx, 11, value,
+      (int) sizeof(value)));
+    assert(strcmp(value, "typed") == 0);
+
+    /* A node that disappears leaves the children array. */
+    ta_begin(ctx);
+    ta_accessibility_register(ctx, 11, TA_ACCESSIBILITY_ROLE_BUTTON,
+      ta_rect(10, 10, 100, 28), "Apply", NULL);
+    ta_end(ctx);
+    ta_macos_accessibility_update(bridge);
+    children = ta_macos_accessibility_children(bridge);
+    assert(children.count == 1);
+    assert(ta_macos_accessibility_focused_element(bridge) == nil);
+
+    ta_macos_accessibility_destroy(bridge);
+    printf("macOS accessibility bridge ok: children, states, actions\n");
+  }
+  return 0;
+}
