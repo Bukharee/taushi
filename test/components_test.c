@@ -1377,6 +1377,101 @@ static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
 }
 
 
+static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect target = ta_rect(100, 100, 80, 24);
+  ta_Id id = 601;
+
+  ta_set_focus(ctx, 0);
+  ta_set_time(ctx, 1.0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == 0);
+
+  /* The hover clock starts on the first rested frame. */
+  ta_input_mousemove(ctx, 120, 110);
+  ta_set_time(ctx, 1.0);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == id);
+
+  ta_set_time(ctx, 1.2);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+
+  /* After the delay the tooltip is a non-interactive overlay root. */
+  ta_set_time(ctx, 1.6);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count > 0);
+  assert(ctx->root_list.idx == 1);
+  assert(ctx->ui_tooltip_id == id);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->popup_modal == 0);
+  assert(ctx->next_hover_root == NULL);
+  assert(ctx->focus == 0);
+  assert(ctx->focus_order_count == 0);
+  assert(ctx->hover == 0);
+
+  /* Leaving hides it and resets the delay. */
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_time(ctx, 1.7);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == 0);
+
+  /* Input hides a visible tooltip and restarts the delay. */
+  ta_input_mousemove(ctx, 120, 110);
+  ta_set_time(ctx, 2.0);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  ta_set_time(ctx, 2.6);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count > 0);
+
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_set_time(ctx, 2.7);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == 0);
+
+  ta_set_time(ctx, 2.8);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == 0);
+
+  /* The key release itself is input; the delay restarts after it. */
+  ta_set_time(ctx, 2.9);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == id);
+  ta_set_time(ctx, 3.5);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count > 0);
+}
+
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -1433,6 +1528,7 @@ int main(void) {
   test_select_outside_click(ctx, &ui);
   test_number_steps_and_locale(ctx, &ui);
   test_menu(ctx, &ui);
+  test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
