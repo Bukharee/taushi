@@ -44,9 +44,10 @@ src/platform/macos/  production AppKit host plan
 src/text/            portable text engine, glyph cache and UI bridge
 src/text/coretext/   optional macOS Core Text backend
 src/text/harfbuzz/   optional HarfBuzz + FreeType backend
+src/components/      themed base widgets, editor skin and token system
 examples/            headless text example
 demo/                SDL CPU reference demo
-demo/macos/          minimal native AppKit + Metal host
+demo/macos/          AppKit + Metal host and mocked editor surface
 test/                headless cache, pixel-equivalence, text and GPU ABI tests
 cmake/               package config
 ```
@@ -68,9 +69,14 @@ Or use the wrapper:
 On macOS this builds the Metal demo and a headless text example:
 
 ```sh
-./build/taushi-metal-demo
+./build/taushi-metal-demo      # mocked editor: assets, preview, inspector, timeline
 ./build/taushi-headless-text   # writes taushi-text.ppm
 ```
+
+The editor demo is a pure-C taushi surface hosted by AppKit + Metal. It uses
+hard-coded project, media, inspector and timeline data; there is no playback or
+media decoding. Native window chrome, menus, clipboard and IME come from the
+platform host; every panel, control and icon is drawn by taushi.
 
 The core, CPU backend, text engine and glyph cache have no third-party
 dependencies. The SDL CPU demo builds when SDL2 is found. Core Text and Metal
@@ -86,6 +92,14 @@ The CPU reference demo and the Metal demo both settle to
 
 - Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
   text controls.
+- Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
+  and areator dark themes, buttons and icon buttons, text inputs, sliders,
+  checkboxes, tabs, section headers and badges. Radius, borders, focus rings and
+  shadows are tokens; setting them to zero removes them. A headless test covers
+  widget state and token removal.
+- macOS editor mock: top bar, tool rail, asset grid, preview, transport,
+  inspector and timeline with hard-coded data. SF Symbols are baked once into an
+  atlas; icons draw from the same display list as every other surface.
 - Single-line UTF-8 text boxes now have caret editing, grapheme-aware
   backspace/delete, arrow/home/end movement, shift and mouse-drag selection,
   selection rendering, horizontal scrolling, host clipboard copy/cut/paste and
@@ -109,7 +123,7 @@ The CPU reference demo and the Metal demo both settle to
 - Current text scope: LTR layout, UTF-8 clusters, style spans, real Core
   Text/HarfBuzz shaping, weight/width/slant descriptors and fixed-budget A8
   glyph pages. Automatic fallback chains, color-font RGBA pages, variable-axis
-  animation, bidi and IME composition are not complete yet; those stay in the
+  animation, bidi and rich-text titles are not complete yet; those stay in the
   text backend/editor rather than leaking into widget code.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
   2D dirty-rectangle merging, explicit invalidation and resize support.
@@ -122,8 +136,8 @@ The CPU reference demo and the Metal demo both settle to
   dirty-flag generation**, retained tiles, per-command scissor clipping,
   textured rects/glyphs, SDF circles/rings/diamonds/rounded rects, and
   CAMetalLayer presentation.
-- Minimal AppKit host: native window/menu, CAMetalLayer view, mouse/keyboard
-  input and a display-paced render timer.
+- AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
+  clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - CMake package with installable targets and headers, CTest, and macOS/Linux
   CI. Optional backends and demos are discovered, not hardcoded.
 - Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,
