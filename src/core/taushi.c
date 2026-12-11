@@ -71,7 +71,8 @@ static ta_Style default_style = {
     { 43,  43,  43,  255 }, /* TA_COLOR_SCROLLBASE */
     { 30,  30,  30,  255 }, /* TA_COLOR_SCROLLTHUMB */
     { 42,  84,  128, 255 }, /* TA_COLOR_SELECTION */
-    { 230, 230, 230, 255 }  /* TA_COLOR_CARET */
+    { 230, 230, 230, 255 }, /* TA_COLOR_CARET */
+    { 224, 96,  96,  255 }  /* TA_COLOR_SPELL_ERROR */
   }
 };
 
@@ -783,6 +784,24 @@ int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output) {
   if (!context || !output) { return 0; }
   *output = context->textbox_caret_rect;
   return output->w > 0 && output->h > 0;
+}
+
+
+int ta_textbox_spellcheck_ranges(const ta_Context *context,
+  ta_SpellRange *output, int capacity)
+{
+  int count;
+  if (!context || !context->spellcheck_state.is_checked) { return 0; }
+  count = context->spellcheck_state.range_count;
+  if (count < 0) { count = 0; }
+  if (count > TA_SPELLCHECK_RANGE_CAPACITY) {
+    count = TA_SPELLCHECK_RANGE_CAPACITY;
+  }
+  if (!output || capacity <= 0) { return count; }
+  if (count > capacity) { count = capacity; }
+  memcpy(output, context->spellcheck_state.ranges,
+    (size_t) count * sizeof(*output));
+  return count;
 }
 
 

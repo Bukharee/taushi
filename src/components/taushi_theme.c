@@ -73,6 +73,7 @@ static ta_Color color_for(const ta_UiTheme *t, int colorid) {
     case TA_COLOR_SCROLLTHUMB: return t->text_faint;
     case TA_COLOR_SELECTION: return t->selection;
     case TA_COLOR_CARET: return t->caret;
+    case TA_COLOR_SPELL_ERROR: return t->danger;
     default: return t->text;
   }
 }
@@ -266,6 +267,7 @@ void ta_ui_theme_apply(ta_Context *ctx, const ta_UiTheme *t) {
   s->colors[TA_COLOR_SCROLLTHUMB] = t->text_faint;
   s->colors[TA_COLOR_SELECTION] = t->selection;
   s->colors[TA_COLOR_CARET] = t->caret;
+  s->colors[TA_COLOR_SPELL_ERROR] = t->danger;
   ctx->draw_frame = theme_frame;
   ctx->draw_frame_user = (void*) t;
 }

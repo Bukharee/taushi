@@ -61,6 +61,7 @@ enum {
   TA_COLOR_SCROLLTHUMB,
   TA_COLOR_SELECTION,
   TA_COLOR_CARET,
+  TA_COLOR_SPELL_ERROR,
   TA_COLOR_MAX
 };
 
@@ -106,7 +107,10 @@ enum {
   /* A root that draws above other roots but never becomes the hover root.
   ** Tooltips and other decorative overlays use this so they cannot steal
   ** pointer input from the UI underneath. */
-  TA_OPT_NOINPUT      = (1 << 16)
+  TA_OPT_NOINPUT      = (1 << 16),
+  /* Do not run the host spellcheck service for this field. Numeric fields
+  ** always skip it; use this for names, identifiers and search fields. */
+  TA_OPT_NOSPELLCHECK = (1 << 17)
 };
 
 enum {
@@ -256,6 +260,44 @@ typedef struct {
   uint8_t dragging;
 } ta_TextBoxState;
 
+#define TA_SPELLCHECK_RANGE_CAPACITY 32
+
+/* One half-open UTF-8 byte range [start, end) reported as misspelled. */
+typedef struct {
+  uint32_t start;
+  uint32_t end;
+} ta_SpellRange;
+
+/*
+** Host spellcheck service for focused single-line text fields. `check_text`
+** receives a NUL-terminated UTF-8 buffer and its byte length, and writes at
+** most `capacity` misspelling ranges. It returns the number of ranges it
+** found; values above `capacity` are clamped by the core.
+**
+** The core copies the ranges immediately, so the service must not retain the
+** text pointer or the output pointer after returning. Service calls happen
+** only when the checked text changes, never once per frame.
+*/
+typedef struct {
+  void *user;
+  int (*check_text)(void *user, const char *text, int length,
+    ta_SpellRange *ranges, int capacity);
+} ta_SpellcheckService;
+
+/*
+** Last result cached by the focused text box. The cache is keyed by the
+** text byte length and a 64-bit hash of the bytes; a hash collision can defer
+** a recheck until the next text change, which is the same tradeoff the text
+** layout cache makes. Ranges are stored as UTF-8 byte offsets.
+*/
+typedef struct {
+  uint64_t text_hash;
+  uint32_t text_length;
+  int is_checked;
+  int range_count;
+  ta_SpellRange ranges[TA_SPELLCHECK_RANGE_CAPACITY];
+} ta_SpellcheckState;
+
 /*
 ** Host clipboard. set_text receives UTF-8 bytes. get_text must copy at most
 ** capacity bytes, NUL-terminate the result, and return the byte length. The
@@ -308,6 +350,8 @@ struct ta_Context {
   ta_TextBoxState textbox;
   ta_Clipboard clipboard;
   char clipboard_text[TA_CLIPBOARD_TEXT_CAPACITY];
+  ta_SpellcheckService spellcheck;
+  ta_SpellcheckState spellcheck_state;
   char composition_text[TA_COMPOSITION_TEXT_CAPACITY];
   uint32_t composition_cursor;
   ta_Rect textbox_caret_rect;
@@ -461,6 +505,13 @@ void ta_input_composition(ta_Context *context, const char *text, int cursor);
 
 /* Last focused textbox caret rect in layout coordinates; zero if none. */
 int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output);
+
+/* Copy the misspelling ranges cached for the last focused single-line text
+** box check. Ranges are UTF-8 byte offsets into the checked buffer. Returns
+** the number of ranges copied; a NULL output with capacity <= 0 only reports
+** the count. */
+int ta_textbox_spellcheck_ranges(const ta_Context *context,
+  ta_SpellRange *output, int capacity);
 
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */
