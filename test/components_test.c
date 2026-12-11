@@ -63,7 +63,11 @@ static int click_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   begin(ctx);
   res = ta_ui_button(ctx, ui, rect, &desc);
   end(ctx);
+  assert(res == 0);
   ta_input_mouseup(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
   return res;
 }
 
@@ -156,7 +160,32 @@ static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
   ta_input_mouseup(ctx, 150, 54, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
   assert(active == 1);
+
+  /* Arrow keys move the active tab and keep focus on the tab strip. */
+  ta_input_keydown(ctx, TA_KEY_LEFT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(active == 0);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(active == 1);
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(active == 2);
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(active == 0);
 }
 
 static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
@@ -183,6 +212,9 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   changed = ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
   end(ctx);
   ta_input_mouseup(ctx, 100, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
+  end(ctx);
   assert(changed == 1);
   assert(open == 0);
 
@@ -191,6 +223,14 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
   end(ctx);
   assert(last_icon == TA_UI_ICON_CHEVRON_RIGHT);
+
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  changed = ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
+  end(ctx);
+  assert(changed == 1);
+  assert(open == 1);
 
   ta_input_mousemove(ctx, 100, 134);
   begin(ctx);
@@ -206,6 +246,9 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   changed = ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
   end(ctx);
   ta_input_mouseup(ctx, 100, 134, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
+  end(ctx);
   assert(changed & TA_RES_CHANGE);
   assert(checked == 0);
 
@@ -216,6 +259,14 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
   end(ctx);
   assert(ctx->hover == check_id);
+
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  changed = ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
+  end(ctx);
+  assert(changed & TA_RES_CHANGE);
+  assert(checked == 1);
 }
 
 static void test_slider_and_input(ta_Context *ctx, const ta_Ui *ui) {
