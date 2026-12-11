@@ -11,6 +11,7 @@
 #include "taushi_ui.h"
 #include "editor_ui.h"
 #include "sf_icons.h"
+#include "taushi_spellcheck_macos.h"
 
 #define WIDTH  1280
 #define HEIGHT 800
@@ -780,6 +781,7 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   ctx->clipboard.user = NULL;
   ctx->clipboard.set_text = clipboard_set;
   ctx->clipboard.get_text = clipboard_get;
+  ta_spellcheck_macos_install(ctx);
 
   metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, NULL);
   if (!metal) {

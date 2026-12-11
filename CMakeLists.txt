@@ -156,6 +156,17 @@ if(APPLE)
   target_compile_options(taushi_metal PRIVATE -fobjc-arc -fmodules)
   taushi_export_name(taushi_metal metal)
 
+  add_library(taushi_spellcheck_macos STATIC
+    src/platform/macos/taushi_spellcheck_macos.m)
+  taushi_target(taushi_spellcheck_macos
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/macos
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+  target_link_libraries(taushi_spellcheck_macos PUBLIC taushi_core)
+  target_link_libraries(taushi_spellcheck_macos PRIVATE
+    ${TAUSHI_COCOA_FRAMEWORK})
+  target_compile_options(taushi_spellcheck_macos PRIVATE -fobjc-arc -fmodules)
+  taushi_export_name(taushi_spellcheck_macos spellcheck_macos)
+
   if(TAUSHI_ENABLE_CORETEXT)
     add_library(taushi_text_coretext STATIC
       src/text/coretext/taushi_text_coretext.m)
@@ -344,6 +355,7 @@ if(TAUSHI_BUILD_DEMOS)
       taushi_components
       taushi_text_ui
       taushi_text_coretext
+      taushi_spellcheck_macos
       taushi_metal
       ${TAUSHI_COCOA_FRAMEWORK}
       ${TAUSHI_METAL_FRAMEWORK}
@@ -402,6 +414,9 @@ set(TAUSHI_INSTALL_TARGETS
 if(TARGET taushi_metal)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_metal)
 endif()
+if(TARGET taushi_spellcheck_macos)
+  list(APPEND TAUSHI_INSTALL_TARGETS taushi_spellcheck_macos)
+endif()
 if(TARGET taushi_text_coretext)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_text_coretext)
 endif()
@@ -432,6 +447,10 @@ install(FILES
 
 if(TARGET taushi_metal)
   install(FILES src/backend/metal/taushi_metal.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+endif()
+if(TARGET taushi_spellcheck_macos)
+  install(FILES src/platform/macos/taushi_spellcheck_macos.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
 endif()
 if(TARGET taushi_text_coretext)
