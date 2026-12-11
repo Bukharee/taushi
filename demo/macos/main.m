@@ -250,13 +250,34 @@ static void render_frame(void) {
     ta_input_scroll(ctx, 0, dy);
   }
 }
-- (void)keyDown:(NSEvent*)event {
+static int key_for_event(NSEvent *event) {
   NSString *chars = event.charactersIgnoringModifiers;
-  if ([chars isEqualToString:@"\r"]) {
-    ta_input_keydown(ctx, TA_KEY_RETURN);
-  } else if ([chars isEqualToString:@"\x7f"]) {
-    ta_input_keydown(ctx, TA_KEY_BACKSPACE);
-  } else if (event.characters.length > 0) {
+  unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
+  if (ch == '\r') { return TA_KEY_RETURN; }
+  if (ch == 0x7f) { return TA_KEY_BACKSPACE; }
+  if (ch == 0x1b) { return TA_KEY_ESCAPE; }
+  if (ch == 0x09) { return TA_KEY_TAB; }
+  switch (ch) {
+    case NSLeftArrowFunctionKey: return TA_KEY_LEFT;
+    case NSRightArrowFunctionKey: return TA_KEY_RIGHT;
+    case NSHomeFunctionKey: return TA_KEY_HOME;
+    case NSEndFunctionKey: return TA_KEY_END;
+    case NSDeleteFunctionKey: return TA_KEY_DELETE;
+    default: return 0;
+  }
+}
+
+- (void)keyDown:(NSEvent*)event {
+  NSEventModifierFlags mods = event.modifierFlags;
+  int key = key_for_event(event);
+  if (key) {
+    ta_input_keydown(ctx, key);
+    return;
+  }
+  if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+    return;
+  }
+  if (event.characters.length > 0) {
     unichar ch = [event.characters characterAtIndex:0];
     if (ch >= 0x20 && ch != 0x7f && !(ch >= 0xf700 && ch <= 0xf8ff)) {
       ta_input_text(ctx, [event.characters UTF8String]);
@@ -264,11 +285,8 @@ static void render_frame(void) {
   }
 }
 - (void)keyUp:(NSEvent*)event {
-  NSString *chars = event.charactersIgnoringModifiers;
-  if ([chars isEqualToString:@"\r"]) { ta_input_keyup(ctx, TA_KEY_RETURN); }
-  if ([chars isEqualToString:@"\x7f"]) {
-    ta_input_keyup(ctx, TA_KEY_BACKSPACE);
-  }
+  int key = key_for_event(event);
+  if (key) { ta_input_keyup(ctx, key); }
 }
 - (void)flagsChanged:(NSEvent*)event {
   static NSEventModifierFlags last;
@@ -276,7 +294,8 @@ static void render_frame(void) {
   struct { NSEventModifierFlags flag; int key; } map[] = {
     { NSEventModifierFlagShift, TA_KEY_SHIFT },
     { NSEventModifierFlagControl, TA_KEY_CTRL },
-    { NSEventModifierFlagOption, TA_KEY_ALT }
+    { NSEventModifierFlagOption, TA_KEY_ALT },
+    { NSEventModifierFlagCommand, TA_KEY_SUPER }
   };
   int i;
   for (i = 0; i < (int) (sizeof(map) / sizeof(map[0])); i++) {
