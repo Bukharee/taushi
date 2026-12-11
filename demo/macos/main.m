@@ -360,11 +360,31 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
   (void) sender;
   ta_input_edit(ctx, TA_EDIT_SELECT_ALL);
 }
+- (void)contextUndo:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_UNDO);
+}
+- (void)contextRedo:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_REDO);
+}
+/* Native menu/selector entry points. AppKit may resolve Cmd+Z to `undo:` in
+** the responder chain instead of delivering a raw key event. */
+- (void)undo:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_UNDO);
+}
+- (void)redo:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_REDO);
+}
 - (void)rightMouseDown:(NSEvent*)event {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
   if (ctx && ctx->textbox.id) {
     NSMenu *menu = [[NSMenu alloc] init];
     NSArray *items = @[
+      @[ @"Undo", NSStringFromSelector(@selector(contextUndo:)) ],
+      @[ @"Redo", NSStringFromSelector(@selector(contextRedo:)) ],
       @[ @"Cut", NSStringFromSelector(@selector(contextCut:)) ],
       @[ @"Copy", NSStringFromSelector(@selector(contextCopy:)) ],
       @[ @"Paste", NSStringFromSelector(@selector(contextPaste:)) ],
@@ -510,6 +530,11 @@ static ta_EditCommand edit_command_for_modified_key(int key,
       return;
     } else if (ch == 'v' || ch == 'V' || event.keyCode == 9) {
       ta_input_edit(ctx, TA_EDIT_PASTE);
+      return;
+    } else if (ch == 'z' || ch == 'Z' || event.keyCode == 6) {
+      /* Cmd+Z on macOS, Ctrl+Z on the portable key map; Shift is redo. */
+      ta_input_edit(ctx, (mods & NSEventModifierFlagShift)
+        ? TA_EDIT_REDO : TA_EDIT_UNDO);
       return;
     } else {
       /* Command/Control + arrows and delete are line/word commands. AppKit
@@ -677,6 +702,10 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     command = TA_EDIT_CUT;
   } else if (selector == @selector(paste:)) {
     command = TA_EDIT_PASTE;
+  } else if (selector == @selector(undo:)) {
+    command = TA_EDIT_UNDO;
+  } else if (selector == @selector(redo:)) {
+    command = TA_EDIT_REDO;
   } else if (selector == @selector(cancelOperation:)) {
     [self unmarkText];
     command = TA_EDIT_CANCEL;
