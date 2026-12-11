@@ -248,11 +248,19 @@ first byte.
 
 ## Checkbox and radio
 
-- Click toggles; Space toggles when focused.
-- The whole label area is the target, not only the box glyph.
+- Click toggles a checkbox or selects a radio; Space toggles or selects when
+  focused.
+- The whole label row is the target, not only the box or circle glyph.
 - Checkbox: independent `checked` boolean.
-- Radio: one selected value per group; arrow keys move selection within the
-  group. (Radio is not implemented; use checkbox for independent flags only.)
+- Radio: one selected value per group. `ta_ui_radio` is the single control;
+  `ta_ui_radio_group` groups caller-laid-out rows and owns their keyboard
+  behavior.
+- Radio group: Up/Left select the previous row, Down/Right the next (wrapping),
+  Home/End the first/last. Selection and focus move together.
+- Radio group values need not be contiguous: each `ta_UiRadioItem` carries an
+  explicit `value`, and values must be distinct within a group.
+- A radio group is one Tab stop. Tab enters at the selected or focused row and
+  the next Tab leaves the group; arrow keys keep focus inside it.
 - Check mark is an icon in a token color, not a font glyph.
 - Disabled state dims both box and label.
 
@@ -337,7 +345,7 @@ Still a gap:
 | Tabs keyboard navigation | implemented |
 | Checkbox/Space and section keyboard toggle | implemented |
 | Radio button (click/Space) | implemented |
-| Radio group arrow navigation | gap |
+| Radio group arrow navigation | implemented |
 | Select/dropdown with modal popup | implemented |
 | Nested menus and type-ahead | gap |
 | Accessibility tree | gap |

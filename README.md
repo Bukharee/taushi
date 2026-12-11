@@ -94,9 +94,11 @@ The CPU reference demo and the Metal demo both settle to
   text controls.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
-  sliders, checkboxes, radio buttons, tabs, section headers, selects and
-  badges. Tab order is explicit through `TA_OPT_FOCUSABLE`; buttons,
-  checkboxes, tabs, sliders and sections have keyboard activation/navigation.
+  sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
+  selects and badges. Tab order is explicit through `TA_OPT_FOCUSABLE`; buttons,
+  checkboxes, radio groups, tabs, sliders and sections have keyboard
+  activation/navigation. A radio group is one Tab stop with arrow-key selection
+  over its caller-laid-out rows.
   Select popups use core popup roots, so they draw above panel clips and block
   input underneath while open. Radius, borders, focus rings and shadows are
   tokens; setting them to zero removes them. A headless test covers widget
