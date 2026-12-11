@@ -1012,7 +1012,8 @@ static int number_textbox(ta_Context *ctx, ta_Real *value, ta_Rect r, ta_Id id) 
       ctx->hover == id
   ) {
     ctx->number_edit = id;
-    sprintf(ctx->number_edit_buf, TA_REAL_FMT, *value);
+    snprintf(ctx->number_edit_buf, sizeof(ctx->number_edit_buf),
+      TA_REAL_FMT, *value);
   }
   if (ctx->number_edit == id) {
     int res = ta_textbox_raw(
@@ -1070,7 +1071,7 @@ int ta_slider_ex(ta_Context *ctx, ta_Real *value, ta_Real low, ta_Real high,
   thumb = ta_rect(base.x + x, base.y, w, base.h);
   ta_draw_control_frame(ctx, id, thumb, TA_COLOR_BUTTON, opt);
   /* draw text  */
-  sprintf(buf, fmt, v);
+  snprintf(buf, sizeof(buf), fmt, v);
   ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
 
   return res;
@@ -1102,7 +1103,7 @@ int ta_number_ex(ta_Context *ctx, ta_Real *value, ta_Real step,
   /* draw base */
   ta_draw_control_frame(ctx, id, base, TA_COLOR_BASE, opt);
   /* draw text  */
-  sprintf(buf, fmt, *value);
+  snprintf(buf, sizeof(buf), fmt, *value);
   ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
 
   return res;
