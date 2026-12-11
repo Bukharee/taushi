@@ -290,10 +290,10 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
           select_close_popup(context, id);
         }
         {
-          ta_AccessibilityNode *node = ta_accessibility_register(ctx,
+          ta_AccessibilityNode *node = ta_accessibility_register(context,
             item_id, TA_ACCESSIBILITY_ROLE_OPTION, item, labels[i], NULL);
           if (node) {
-            node->is_focused = ctx->focus == item_id;
+            node->is_focused = context->focus == item_id;
             node->is_selected = i == *selected;
           }
         }
@@ -305,11 +305,11 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   {
     const char *value = (*selected >= 0 && *selected < count)
       ? labels[*selected] : "";
-    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, NULL, value);
     if (node) {
       node->is_focused = focus;
-      node->is_expanded = ctx->ui_popup_owner == id;
+      node->is_expanded = context->ui_popup_owner == id;
     }
   }
   return changed;
