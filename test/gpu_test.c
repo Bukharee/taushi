@@ -1,0 +1,169 @@
+#include <stdio.h>
+#include <string.h>
+#include <assert.h>
+#include "taushi.h"
+#include "taushi_gpu.h"
+
+static int dummy_init(ta_Backend *b, const ta_SurfaceDesc *d) {
+  (void) b; (void) d; return 1;
+}
+static void dummy_shutdown(ta_Backend *b) { (void) b; }
+static int dummy_resize(ta_Backend *b, int w, int h, float s) {
+  (void) b; (void) w; (void) h; (void) s; return 1;
+}
+static int dummy_create_texture(ta_Backend *b, const ta_TextureDesc *d,
+  ta_TextureId *id) { (void) b; (void) d; (void) id; return 1; }
+static void dummy_destroy_texture(ta_Backend *b, ta_TextureId id) {
+  (void) b; (void) id;
+}
+static int dummy_update_texture(ta_Backend *b, ta_TextureId id,
+  const ta_TextureUpdate *u) { (void) b; (void) id; (void) u; return 1; }
+static int dummy_submit(ta_Backend *b, const ta_Frame *f, ta_PaintStats *s) {
+  (void) b; (void) f; (void) s; return 0;
+}
+static int dummy_present(ta_Backend *b) { (void) b; return 1; }
+static void dummy_invalidate(ta_Backend *b, ta_Rect r) { (void) b; (void) r; }
+
+static ta_BackendVTable dummy_vtable = {
+  TA_GPU_ABI_VERSION,
+  "dummy",
+  dummy_init,
+  dummy_shutdown,
+  dummy_resize,
+  dummy_create_texture,
+  dummy_destroy_texture,
+  dummy_update_texture,
+  dummy_submit,
+  dummy_present,
+  dummy_invalidate
+};
+
+int main(void) {
+  ta_GpuCommand commands[16];
+  ta_GpuCommand small[2];
+  ta_GpuList list;
+  ta_GpuList full;
+  ta_Vertex vertices[8];
+  ta_Glyph glyphs[4];
+  ta_GpuCommand *cmd;
+  ta_Rect rect = { 10, 20, 30, 40 };
+  ta_Color color = { 1, 2, 3, 4 };
+  ta_Backend backend;
+  ta_SurfaceDesc surface;
+
+  assert(sizeof(ta_GpuCommand) == TA_GPU_COMMAND_SIZE);
+  assert(sizeof(ta_GpuCommand) == 64);
+  assert(ta_gpu_pack_color(color) == 0x04030201u);
+
+  ta_gpu_list_init(&list, commands, 16, vertices, 8, glyphs, 4);
+  assert(list.command_count == 0);
+
+  cmd = ta_gpu_rect(&list, rect, color, 3.0f);
+  assert(cmd && cmd->type == TA_GPU_RECT);
+  assert(cmd->x == 10 && cmd->y == 20 && cmd->w == 30 && cmd->h == 40);
+  assert(cmd->color.r == 1 && cmd->color.a == 4);
+  assert(cmd->p0 == 3.0f);
+  assert(cmd->texture == TA_GPU_NO_TEXTURE);
+  assert(cmd->reserved0 == 0 && cmd->reserved1 == 0);
+
+  cmd = ta_gpu_circle(&list, rect, color);
+  assert(cmd && cmd->type == TA_GPU_CIRCLE);
+  cmd = ta_gpu_ring(&list, rect, color, 2.0f);
+  assert(cmd && cmd->type == TA_GPU_RING && cmd->p0 == 2.0f);
+
+  cmd = ta_gpu_texture(&list, rect, 7, color);
+  assert(cmd && cmd->type == TA_GPU_TEXTURE);
+
+  /* a full list rejects new commands and leaves its counters alone */
+  ta_gpu_list_init(&full, small, 2, vertices, 8, glyphs, 4);
+  assert(ta_gpu_rect(&full, rect, color, 0.0f));
+  assert(ta_gpu_circle(&full, rect, color));
+  assert(ta_gpu_texture(&full, rect, 7, color) == NULL);
+  assert(full.command_count == 2);
+  ta_gpu_list_reset(&full);
+
+  ta_gpu_list_reset(&list);
+  assert(list.command_count == 0 && list.vertex_count == 0 &&
+    list.glyph_count == 0);
+
+  cmd = ta_gpu_texture(&list, rect, 7, color);
+  assert(cmd && cmd->texture == 7);
+  assert(cmd->p0 == 0.0f && cmd->p1 == 0.0f);
+  assert(cmd->p2 == 1.0f && cmd->p3 == 1.0f);
+
+  cmd = ta_gpu_texture_uv(&list, rect, 8, color, 0.25f, 0.5f, 0.75f, 1.0f);
+  assert(cmd && cmd->texture == 8);
+  assert(cmd->p0 == 0.25f && cmd->p1 == 0.5f);
+  assert(cmd->p2 == 0.75f && cmd->p3 == 1.0f);
+
+  ta_gpu_list_reset(&list);
+  {
+    ta_Glyph g[2] = {
+      { 0, 0, 8, 8, 0, 0, 0.5f, 0.5f },
+      { 8, 0, 8, 8, 0, 0.5f, 0.5f, 1.0f }
+    };
+    cmd = ta_gpu_glyphs(&list, rect, 3, color, g, 2);
+    assert(cmd && cmd->type == TA_GPU_GLYPHS);
+    assert(cmd->data0 == 0 && cmd->data1 == 2);
+    assert(list.glyph_count == 2);
+    assert(list.glyphs[1].x == 8 && list.glyphs[1].v1 == 1.0f);
+  }
+
+  /* a failed command must roll back its vertex/glyph allocation */
+  full.command_count = full.command_capacity;
+  {
+    ta_Glyph g = { 0, 0, 8, 8, 0, 0, 0.5f, 0.5f };
+    cmd = ta_gpu_glyphs(&full, rect, 3, color, &g, 1);
+    assert(cmd == NULL);
+    assert(full.glyph_count == 0);
+  }
+
+  ta_gpu_list_reset(&list);
+  {
+    ta_Vertex v[3] = {
+      { 0, 0, 0, 0, color },
+      { 10, 0, 0, 0, color },
+      { 0, 10, 0, 0, color }
+    };
+    cmd = ta_gpu_triangles(&list, rect, v, 3);
+    assert(cmd && cmd->type == TA_GPU_TRIANGLES);
+    assert(cmd->data0 == 0 && cmd->data1 == 3);
+    assert(list.vertex_count == 3);
+    cmd = ta_gpu_lines(&list, rect, v, 2, 1.5f);
+    assert(cmd && cmd->type == TA_GPU_LINES && cmd->p0 == 1.5f);
+    assert(cmd->data0 == 3 && cmd->data1 == 2);
+  }
+
+  ta_gpu_list_reset(&list);
+  assert(ta_gpu_clip_push(&list, rect)->type == TA_GPU_CLIP_PUSH);
+  assert(ta_gpu_clip_pop(&list)->type == TA_GPU_CLIP_POP);
+  assert(ta_gpu_alpha_begin(&list, rect, 0.5f)->type == TA_GPU_ALPHA_BEGIN);
+  assert(ta_gpu_alpha_end(&list)->type == TA_GPU_ALPHA_END);
+  assert(ta_gpu_shapes_begin(&list, rect, color, color, 1.0f)->type ==
+    TA_GPU_SHAPES_BEGIN);
+  assert(ta_gpu_shapes_end(&list)->type == TA_GPU_SHAPES_END);
+  assert(ta_gpu_transform_push(&list, rect,
+    1.0f, 0.0f, 0.0f, 1.0f, 5.0f, 6.0f)->type == TA_GPU_TRANSFORM_PUSH);
+  assert(ta_gpu_transform_pop(&list)->type == TA_GPU_TRANSFORM_POP);
+
+  backend.vt = &dummy_vtable;
+  backend.user = NULL;
+  surface.width = 800;
+  surface.height = 600;
+  surface.scale = 2.0f;
+  surface.tile_size = 32;
+  surface.vsync = 1;
+  surface.color_space = TA_COLOR_SPACE_SRGB;
+  assert(backend.vt->abi_version == TA_GPU_ABI_VERSION);
+  assert(ta_backend_abi_compatible(backend.vt));
+  {
+    ta_BackendVTable bad = dummy_vtable;
+    bad.abi_version = 0x00020000u;
+    assert(!ta_backend_abi_compatible(&bad));
+  }
+  assert(backend.vt->init(&backend, &surface) == 1);
+
+  printf("gpu abi ok: %u-byte commands, %u command types\n",
+    (unsigned) sizeof(ta_GpuCommand), (unsigned) TA_GPU_COUNT);
+  return 0;
+}

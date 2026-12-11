@@ -1,0 +1,1397 @@
+/*
+** Copyright (c) 2024 rxi
+**
+** Permission is hereby granted, free of charge, to any person obtaining a copy
+** of this software and associated documentation files (the "Software"), to
+** deal in the Software without restriction, including without limitation the
+** rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+** sell copies of the Software, and to permit persons to whom the Software is
+** furnished to do so, subject to the following conditions:
+**
+** The above copyright notice and this permission notice shall be included in
+** all copies or substantial portions of the Software.
+**
+** THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+** IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+** FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+** AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+** LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+** FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+** IN THE SOFTWARE.
+*/
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "taushi.h"
+
+#define unused(x) ((void) (x))
+
+#define expect(x) do {                                               \
+    if (!(x)) {                                                      \
+      fprintf(stderr, "Fatal error: %s:%d: assertion '%s' failed\n", \
+        __FILE__, __LINE__, #x);                                     \
+      abort();                                                       \
+    }                                                                \
+  } while (0)
+
+#define push(stk, val) do {                                                 \
+    expect((stk).idx < (int) (sizeof((stk).items) / sizeof(*(stk).items))); \
+    (stk).items[(stk).idx] = (val);                                         \
+    (stk).idx++; /* incremented after incase `val` uses this value */       \
+  } while (0)
+
+#define pop(stk) do {      \
+    expect((stk).idx > 0); \
+    (stk).idx--;           \
+  } while (0)
+
+
+static ta_Rect unclipped_rect = { 0, 0, 0x1000000, 0x1000000 };
+
+static ta_Style default_style = {
+  /* font | size | padding | spacing | indent */
+  NULL, { 68, 10 }, 5, 4, 24,
+  /* title_height | scrollbar_size | thumb_size */
+  24, 12, 8,
+  {
+    { 230, 230, 230, 255 }, /* TA_COLOR_TEXT */
+    { 25,  25,  25,  255 }, /* TA_COLOR_BORDER */
+    { 50,  50,  50,  255 }, /* TA_COLOR_WINDOWBG */
+    { 25,  25,  25,  255 }, /* TA_COLOR_TITLEBG */
+    { 240, 240, 240, 255 }, /* TA_COLOR_TITLETEXT */
+    { 0,   0,   0,   0   }, /* TA_COLOR_PANELBG */
+    { 75,  75,  75,  255 }, /* TA_COLOR_BUTTON */
+    { 95,  95,  95,  255 }, /* TA_COLOR_BUTTONHOVER */
+    { 115, 115, 115, 255 }, /* TA_COLOR_BUTTONFOCUS */
+    { 30,  30,  30,  255 }, /* TA_COLOR_BASE */
+    { 35,  35,  35,  255 }, /* TA_COLOR_BASEHOVER */
+    { 40,  40,  40,  255 }, /* TA_COLOR_BASEFOCUS */
+    { 43,  43,  43,  255 }, /* TA_COLOR_SCROLLBASE */
+    { 30,  30,  30,  255 }  /* TA_COLOR_SCROLLTHUMB */
+  }
+};
+
+
+ta_Vec2 ta_vec2(int x, int y) {
+  ta_Vec2 res;
+  res.x = x; res.y = y;
+  return res;
+}
+
+
+ta_Rect ta_rect(int x, int y, int w, int h) {
+  ta_Rect res;
+  res.x = x; res.y = y; res.w = w; res.h = h;
+  return res;
+}
+
+
+ta_Color ta_color(int r, int g, int b, int a) {
+  ta_Color res;
+  res.r = r; res.g = g; res.b = b; res.a = a;
+  return res;
+}
+
+
+static ta_Rect expand_rect(ta_Rect rect, int n) {
+  return ta_rect(rect.x - n, rect.y - n, rect.w + n * 2, rect.h + n * 2);
+}
+
+
+static ta_Rect intersect_rects(ta_Rect r1, ta_Rect r2) {
+  int x1 = ta_max(r1.x, r2.x);
+  int y1 = ta_max(r1.y, r2.y);
+  int x2 = ta_min(r1.x + r1.w, r2.x + r2.w);
+  int y2 = ta_min(r1.y + r1.h, r2.y + r2.h);
+  if (x2 < x1) { x2 = x1; }
+  if (y2 < y1) { y2 = y1; }
+  return ta_rect(x1, y1, x2 - x1, y2 - y1);
+}
+
+
+static int rect_overlaps_vec2(ta_Rect r, ta_Vec2 p) {
+  return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+}
+
+
+static void draw_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
+  ta_draw_rect(ctx, rect, ctx->style->colors[colorid]);
+  if (colorid == TA_COLOR_SCROLLBASE  ||
+      colorid == TA_COLOR_SCROLLTHUMB ||
+      colorid == TA_COLOR_TITLEBG) { return; }
+  /* draw border */
+  if (ctx->style->colors[TA_COLOR_BORDER].a) {
+    ta_draw_box(ctx, expand_rect(rect, 1), ctx->style->colors[TA_COLOR_BORDER]);
+  }
+}
+
+
+static size_t align_up(size_t value) {
+  return (value + (TA_ARENA_DEFAULT_ALIGN - 1)) &
+    ~(size_t) (TA_ARENA_DEFAULT_ALIGN - 1);
+}
+
+
+static void default_context_config(ta_ContextConfig *config) {
+  config->command_capacity = TA_COMMAND_CAPACITY;
+  config->glyph_capacity = TA_GLYPH_CAPACITY;
+  config->vertex_capacity = TA_VERTEX_CAPACITY;
+  config->texture_capacity = TA_TEXTURE_CAPACITY;
+}
+
+
+size_t ta_context_memory_required(const ta_ContextConfig *config) {
+  ta_ContextConfig cfg;
+  size_t size;
+  if (config) { cfg = *config; } else { default_context_config(&cfg); }
+  if (cfg.command_capacity == 0 || cfg.glyph_capacity == 0 ||
+      cfg.vertex_capacity == 0 || cfg.texture_capacity == 0) {
+    return 0;
+  }
+  size = align_up(sizeof(ta_Context));
+  size += align_up((size_t) cfg.command_capacity * sizeof(ta_GpuCommand));
+  size += align_up((size_t) cfg.command_capacity * sizeof(int));
+  size += align_up((size_t) cfg.command_capacity * sizeof(ta_GpuCommand));
+  size += align_up((size_t) cfg.glyph_capacity * sizeof(ta_Glyph));
+  size += align_up((size_t) cfg.vertex_capacity * sizeof(ta_Vertex));
+  size += align_up((size_t) cfg.texture_capacity * sizeof(ta_TextureRevision));
+  return size;
+}
+
+
+ta_Context* ta_context_create(ta_MemoryArena *arena,
+  const ta_ContextConfig *config)
+{
+  ta_ContextConfig cfg;
+  ta_TempMemory temp;
+  ta_Context *ctx;
+  if (!arena) { return NULL; }
+  if (config) { cfg = *config; } else { default_context_config(&cfg); }
+  if (cfg.command_capacity == 0 || cfg.glyph_capacity == 0 ||
+      cfg.vertex_capacity == 0 || cfg.texture_capacity == 0 ||
+      cfg.command_capacity > 0x7fffffff ||
+      cfg.glyph_capacity > 0x7fffffff ||
+      cfg.vertex_capacity > 0x7fffffff ||
+      cfg.texture_capacity > 0x7fffffff) {
+    return NULL;
+  }
+  temp = ta_temp_begin(arena);
+  ctx = ta_arena_push_zero(arena, sizeof(*ctx), TA_ARENA_DEFAULT_ALIGN);
+  if (!ctx) { ta_temp_end(temp); return NULL; }
+  ctx->commands = ta_arena_push_zero(arena,
+    (size_t) cfg.command_capacity * sizeof(ta_GpuCommand),
+    TA_ARENA_DEFAULT_ALIGN);
+  ctx->command_next = ta_arena_push_zero(arena,
+    (size_t) cfg.command_capacity * sizeof(int), TA_ARENA_DEFAULT_ALIGN);
+  ctx->display = ta_arena_push_zero(arena,
+    (size_t) cfg.command_capacity * sizeof(ta_GpuCommand),
+    TA_ARENA_DEFAULT_ALIGN);
+  ctx->glyphs = ta_arena_push_zero(arena,
+    (size_t) cfg.glyph_capacity * sizeof(ta_Glyph), TA_ARENA_DEFAULT_ALIGN);
+  ctx->vertices = ta_arena_push_zero(arena,
+    (size_t) cfg.vertex_capacity * sizeof(ta_Vertex), TA_ARENA_DEFAULT_ALIGN);
+  ctx->textures = ta_arena_push_zero(arena,
+    (size_t) cfg.texture_capacity * sizeof(ta_TextureRevision),
+    TA_ARENA_DEFAULT_ALIGN);
+  if (!ctx->commands || !ctx->command_next || !ctx->display ||
+      !ctx->glyphs || !ctx->vertices || !ctx->textures) {
+    ta_temp_end(temp);
+    return NULL;
+  }
+  ctx->command_capacity = (int) cfg.command_capacity;
+  ctx->display_capacity = (int) cfg.command_capacity;
+  ctx->glyph_capacity = (int) cfg.glyph_capacity;
+  ctx->vertex_capacity = (int) cfg.vertex_capacity;
+  ctx->texture_capacity = (int) cfg.texture_capacity;
+  ctx->draw_frame = draw_frame;
+  ctx->_style = default_style;
+  ctx->style = &ctx->_style;
+  return ctx;
+}
+
+
+int ta_failed(const ta_Context *ctx) {
+  return ctx && ctx->failed;
+}
+
+
+void ta_begin(ta_Context *ctx) {
+  expect(ctx->text_width && ctx->text_height);
+  ctx->failed = 0;
+  ctx->command_count = 0;
+  ctx->display_count = 0;
+  ctx->glyph_count = 0;
+  ctx->vertex_count = 0;
+  ctx->texture_count = 0;
+  ctx->base_head = ctx->base_tail = -1;
+  ctx->root = NULL;
+  ctx->root_stack.idx = 0;
+  ctx->root_list.idx = 0;
+  ctx->scroll_target = NULL;
+  ctx->hover_root = ctx->next_hover_root;
+  ctx->next_hover_root = NULL;
+  ctx->mouse_delta.x = ctx->mouse_pos.x - ctx->last_mouse_pos.x;
+  ctx->mouse_delta.y = ctx->mouse_pos.y - ctx->last_mouse_pos.y;
+  ctx->frame++;
+}
+
+
+static int compare_zindex(const void *a, const void *b) {
+  return (*(ta_Container**) a)->zindex - (*(ta_Container**) b)->zindex;
+}
+
+
+static void copy_command_list(ta_Context *ctx, int head) {
+  int idx;
+  for (idx = head; idx >= 0; idx = ctx->command_next[idx]) {
+    if (ctx->display_count >= ctx->display_capacity) {
+      ctx->failed = 1;
+      return;
+    }
+    ctx->display[ctx->display_count++] = ctx->commands[idx];
+  }
+}
+
+
+void ta_end(ta_Context *ctx) {
+  int i, n;
+  /* check stacks */
+  expect(ctx->container_stack.idx == 0);
+  expect(ctx->clip_stack.idx      == 0);
+  expect(ctx->id_stack.idx        == 0);
+  expect(ctx->layout_stack.idx    == 0);
+  expect(ctx->root_stack.idx      == 0);
+
+  /* handle scroll input */
+  if (ctx->scroll_target) {
+    ctx->scroll_target->scroll.x += ctx->scroll_delta.x;
+    ctx->scroll_target->scroll.y += ctx->scroll_delta.y;
+  }
+
+  /* unset focus if focus id was not touched this frame */
+  if (!ctx->updated_focus) { ctx->focus = 0; }
+  ctx->updated_focus = 0;
+
+  /* bring hover root to front if mouse was pressed */
+  if (ctx->mouse_pressed && ctx->next_hover_root &&
+      ctx->next_hover_root->zindex < ctx->last_zindex &&
+      ctx->next_hover_root->zindex >= 0
+  ) {
+    ta_bring_to_front(ctx, ctx->next_hover_root);
+  }
+
+  /* reset input state */
+  ctx->key_pressed = 0;
+  ctx->input_text[0] = '\0';
+  ctx->mouse_pressed = 0;
+  ctx->scroll_delta = ta_vec2(0, 0);
+  ctx->last_mouse_pos = ctx->mouse_pos;
+
+  /* sort root containers by zindex */
+  n = ctx->root_list.idx;
+  qsort(ctx->root_list.items, n, sizeof(ta_Container*), compare_zindex);
+
+  /* Flatten the per-root command lists into one linear display list. Base
+  ** commands (a background, for example) come first, then roots in z order.
+  ** This is the only ordering step; the painter never sees jumps. */
+  ctx->display_count = 0;
+  copy_command_list(ctx, ctx->base_head);
+  for (i = 0; i < n; i++) {
+    copy_command_list(ctx, ctx->root_list.items[i]->head);
+  }
+}
+
+
+void ta_set_focus(ta_Context *ctx, ta_Id id) {
+  ctx->focus = id;
+  ctx->updated_focus = 1;
+}
+
+
+/* 32bit fnv-1a hash */
+#define HASH_INITIAL 2166136261
+
+static void hash(ta_Id *hash, const void *data, int size) {
+  const unsigned char *p = data;
+  while (size--) {
+    *hash = (*hash ^ *p++) * 16777619;
+  }
+}
+
+
+ta_Id ta_get_id(ta_Context *ctx, const void *data, int size) {
+  int idx = ctx->id_stack.idx;
+  ta_Id res = (idx > 0) ? ctx->id_stack.items[idx - 1] : HASH_INITIAL;
+  hash(&res, data, size);
+  ctx->last_id = res;
+  return res;
+}
+
+
+void ta_push_id(ta_Context *ctx, const void *data, int size) {
+  push(ctx->id_stack, ta_get_id(ctx, data, size));
+}
+
+
+void ta_pop_id(ta_Context *ctx) {
+  pop(ctx->id_stack);
+}
+
+
+void ta_push_clip_rect(ta_Context *ctx, ta_Rect rect) {
+  ta_Rect last = ta_get_clip_rect(ctx);
+  push(ctx->clip_stack, intersect_rects(rect, last));
+}
+
+
+void ta_pop_clip_rect(ta_Context *ctx) {
+  pop(ctx->clip_stack);
+}
+
+
+ta_Rect ta_get_clip_rect(ta_Context *ctx) {
+  /* outside of any container the clip rect is unconstrained; this allows
+  ** commands to be drawn before the first window (a background, for example) */
+  if (ctx->clip_stack.idx == 0) { return unclipped_rect; }
+  return ctx->clip_stack.items[ctx->clip_stack.idx - 1];
+}
+
+
+int ta_check_clip(ta_Context *ctx, ta_Rect r) {
+  ta_Rect cr = ta_get_clip_rect(ctx);
+  if (r.x > cr.x + cr.w || r.x + r.w < cr.x ||
+      r.y > cr.y + cr.h || r.y + r.h < cr.y   ) { return TA_CLIP_ALL; }
+  if (r.x >= cr.x && r.x + r.w <= cr.x + cr.w &&
+      r.y >= cr.y && r.y + r.h <= cr.y + cr.h ) { return 0; }
+  return TA_CLIP_PART;
+}
+
+
+static void push_layout(ta_Context *ctx, ta_Rect body, ta_Vec2 scroll) {
+  ta_Layout layout;
+  int width = 0;
+  memset(&layout, 0, sizeof(layout));
+  layout.body = ta_rect(body.x - scroll.x, body.y - scroll.y, body.w, body.h);
+  layout.max = ta_vec2(-0x1000000, -0x1000000);
+  push(ctx->layout_stack, layout);
+  ta_layout_row(ctx, 1, &width, 0);
+}
+
+
+static ta_Layout* get_layout(ta_Context *ctx) {
+  return &ctx->layout_stack.items[ctx->layout_stack.idx - 1];
+}
+
+
+static void pop_container(ta_Context *ctx) {
+  ta_Container *cnt = ta_get_current_container(ctx);
+  ta_Layout *layout = get_layout(ctx);
+  cnt->content_size.x = layout->max.x - layout->body.x;
+  cnt->content_size.y = layout->max.y - layout->body.y;
+  /* pop container, layout and id */
+  pop(ctx->container_stack);
+  pop(ctx->layout_stack);
+  ta_pop_id(ctx);
+}
+
+
+ta_Container* ta_get_current_container(ta_Context *ctx) {
+  expect(ctx->container_stack.idx > 0);
+  return ctx->container_stack.items[ ctx->container_stack.idx - 1 ];
+}
+
+
+static ta_Container* get_container(ta_Context *ctx, ta_Id id, int opt) {
+  ta_Container *cnt;
+  /* try to get existing container from pool */
+  int idx = ta_pool_get(ctx, ctx->container_pool, TA_CONTAINERPOOL_SIZE, id);
+  if (idx >= 0) {
+    if (ctx->containers[idx].open || ~opt & TA_OPT_CLOSED) {
+      ta_pool_update(ctx, ctx->container_pool, idx);
+    }
+    return &ctx->containers[idx];
+  }
+  if (opt & TA_OPT_CLOSED) { return NULL; }
+  /* container not found in pool: init new container */
+  idx = ta_pool_init(ctx, ctx->container_pool, TA_CONTAINERPOOL_SIZE, id);
+  cnt = &ctx->containers[idx];
+  memset(cnt, 0, sizeof(*cnt));
+  cnt->head = cnt->tail = -1;
+  cnt->open = 1;
+  ta_bring_to_front(ctx, cnt);
+  return cnt;
+}
+
+
+ta_Container* ta_get_container(ta_Context *ctx, const char *name) {
+  ta_Id id = ta_get_id(ctx, name, strlen(name));
+  return get_container(ctx, id, 0);
+}
+
+
+void ta_bring_to_front(ta_Context *ctx, ta_Container *cnt) {
+  cnt->zindex = ++ctx->last_zindex;
+}
+
+
+/*============================================================================
+** pool
+**============================================================================*/
+
+int ta_pool_init(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id) {
+  int i, n = -1, f = ctx->frame;
+  for (i = 0; i < len; i++) {
+    if (items[i].last_update < f) {
+      f = items[i].last_update;
+      n = i;
+    }
+  }
+  expect(n > -1);
+  items[n].id = id;
+  ta_pool_update(ctx, items, n);
+  return n;
+}
+
+
+int ta_pool_get(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id) {
+  int i;
+  unused(ctx);
+  for (i = 0; i < len; i++) {
+    if (items[i].id == id) { return i; }
+  }
+  return -1;
+}
+
+
+void ta_pool_update(ta_Context *ctx, ta_PoolItem *items, int idx) {
+  items[idx].last_update = ctx->frame;
+}
+
+
+/*============================================================================
+** input handlers
+**============================================================================*/
+
+void ta_input_mousemove(ta_Context *ctx, int x, int y) {
+  ctx->mouse_pos = ta_vec2(x, y);
+}
+
+
+void ta_input_mousedown(ta_Context *ctx, int x, int y, int btn) {
+  ta_input_mousemove(ctx, x, y);
+  ctx->mouse_down |= btn;
+  ctx->mouse_pressed |= btn;
+}
+
+
+void ta_input_mouseup(ta_Context *ctx, int x, int y, int btn) {
+  ta_input_mousemove(ctx, x, y);
+  ctx->mouse_down &= ~btn;
+}
+
+
+void ta_input_scroll(ta_Context *ctx, int x, int y) {
+  ctx->scroll_delta.x += x;
+  ctx->scroll_delta.y += y;
+}
+
+
+void ta_input_keydown(ta_Context *ctx, int key) {
+  ctx->key_pressed |= key;
+  ctx->key_down |= key;
+}
+
+
+void ta_input_keyup(ta_Context *ctx, int key) {
+  ctx->key_down &= ~key;
+}
+
+
+void ta_input_text(ta_Context *ctx, const char *text) {
+  int len = strlen(ctx->input_text);
+  int size = strlen(text) + 1;
+  expect(len + size <= (int) sizeof(ctx->input_text));
+  memcpy(ctx->input_text + len, text, size);
+}
+
+
+/*============================================================================
+** display list
+**============================================================================*/
+
+ta_GpuCommand* ta_push_command(ta_Context *ctx, ta_GpuCommandType type) {
+  int idx;
+  ta_GpuCommand *cmd;
+  if (ctx->failed || ctx->command_count >= ctx->command_capacity) {
+    ctx->failed = 1;
+    memset(&ctx->overflow_command, 0, sizeof(ctx->overflow_command));
+    ctx->overflow_command.type = type;
+    ctx->overflow_command.texture = TA_GPU_NO_TEXTURE;
+    return &ctx->overflow_command;
+  }
+  idx = ctx->command_count++;
+  cmd = &ctx->commands[idx];
+  memset(cmd, 0, sizeof(*cmd));
+  cmd->type = type;
+  cmd->texture = TA_GPU_NO_TEXTURE;
+  ctx->command_next[idx] = -1;
+  if (ctx->root) {
+    if (ctx->root->head < 0) { ctx->root->head = idx; }
+    else { ctx->command_next[ctx->root->tail] = idx; }
+    ctx->root->tail = idx;
+  } else {
+    if (ctx->base_head < 0) { ctx->base_head = idx; }
+    else { ctx->command_next[ctx->base_tail] = idx; }
+    ctx->base_tail = idx;
+  }
+  return cmd;
+}
+
+
+ta_GpuCommand* ta_push_glyphs(ta_Context *ctx, ta_Rect bounds,
+  ta_TextureId texture, ta_Color color, const ta_Glyph *glyphs, int count)
+{
+  int first;
+  ta_GpuCommand *cmd;
+  if (count <= 0) { return NULL; }
+  if (ctx->failed || ctx->glyph_count > ctx->glyph_capacity - count) {
+    ctx->failed = 1;
+    return NULL;
+  }
+  first = ctx->glyph_count;
+  memcpy(&ctx->glyphs[first], glyphs, count * sizeof(*glyphs));
+  ctx->glyph_count += count;
+  cmd = ta_push_command(ctx, TA_GPU_GLYPHS);
+  cmd->x = (float) bounds.x;
+  cmd->y = (float) bounds.y;
+  cmd->w = (float) bounds.w;
+  cmd->h = (float) bounds.h;
+  cmd->texture = texture;
+  cmd->color = color;
+  cmd->data0 = (uint32_t) first;
+  cmd->data1 = (uint32_t) count;
+  return cmd;
+}
+
+
+ta_GpuCommand* ta_push_texture(ta_Context *ctx, ta_Rect rect,
+  ta_TextureId texture, ta_Color tint,
+  float u0, float v0, float u1, float v1)
+{
+  ta_GpuCommand *cmd = ta_push_command(ctx, TA_GPU_TEXTURE);
+  cmd->x = (float) rect.x;
+  cmd->y = (float) rect.y;
+  cmd->w = (float) rect.w;
+  cmd->h = (float) rect.h;
+  cmd->texture = texture;
+  cmd->color = tint;
+  cmd->p0 = u0;
+  cmd->p1 = v0;
+  cmd->p2 = u1;
+  cmd->p3 = v1;
+  return cmd;
+}
+
+
+void ta_texture_used(ta_Context *ctx, ta_TextureId texture, uint64_t revision) {
+  int i;
+  for (i = 0; i < ctx->texture_count; i++) {
+    if (ctx->textures[i].id == texture) {
+      ctx->textures[i].revision = revision;
+      return;
+    }
+  }
+  if (ctx->texture_count >= ctx->texture_capacity) {
+    ctx->failed = 1;
+    return;
+  }
+  ctx->textures[ctx->texture_count].id = texture;
+  ctx->textures[ctx->texture_count].revision = revision;
+  ctx->texture_count++;
+}
+
+
+int ta_next_command(ta_Context *ctx, ta_GpuCommand **cmd) {
+  int idx;
+  if (ctx->display_count == 0) { return 0; }
+  if (*cmd == NULL) {
+    *cmd = &ctx->display[0];
+    return 1;
+  }
+  idx = (int) (*cmd - ctx->display) + 1;
+  if (idx >= ctx->display_count) { return 0; }
+  *cmd = &ctx->display[idx];
+  return 1;
+}
+
+
+void ta_get_frame(ta_Context *ctx, ta_Frame *frame) {
+  memset(frame, 0, sizeof(*frame));
+  frame->commands = ctx->display;
+  frame->command_count = (uint32_t) ctx->display_count;
+  frame->vertices = ctx->vertices;
+  frame->vertex_count = (uint32_t) ctx->vertex_count;
+  frame->glyphs = ctx->glyphs;
+  frame->glyph_count = (uint32_t) ctx->glyph_count;
+  frame->textures = ctx->textures;
+  frame->texture_count = (uint32_t) ctx->texture_count;
+  frame->frame_id = (uint64_t) ctx->frame;
+}
+
+
+static void set_command_rect(ta_GpuCommand *cmd, ta_Rect rect) {
+  cmd->x = (float) rect.x;
+  cmd->y = (float) rect.y;
+  cmd->w = (float) rect.w;
+  cmd->h = (float) rect.h;
+}
+
+
+void ta_set_clip(ta_Context *ctx, ta_Rect rect) {
+  ta_GpuCommand *cmd = ta_push_command(ctx, TA_GPU_CLIP_SET);
+  set_command_rect(cmd, rect);
+}
+
+
+void ta_draw_rect(ta_Context *ctx, ta_Rect rect, ta_Color color) {
+  ta_GpuCommand *cmd;
+  rect = intersect_rects(rect, ta_get_clip_rect(ctx));
+  if (rect.w > 0 && rect.h > 0) {
+    cmd = ta_push_command(ctx, TA_GPU_RECT);
+    set_command_rect(cmd, rect);
+    cmd->color = color;
+    cmd->p0 = 0.0f;
+  }
+}
+
+
+void ta_draw_box(ta_Context *ctx, ta_Rect rect, ta_Color color) {
+  ta_draw_rect(ctx, ta_rect(rect.x + 1, rect.y, rect.w - 2, 1), color);
+  ta_draw_rect(ctx, ta_rect(rect.x + 1, rect.y + rect.h - 1, rect.w - 2, 1), color);
+  ta_draw_rect(ctx, ta_rect(rect.x, rect.y, 1, rect.h), color);
+  ta_draw_rect(ctx, ta_rect(rect.x + rect.w - 1, rect.y, 1, rect.h), color);
+}
+
+
+void ta_draw_text(ta_Context *ctx, ta_Font font, const char *str, int len,
+  ta_Vec2 pos, ta_Color color)
+{
+  ta_Rect rect = ta_rect(
+    pos.x, pos.y, ctx->text_width(font, str, len), ctx->text_height(font));
+  int clipped = ta_check_clip(ctx, rect);
+  if (clipped == TA_CLIP_ALL) { return; }
+  if (clipped == TA_CLIP_PART) { ta_set_clip(ctx, ta_get_clip_rect(ctx)); }
+  if (len < 0) { len = (int) strlen(str); }
+  if (ctx->text && ctx->text->draw_text) {
+    ctx->text->draw_text(ctx->text->user, ctx, font, str, len, pos, color, rect);
+  } else {
+    /* no text service: keep layout/commands visible for debugging */
+    ta_draw_rect(ctx, rect, color);
+  }
+  if (clipped) { ta_set_clip(ctx, unclipped_rect); }
+}
+
+
+void ta_draw_icon(ta_Context *ctx, int id, ta_Rect rect, ta_Color color) {
+  int clipped = ta_check_clip(ctx, rect);
+  if (clipped == TA_CLIP_ALL) { return; }
+  if (clipped == TA_CLIP_PART) { ta_set_clip(ctx, ta_get_clip_rect(ctx)); }
+  if (ctx->text && ctx->text->draw_icon) {
+    ctx->text->draw_icon(ctx->text->user, ctx, id, rect, color);
+  } else {
+    ta_draw_rect(ctx, rect, color);
+  }
+  if (clipped) { ta_set_clip(ctx, unclipped_rect); }
+}
+
+
+/*============================================================================
+** layout
+**============================================================================*/
+
+enum { RELATIVE = 1, ABSOLUTE = 2 };
+
+
+void ta_layout_begin_column(ta_Context *ctx) {
+  push_layout(ctx, ta_layout_next(ctx), ta_vec2(0, 0));
+}
+
+
+void ta_layout_end_column(ta_Context *ctx) {
+  ta_Layout *a, *b;
+  b = get_layout(ctx);
+  pop(ctx->layout_stack);
+  /* inherit position/next_row/max from child layout if they are greater */
+  a = get_layout(ctx);
+  a->position.x = ta_max(a->position.x, b->position.x + b->body.x - a->body.x);
+  a->next_row = ta_max(a->next_row, b->next_row + b->body.y - a->body.y);
+  a->max.x = ta_max(a->max.x, b->max.x);
+  a->max.y = ta_max(a->max.y, b->max.y);
+}
+
+
+void ta_layout_row(ta_Context *ctx, int items, const int *widths, int height) {
+  ta_Layout *layout = get_layout(ctx);
+  if (widths) {
+    expect(items <= TA_MAX_WIDTHS);
+    memcpy(layout->widths, widths, items * sizeof(widths[0]));
+  }
+  layout->items = items;
+  layout->position = ta_vec2(layout->indent, layout->next_row);
+  layout->size.y = height;
+  layout->item_index = 0;
+}
+
+
+void ta_layout_width(ta_Context *ctx, int width) {
+  get_layout(ctx)->size.x = width;
+}
+
+
+void ta_layout_height(ta_Context *ctx, int height) {
+  get_layout(ctx)->size.y = height;
+}
+
+
+void ta_layout_set_next(ta_Context *ctx, ta_Rect r, int relative) {
+  ta_Layout *layout = get_layout(ctx);
+  layout->next = r;
+  layout->next_type = relative ? RELATIVE : ABSOLUTE;
+}
+
+
+ta_Rect ta_layout_next(ta_Context *ctx) {
+  ta_Layout *layout = get_layout(ctx);
+  ta_Style *style = ctx->style;
+  ta_Rect res;
+
+  if (layout->next_type) {
+    /* handle rect set by `ta_layout_set_next` */
+    int type = layout->next_type;
+    layout->next_type = 0;
+    res = layout->next;
+    if (type == ABSOLUTE) { return (ctx->last_rect = res); }
+
+  } else {
+    /* handle next row */
+    if (layout->item_index == layout->items) {
+      ta_layout_row(ctx, layout->items, NULL, layout->size.y);
+    }
+
+    /* position */
+    res.x = layout->position.x;
+    res.y = layout->position.y;
+
+    /* size */
+    res.w = layout->items > 0 ? layout->widths[layout->item_index] : layout->size.x;
+    res.h = layout->size.y;
+    if (res.w == 0) { res.w = style->size.x + style->padding * 2; }
+    if (res.h == 0) { res.h = style->size.y + style->padding * 2; }
+    if (res.w <  0) { res.w += layout->body.w - res.x + 1; }
+    if (res.h <  0) { res.h += layout->body.h - res.y + 1; }
+
+    layout->item_index++;
+  }
+
+  /* update position */
+  layout->position.x += res.w + style->spacing;
+  layout->next_row = ta_max(layout->next_row, res.y + res.h + style->spacing);
+
+  /* apply body offset */
+  res.x += layout->body.x;
+  res.y += layout->body.y;
+
+  /* update max position */
+  layout->max.x = ta_max(layout->max.x, res.x + res.w);
+  layout->max.y = ta_max(layout->max.y, res.y + res.h);
+
+  return (ctx->last_rect = res);
+}
+
+
+/*============================================================================
+** controls
+**============================================================================*/
+
+static int in_hover_root(ta_Context *ctx) {
+  int i = ctx->container_stack.idx;
+  while (i--) {
+    if (ctx->container_stack.items[i] == ctx->hover_root) { return 1; }
+    /* stop searching when the current root container is reached; panels are
+    ** part of the root's command stream, not separate roots */
+    if (ctx->container_stack.items[i]->is_root) { break; }
+  }
+  return 0;
+}
+
+
+void ta_draw_control_frame(ta_Context *ctx, ta_Id id, ta_Rect rect,
+  int colorid, int opt)
+{
+  if (opt & TA_OPT_NOFRAME) { return; }
+  colorid += (ctx->focus == id) ? 2 : (ctx->hover == id) ? 1 : 0;
+  ctx->draw_frame(ctx, rect, colorid);
+}
+
+
+void ta_draw_control_text(ta_Context *ctx, const char *str, ta_Rect rect,
+  int colorid, int opt)
+{
+  ta_Vec2 pos;
+  ta_Font font = ctx->style->font;
+  int tw = ctx->text_width(font, str, -1);
+  ta_push_clip_rect(ctx, rect);
+  pos.y = rect.y + (rect.h - ctx->text_height(font)) / 2;
+  if (opt & TA_OPT_ALIGNCENTER) {
+    pos.x = rect.x + (rect.w - tw) / 2;
+  } else if (opt & TA_OPT_ALIGNRIGHT) {
+    pos.x = rect.x + rect.w - tw - ctx->style->padding;
+  } else {
+    pos.x = rect.x + ctx->style->padding;
+  }
+  ta_draw_text(ctx, font, str, -1, pos, ctx->style->colors[colorid]);
+  ta_pop_clip_rect(ctx);
+}
+
+
+int ta_mouse_over(ta_Context *ctx, ta_Rect rect) {
+  return rect_overlaps_vec2(rect, ctx->mouse_pos) &&
+    rect_overlaps_vec2(ta_get_clip_rect(ctx), ctx->mouse_pos) &&
+    in_hover_root(ctx);
+}
+
+
+void ta_update_control(ta_Context *ctx, ta_Id id, ta_Rect rect, int opt) {
+  int mouseover = ta_mouse_over(ctx, rect);
+
+  if (ctx->focus == id) { ctx->updated_focus = 1; }
+  if (opt & TA_OPT_NOINTERACT) { return; }
+  if (mouseover && !ctx->mouse_down) { ctx->hover = id; }
+
+  if (ctx->focus == id) {
+    if (ctx->mouse_pressed && !mouseover) { ta_set_focus(ctx, 0); }
+    if (!ctx->mouse_down && ~opt & TA_OPT_HOLDFOCUS) { ta_set_focus(ctx, 0); }
+  }
+
+  if (ctx->hover == id) {
+    if (ctx->mouse_pressed) {
+      ta_set_focus(ctx, id);
+    } else if (!mouseover) {
+      ctx->hover = 0;
+    }
+  }
+}
+
+
+void ta_text(ta_Context *ctx, const char *text) {
+  const char *start, *end, *p = text;
+  int width = -1;
+  ta_Font font = ctx->style->font;
+  ta_Color color = ctx->style->colors[TA_COLOR_TEXT];
+  ta_layout_begin_column(ctx);
+  ta_layout_row(ctx, 1, &width, ctx->text_height(font));
+  do {
+    ta_Rect r = ta_layout_next(ctx);
+    int w = 0;
+    start = end = p;
+    do {
+      const char* word = p;
+      while (*p && *p != ' ' && *p != '\n') { p++; }
+      w += ctx->text_width(font, word, p - word);
+      if (w > r.w && end != start) { break; }
+      w += ctx->text_width(font, p, 1);
+      end = p++;
+    } while (*end && *end != '\n');
+    ta_draw_text(ctx, font, start, end - start, ta_vec2(r.x, r.y), color);
+    p = end + 1;
+  } while (*end);
+  ta_layout_end_column(ctx);
+}
+
+
+void ta_label(ta_Context *ctx, const char *text) {
+  ta_draw_control_text(ctx, text, ta_layout_next(ctx), TA_COLOR_TEXT, 0);
+}
+
+
+int ta_button_ex(ta_Context *ctx, const char *label, int icon, int opt) {
+  int res = 0;
+  ta_Id id = label ? ta_get_id(ctx, label, strlen(label))
+                   : ta_get_id(ctx, &icon, sizeof(icon));
+  ta_Rect r = ta_layout_next(ctx);
+  ta_update_control(ctx, id, r, opt);
+  /* handle click */
+  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id) {
+    res |= TA_RES_SUBMIT;
+  }
+  /* draw */
+  ta_draw_control_frame(ctx, id, r, TA_COLOR_BUTTON, opt);
+  if (label) { ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, opt); }
+  if (icon) { ta_draw_icon(ctx, icon, r, ctx->style->colors[TA_COLOR_TEXT]); }
+  return res;
+}
+
+
+int ta_checkbox(ta_Context *ctx, const char *label, int *state) {
+  int res = 0;
+  ta_Id id = ta_get_id(ctx, &state, sizeof(state));
+  ta_Rect r = ta_layout_next(ctx);
+  ta_Rect box = ta_rect(r.x, r.y, r.h, r.h);
+  ta_update_control(ctx, id, r, 0);
+  /* handle click */
+  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id) {
+    res |= TA_RES_CHANGE;
+    *state = !*state;
+  }
+  /* draw */
+  ta_draw_control_frame(ctx, id, box, TA_COLOR_BASE, 0);
+  if (*state) {
+    ta_draw_icon(ctx, TA_ICON_CHECK, box, ctx->style->colors[TA_COLOR_TEXT]);
+  }
+  r = ta_rect(r.x + box.w, r.y, r.w - box.w, r.h);
+  ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, 0);
+  return res;
+}
+
+
+int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
+  int opt)
+{
+  int res = 0;
+  ta_update_control(ctx, id, r, opt | TA_OPT_HOLDFOCUS);
+
+  if (ctx->focus == id) {
+    /* handle text input */
+    int len = strlen(buf);
+    int n = ta_min(bufsz - len - 1, (int) strlen(ctx->input_text));
+    if (n > 0) {
+      memcpy(buf + len, ctx->input_text, n);
+      len += n;
+      buf[len] = '\0';
+      res |= TA_RES_CHANGE;
+    }
+    /* handle backspace */
+    if (ctx->key_pressed & TA_KEY_BACKSPACE && len > 0) {
+      /* skip utf-8 continuation bytes */
+      while ((buf[--len] & 0xc0) == 0x80 && len > 0);
+      buf[len] = '\0';
+      res |= TA_RES_CHANGE;
+    }
+    /* handle return */
+    if (ctx->key_pressed & TA_KEY_RETURN) {
+      ta_set_focus(ctx, 0);
+      res |= TA_RES_SUBMIT;
+    }
+  }
+
+  /* draw */
+  ta_draw_control_frame(ctx, id, r, TA_COLOR_BASE, opt);
+  if (ctx->focus == id) {
+    ta_Color color = ctx->style->colors[TA_COLOR_TEXT];
+    ta_Font font = ctx->style->font;
+    int textw = ctx->text_width(font, buf, -1);
+    int texth = ctx->text_height(font);
+    int ofx = r.w - ctx->style->padding - textw - 1;
+    int textx = r.x + ta_min(ofx, ctx->style->padding);
+    int texty = r.y + (r.h - texth) / 2;
+    ta_push_clip_rect(ctx, r);
+    ta_draw_text(ctx, font, buf, -1, ta_vec2(textx, texty), color);
+    ta_draw_rect(ctx, ta_rect(textx + textw, texty, 1, texth), color);
+    ta_pop_clip_rect(ctx);
+  } else {
+    ta_draw_control_text(ctx, buf, r, TA_COLOR_TEXT, opt);
+  }
+
+  return res;
+}
+
+
+static int number_textbox(ta_Context *ctx, ta_Real *value, ta_Rect r, ta_Id id) {
+  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->key_down & TA_KEY_SHIFT &&
+      ctx->hover == id
+  ) {
+    ctx->number_edit = id;
+    sprintf(ctx->number_edit_buf, TA_REAL_FMT, *value);
+  }
+  if (ctx->number_edit == id) {
+    int res = ta_textbox_raw(
+      ctx, ctx->number_edit_buf, sizeof(ctx->number_edit_buf), id, r, 0);
+    if (res & TA_RES_SUBMIT || ctx->focus != id) {
+      *value = strtod(ctx->number_edit_buf, NULL);
+      ctx->number_edit = 0;
+    } else {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+
+int ta_textbox_ex(ta_Context *ctx, char *buf, int bufsz, int opt) {
+  ta_Id id = ta_get_id(ctx, &buf, sizeof(buf));
+  ta_Rect r = ta_layout_next(ctx);
+  return ta_textbox_raw(ctx, buf, bufsz, id, r, opt);
+}
+
+
+int ta_slider_ex(ta_Context *ctx, ta_Real *value, ta_Real low, ta_Real high,
+  ta_Real step, const char *fmt, int opt)
+{
+  char buf[TA_MAX_FMT + 1];
+  ta_Rect thumb;
+  int x, w, res = 0;
+  ta_Real last = *value, v = last;
+  ta_Id id = ta_get_id(ctx, &value, sizeof(value));
+  ta_Rect base = ta_layout_next(ctx);
+
+  /* handle text input mode */
+  if (number_textbox(ctx, &v, base, id)) { return res; }
+
+  /* handle normal mode */
+  ta_update_control(ctx, id, base, opt);
+
+  /* handle input */
+  if (ctx->focus == id &&
+      (ctx->mouse_down | ctx->mouse_pressed) == TA_MOUSE_LEFT)
+  {
+    v = low + (ctx->mouse_pos.x - base.x) * (high - low) / base.w;
+    if (step) { v = ((long long)((v + step / 2) / step)) * step; }
+  }
+  /* clamp and store value, update res */
+  *value = v = ta_clamp(v, low, high);
+  if (last != v) { res |= TA_RES_CHANGE; }
+
+  /* draw base */
+  ta_draw_control_frame(ctx, id, base, TA_COLOR_BASE, opt);
+  /* draw thumb */
+  w = ctx->style->thumb_size;
+  x = (v - low) * (base.w - w) / (high - low);
+  thumb = ta_rect(base.x + x, base.y, w, base.h);
+  ta_draw_control_frame(ctx, id, thumb, TA_COLOR_BUTTON, opt);
+  /* draw text  */
+  sprintf(buf, fmt, v);
+  ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
+
+  return res;
+}
+
+
+int ta_number_ex(ta_Context *ctx, ta_Real *value, ta_Real step,
+  const char *fmt, int opt)
+{
+  char buf[TA_MAX_FMT + 1];
+  int res = 0;
+  ta_Id id = ta_get_id(ctx, &value, sizeof(value));
+  ta_Rect base = ta_layout_next(ctx);
+  ta_Real last = *value;
+
+  /* handle text input mode */
+  if (number_textbox(ctx, value, base, id)) { return res; }
+
+  /* handle normal mode */
+  ta_update_control(ctx, id, base, opt);
+
+  /* handle input */
+  if (ctx->focus == id && ctx->mouse_down == TA_MOUSE_LEFT) {
+    *value += ctx->mouse_delta.x * step;
+  }
+  /* set flag if value changed */
+  if (*value != last) { res |= TA_RES_CHANGE; }
+
+  /* draw base */
+  ta_draw_control_frame(ctx, id, base, TA_COLOR_BASE, opt);
+  /* draw text  */
+  sprintf(buf, fmt, *value);
+  ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
+
+  return res;
+}
+
+
+static int header(ta_Context *ctx, const char *label, int istreenode, int opt) {
+  ta_Rect r;
+  int active, expanded;
+  ta_Id id = ta_get_id(ctx, label, strlen(label));
+  int idx = ta_pool_get(ctx, ctx->treenode_pool, TA_TREENODEPOOL_SIZE, id);
+  int width = -1;
+  ta_layout_row(ctx, 1, &width, 0);
+
+  active = (idx >= 0);
+  expanded = (opt & TA_OPT_EXPANDED) ? !active : active;
+  r = ta_layout_next(ctx);
+  ta_update_control(ctx, id, r, 0);
+
+  /* handle click */
+  active ^= (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id);
+
+  /* update pool ref */
+  if (idx >= 0) {
+    if (active) { ta_pool_update(ctx, ctx->treenode_pool, idx); }
+           else { memset(&ctx->treenode_pool[idx], 0, sizeof(ta_PoolItem)); }
+  } else if (active) {
+    ta_pool_init(ctx, ctx->treenode_pool, TA_TREENODEPOOL_SIZE, id);
+  }
+
+  /* draw */
+  if (istreenode) {
+    if (ctx->hover == id) { ctx->draw_frame(ctx, r, TA_COLOR_BUTTONHOVER); }
+  } else {
+    ta_draw_control_frame(ctx, id, r, TA_COLOR_BUTTON, 0);
+  }
+  ta_draw_icon(
+    ctx, expanded ? TA_ICON_EXPANDED : TA_ICON_COLLAPSED,
+    ta_rect(r.x, r.y, r.h, r.h), ctx->style->colors[TA_COLOR_TEXT]);
+  r.x += r.h - ctx->style->padding;
+  r.w -= r.h - ctx->style->padding;
+  ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, 0);
+
+  return expanded ? TA_RES_ACTIVE : 0;
+}
+
+
+int ta_header_ex(ta_Context *ctx, const char *label, int opt) {
+  return header(ctx, label, 0, opt);
+}
+
+
+int ta_begin_treenode_ex(ta_Context *ctx, const char *label, int opt) {
+  int res = header(ctx, label, 1, opt);
+  if (res & TA_RES_ACTIVE) {
+    get_layout(ctx)->indent += ctx->style->indent;
+    push(ctx->id_stack, ctx->last_id);
+  }
+  return res;
+}
+
+
+void ta_end_treenode(ta_Context *ctx) {
+  get_layout(ctx)->indent -= ctx->style->indent;
+  ta_pop_id(ctx);
+}
+
+
+#define scrollbar(ctx, cnt, b, cs, x, y, w, h)                              \
+  do {                                                                      \
+    /* only add scrollbar if content size is larger than body */            \
+    int maxscroll = cs.y - b->h;                                            \
+                                                                            \
+    if (maxscroll > 0 && b->h > 0) {                                        \
+      ta_Rect base, thumb;                                                  \
+      ta_Id id = ta_get_id(ctx, "!scrollbar" #y, 11);                       \
+                                                                            \
+      /* get sizing / positioning */                                        \
+      base = *b;                                                            \
+      base.x = b->x + b->w;                                                 \
+      base.w = ctx->style->scrollbar_size;                                  \
+                                                                            \
+      /* handle input */                                                    \
+      ta_update_control(ctx, id, base, 0);                                  \
+      if (ctx->focus == id && ctx->mouse_down == TA_MOUSE_LEFT) {           \
+        cnt->scroll.y += ctx->mouse_delta.y * cs.y / base.h;                \
+      }                                                                     \
+      /* clamp scroll to limits */                                          \
+      cnt->scroll.y = ta_clamp(cnt->scroll.y, 0, maxscroll);                \
+                                                                            \
+      /* draw base and thumb */                                             \
+      ctx->draw_frame(ctx, base, TA_COLOR_SCROLLBASE);                      \
+      thumb = base;                                                         \
+      thumb.h = ta_max(ctx->style->thumb_size, base.h * b->h / cs.y);       \
+      thumb.y += cnt->scroll.y * (base.h - thumb.h) / maxscroll;            \
+      ctx->draw_frame(ctx, thumb, TA_COLOR_SCROLLTHUMB);                    \
+                                                                            \
+      /* set this as the scroll_target (will get scrolled on mousewheel) */ \
+      /* if the mouse is over it */                                         \
+      if (ta_mouse_over(ctx, *b)) { ctx->scroll_target = cnt; }             \
+    } else {                                                                \
+      cnt->scroll.y = 0;                                                    \
+    }                                                                       \
+  } while (0)
+
+
+static void scrollbars(ta_Context *ctx, ta_Container *cnt, ta_Rect *body) {
+  int sz = ctx->style->scrollbar_size;
+  ta_Vec2 cs = cnt->content_size;
+  cs.x += ctx->style->padding * 2;
+  cs.y += ctx->style->padding * 2;
+  ta_push_clip_rect(ctx, *body);
+  /* resize body to make room for scrollbars. use the current body rather than
+  ** `cnt->body` (which is from the previous frame and not yet initialised on
+  ** the first frame) so layout is stable from the very first frame */
+  if (cs.y > body->h) { body->w -= sz; }
+  if (cs.x > body->w) { body->h -= sz; }
+  /* to create a horizontal or vertical scrollbar almost-identical code is
+  ** used; only the references to `x|y` `w|h` need to be switched */
+  scrollbar(ctx, cnt, body, cs, x, y, w, h);
+  scrollbar(ctx, cnt, body, cs, y, x, h, w);
+  ta_pop_clip_rect(ctx);
+}
+
+
+static void push_container_body(
+  ta_Context *ctx, ta_Container *cnt, ta_Rect body, int opt
+) {
+  if (~opt & TA_OPT_NOSCROLL) { scrollbars(ctx, cnt, &body); }
+  push_layout(ctx, expand_rect(body, -ctx->style->padding), cnt->scroll);
+  cnt->body = body;
+}
+
+
+static void begin_root_container(ta_Context *ctx, ta_Container *cnt) {
+  push(ctx->container_stack, cnt);
+  /* push container to roots list and make it the current command list */
+  push(ctx->root_list, cnt);
+  push(ctx->root_stack, ctx->root);
+  ctx->root = cnt;
+  cnt->head = cnt->tail = -1;
+  cnt->is_root = 1;
+  /* set as hover root if the mouse is overlapping this container and it has a
+  ** higher zindex than the current hover root */
+  if (rect_overlaps_vec2(cnt->rect, ctx->mouse_pos) &&
+      (!ctx->next_hover_root || cnt->zindex > ctx->next_hover_root->zindex)
+  ) {
+    ctx->next_hover_root = cnt;
+  }
+  /* clipping is reset here in case a root-container is made within
+  ** another root-containers's begin/end block; this prevents the inner
+  ** root-container being clipped to the outer */
+  push(ctx->clip_stack, unclipped_rect);
+}
+
+
+static void end_root_container(ta_Context *ctx) {
+  /* restore the enclosing root's command list */
+  ctx->root = ctx->root_stack.items[ctx->root_stack.idx - 1];
+  pop(ctx->root_stack);
+  /* pop base clip rect and container */
+  ta_pop_clip_rect(ctx);
+  pop_container(ctx);
+}
+
+
+int ta_begin_window_ex(ta_Context *ctx, const char *title, ta_Rect rect, int opt) {
+  ta_Rect body;
+  ta_Id id = ta_get_id(ctx, title, strlen(title));
+  ta_Container *cnt = get_container(ctx, id, opt);
+  if (!cnt || !cnt->open) { return 0; }
+  push(ctx->id_stack, id);
+
+  if (cnt->rect.w == 0) { cnt->rect = rect; }
+  begin_root_container(ctx, cnt);
+  rect = body = cnt->rect;
+
+  /* draw frame */
+  if (~opt & TA_OPT_NOFRAME) {
+    ctx->draw_frame(ctx, rect, TA_COLOR_WINDOWBG);
+  }
+
+  /* do title bar */
+  if (~opt & TA_OPT_NOTITLE) {
+    ta_Rect tr = rect;
+    tr.h = ctx->style->title_height;
+    ctx->draw_frame(ctx, tr, TA_COLOR_TITLEBG);
+
+    /* do title text */
+    if (~opt & TA_OPT_NOTITLE) {
+      ta_Id id = ta_get_id(ctx, "!title", 6);
+      ta_update_control(ctx, id, tr, opt);
+      ta_draw_control_text(ctx, title, tr, TA_COLOR_TITLETEXT, opt);
+      if (id == ctx->focus && ctx->mouse_down == TA_MOUSE_LEFT) {
+        cnt->rect.x += ctx->mouse_delta.x;
+        cnt->rect.y += ctx->mouse_delta.y;
+      }
+      body.y += tr.h;
+      body.h -= tr.h;
+    }
+
+    /* do `close` button */
+    if (~opt & TA_OPT_NOCLOSE) {
+      ta_Id id = ta_get_id(ctx, "!close", 6);
+      ta_Rect r = ta_rect(tr.x + tr.w - tr.h, tr.y, tr.h, tr.h);
+      tr.w -= r.w;
+      ta_draw_icon(ctx, TA_ICON_CLOSE, r, ctx->style->colors[TA_COLOR_TITLETEXT]);
+      ta_update_control(ctx, id, r, opt);
+      if (ctx->mouse_pressed == TA_MOUSE_LEFT && id == ctx->focus) {
+        cnt->open = 0;
+      }
+    }
+  }
+
+  push_container_body(ctx, cnt, body, opt);
+
+  /* do `resize` handle */
+  if (~opt & TA_OPT_NORESIZE) {
+    int sz = ctx->style->title_height;
+    ta_Id id = ta_get_id(ctx, "!resize", 7);
+    ta_Rect r = ta_rect(rect.x + rect.w - sz, rect.y + rect.h - sz, sz, sz);
+    ta_update_control(ctx, id, r, opt);
+    if (id == ctx->focus && ctx->mouse_down == TA_MOUSE_LEFT) {
+      cnt->rect.w = ta_max(96, cnt->rect.w + ctx->mouse_delta.x);
+      cnt->rect.h = ta_max(64, cnt->rect.h + ctx->mouse_delta.y);
+    }
+  }
+
+  /* resize to content size */
+  if (opt & TA_OPT_AUTOSIZE) {
+    ta_Rect r = get_layout(ctx)->body;
+    cnt->rect.w = cnt->content_size.x + (cnt->rect.w - r.w);
+    cnt->rect.h = cnt->content_size.y + (cnt->rect.h - r.h);
+  }
+
+  /* close if this is a popup window and elsewhere was clicked */
+  if (opt & TA_OPT_POPUP && ctx->mouse_pressed && ctx->hover_root != cnt) {
+    cnt->open = 0;
+  }
+
+  ta_push_clip_rect(ctx, cnt->body);
+  return TA_RES_ACTIVE;
+}
+
+
+void ta_end_window(ta_Context *ctx) {
+  ta_pop_clip_rect(ctx);
+  end_root_container(ctx);
+}
+
+
+void ta_open_popup(ta_Context *ctx, const char *name) {
+  ta_Container *cnt = ta_get_container(ctx, name);
+  /* set as hover root so popup isn't closed in begin_window_ex()  */
+  ctx->hover_root = ctx->next_hover_root = cnt;
+  /* position at mouse cursor, open and bring-to-front */
+  cnt->rect = ta_rect(ctx->mouse_pos.x, ctx->mouse_pos.y, 1, 1);
+  cnt->open = 1;
+  ta_bring_to_front(ctx, cnt);
+}
+
+
+int ta_begin_popup(ta_Context *ctx, const char *name) {
+  int opt = TA_OPT_POPUP | TA_OPT_AUTOSIZE | TA_OPT_NORESIZE |
+            TA_OPT_NOSCROLL | TA_OPT_NOTITLE | TA_OPT_CLOSED;
+  return ta_begin_window_ex(ctx, name, ta_rect(0, 0, 0, 0), opt);
+}
+
+
+void ta_end_popup(ta_Context *ctx) {
+  ta_end_window(ctx);
+}
+
+
+void ta_begin_panel_ex(ta_Context *ctx, const char *name, int opt) {
+  ta_Container *cnt;
+  ta_push_id(ctx, name, strlen(name));
+  cnt = get_container(ctx, ctx->last_id, opt);
+  cnt->rect = ta_layout_next(ctx);
+  if (~opt & TA_OPT_NOFRAME) {
+    ctx->draw_frame(ctx, cnt->rect, TA_COLOR_PANELBG);
+  }
+  push(ctx->container_stack, cnt);
+  push_container_body(ctx, cnt, cnt->rect, opt);
+  ta_push_clip_rect(ctx, cnt->body);
+}
+
+
+void ta_end_panel(ta_Context *ctx) {
+  ta_pop_clip_rect(ctx);
+  pop_container(ctx);
+}

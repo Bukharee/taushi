@@ -1,0 +1,181 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#ifndef TAUSHI_GPU_H
+#define TAUSHI_GPU_H
+
+#include <stdint.h>
+#include "taushi_display.h"
+
+/*
+** taushi's painter backend ABI.
+**
+** The core emits one linear display list of ta_GpuCommand records. A painter
+** backend turns that list into pixels: it bins commands into tiles, hashes the
+** inputs and repaints only changed tiles into a persistent target.
+**
+** Backends are platform-specific (Metal on macOS, D3D12 on Windows, a CPU
+** reference renderer for tests). The command language describes rendering, not
+** widgets: a backend never sees a window, button or timeline.
+*/
+
+#define TA_GPU_ABI_VERSION TA_DISPLAY_ABI_VERSION
+
+typedef struct {
+  uint32_t tiles_total;
+  uint32_t tiles_painted;
+  uint32_t tiles_skipped;
+  uint32_t draw_calls;
+  uint32_t frame_allocs;
+  uint64_t frame_id;
+  int painted;
+} ta_PaintStats;
+
+
+/*============================================================================
+** command list builder
+**============================================================================*/
+
+typedef struct {
+  ta_GpuCommand *commands;
+  uint32_t command_capacity;
+  uint32_t command_count;
+  ta_Vertex *vertices;
+  uint32_t vertex_capacity;
+  uint32_t vertex_count;
+  ta_Glyph *glyphs;
+  uint32_t glyph_capacity;
+  uint32_t glyph_count;
+} ta_GpuList;
+
+void ta_gpu_list_init(ta_GpuList *list,
+  ta_GpuCommand *commands, uint32_t command_capacity,
+  ta_Vertex *vertices, uint32_t vertex_capacity,
+  ta_Glyph *glyphs, uint32_t glyph_capacity);
+void ta_gpu_list_reset(ta_GpuList *list);
+
+/* pack a color into the 0xAABBGGRR layout used by raw command fields */
+uint32_t ta_gpu_pack_color(ta_Color color);
+
+/* All push functions return NULL if capacity is exhausted and leave the list
+** unchanged. */
+ta_GpuCommand *ta_gpu_push(ta_GpuList *list, ta_GpuCommandType type);
+ta_GpuCommand *ta_gpu_rect(ta_GpuList *list, ta_Rect rect,
+  ta_Color color, float radius);
+ta_GpuCommand *ta_gpu_circle(ta_GpuList *list, ta_Rect rect, ta_Color color);
+ta_GpuCommand *ta_gpu_ring(ta_GpuList *list, ta_Rect rect,
+  ta_Color color, float thickness);
+ta_GpuCommand *ta_gpu_texture(ta_GpuList *list, ta_Rect rect,
+  ta_TextureId texture, ta_Color tint);
+ta_GpuCommand *ta_gpu_texture_uv(ta_GpuList *list, ta_Rect rect,
+  ta_TextureId texture, ta_Color tint,
+  float u0, float v0, float u1, float v1);
+ta_GpuCommand *ta_gpu_glyphs(ta_GpuList *list, ta_Rect bounds,
+  ta_TextureId atlas, ta_Color color, const ta_Glyph *glyphs,
+  uint32_t glyph_count);
+ta_GpuCommand *ta_gpu_triangles(ta_GpuList *list, ta_Rect bounds,
+  const ta_Vertex *vertices, uint32_t vertex_count);
+ta_GpuCommand *ta_gpu_lines(ta_GpuList *list, ta_Rect bounds,
+  const ta_Vertex *vertices, uint32_t vertex_count, float width);
+ta_GpuCommand *ta_gpu_clip_push(ta_GpuList *list, ta_Rect rect);
+ta_GpuCommand *ta_gpu_clip_pop(ta_GpuList *list);
+ta_GpuCommand *ta_gpu_alpha_begin(ta_GpuList *list,
+  ta_Rect bounds, float opacity);
+ta_GpuCommand *ta_gpu_alpha_end(ta_GpuList *list);
+ta_GpuCommand *ta_gpu_shapes_begin(ta_GpuList *list, ta_Rect bounds,
+  ta_Color fill, ta_Color outline, float outline_width);
+ta_GpuCommand *ta_gpu_shapes_end(ta_GpuList *list);
+ta_GpuCommand *ta_gpu_transform_push(ta_GpuList *list, ta_Rect bounds,
+  float a, float b, float c, float d, float e, float f);
+ta_GpuCommand *ta_gpu_transform_pop(ta_GpuList *list);
+
+
+/*============================================================================
+** backend interface
+**============================================================================*/
+
+enum {
+  TA_COLOR_SPACE_SRGB = 0,
+  TA_COLOR_SPACE_DISPLAY_P3,
+  TA_COLOR_SPACE_EXTENDED_LINEAR
+};
+
+enum {
+  TA_TEXTURE_RGBA8 = 0,
+  TA_TEXTURE_BGRA8,
+  TA_TEXTURE_R8,
+  TA_TEXTURE_RGBA16F
+};
+
+enum {
+  TA_TEXTURE_DYNAMIC  = 1u << 0,
+  TA_TEXTURE_EXTERNAL = 1u << 1,
+  TA_TEXTURE_MIPMAPS  = 1u << 2,
+  /* Sample with linear filtering. Anti-aliased glyph atlases set this; pixel
+  ** art, icons and UI atlas sprites leave it clear and stay nearest-neighbour. */
+  TA_TEXTURE_SMOOTH   = 1u << 3
+};
+
+typedef struct {
+  int width, height;
+  float scale;
+  int tile_size;            /* 0 = backend default */
+  int vsync;
+  int color_space;          /* TA_COLOR_SPACE_* */
+} ta_SurfaceDesc;
+
+typedef struct {
+  int width, height;
+  uint32_t format;          /* TA_TEXTURE_* */
+  uint32_t flags;           /* TA_TEXTURE_* flags */
+  void *native;             /* backend-specific (IOSurface, MTLTexture, ...) */
+} ta_TextureDesc;
+
+typedef struct {
+  int x, y, w, h;
+  int stride;               /* bytes per row */
+  const void *pixels;
+} ta_TextureUpdate;
+
+typedef struct ta_Backend ta_Backend;
+typedef struct ta_BackendVTable ta_BackendVTable;
+
+struct ta_Backend {
+  const ta_BackendVTable *vt;
+  void *user;
+};
+
+struct ta_BackendVTable {
+  uint32_t abi_version;
+  const char *name;
+
+  int  (*init)(ta_Backend *backend, const ta_SurfaceDesc *desc);
+  void (*shutdown)(ta_Backend *backend);
+  int  (*resize)(ta_Backend *backend,
+         int width, int height, float scale);
+
+  int  (*create_texture)(ta_Backend *backend,
+         const ta_TextureDesc *desc, ta_TextureId *texture);
+  void (*destroy_texture)(ta_Backend *backend, ta_TextureId texture);
+  int  (*update_texture)(ta_Backend *backend, ta_TextureId texture,
+         const ta_TextureUpdate *update);
+
+  /* Submit a frame. The backend bins commands into tiles, hashes them against
+  ** the previous frame and paints only changed tiles. Returns 0 if the frame
+  ** was skipped, 1 if painted, or a negative value on error. */
+  int  (*submit)(ta_Backend *backend, const ta_Frame *frame,
+         ta_PaintStats *stats);
+  int  (*present)(ta_Backend *backend);
+
+  /* Force tiles to be repainted; useful for external content revisions. */
+  void (*invalidate)(ta_Backend *backend, ta_Rect rect);
+};
+
+/* Returns nonzero when the backend's major ABI version matches this build. */
+int ta_backend_abi_compatible(const ta_BackendVTable *vt);
+
+#endif

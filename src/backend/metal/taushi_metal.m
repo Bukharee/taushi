@@ -1,0 +1,1115 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#import <Cocoa/Cocoa.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <assert.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "taushi_metal.h"
+#include "taushi.h"
+
+#define TA_METAL_FRAME_SLOTS 3
+
+typedef struct {
+  float x, y;
+  float u, v;
+  float r, g, b, a;
+  float shape_type, shape_p0, shape_p1, shape_p2;
+} TaMetalVertex;
+
+typedef struct {
+  __unsafe_unretained id<MTLTexture> texture;
+  ta_Rect scissor;
+  uint32_t first;
+  uint32_t count;
+  uint32_t linear;
+} TaMetalDraw;
+
+typedef struct {
+  uint32_t cmd_count, glyph_count, vert_count, tex_count;
+  uint32_t tile_size, cols, rows, width, height, valid;
+} TaCacheParams;
+
+static int min_int(int a, int b) { return a < b ? a : b; }
+static int max_int(int a, int b) { return a > b ? a : b; }
+static ta_Rect rect_make(int x, int y, int w, int h) {
+  ta_Rect r = { x, y, w, h };
+  return r;
+}
+static ta_Color color_make(int r, int g, int b, int a) {
+  ta_Color c = { (unsigned char) r, (unsigned char) g,
+    (unsigned char) b, (unsigned char) a };
+  return c;
+}
+
+static const char *metal_shader =
+  "#include <metal_stdlib>\n"
+  "using namespace metal;\n"
+  "struct V { float2 pos; float2 uv; float4 color; float4 shape; };\n"
+  "struct VOut { float4 pos [[position]]; float2 uv; float4 color; float4 shape; };\n"
+  "vertex VOut vmain(uint vid [[vertex_id]],\n"
+  "  const device V *verts [[buffer(0)]],\n"
+  "  const device float2 *size [[buffer(1)]])\n"
+  "{\n"
+  "  V v = verts[vid];\n"
+  "  VOut o;\n"
+  "  float2 p = v.pos / *size;\n"
+  "  o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);\n"
+  "  o.uv = v.uv;\n"
+  "  o.color = v.color;\n"
+  "  o.shape = v.shape;\n"
+  "  return o;\n"
+  "}\n"
+  "fragment float4 fmain(VOut in [[stage_in]],\n"
+  "  texture2d<float> tex [[texture(0)]],\n"
+  "  sampler samp [[sampler(0)]])\n"
+  "{\n"
+  "  if (in.shape.x > 0.5) {\n"
+  "    float2 p = (in.uv - 0.5) * 2.0;\n"
+  "    float d;\n"
+  "    if (in.shape.x < 1.5) { d = length(p) - 1.0; }\n"
+  "    else if (in.shape.x < 2.5) {\n"
+  "      float rlen = length(p);\n"
+  "      if (in.shape.y <= 0.0) { d = rlen - 1.0; }\n"
+  "      else { d = max(rlen - 1.0, (1.0 - in.shape.y) - rlen); }\n"
+  "    }\n"
+  "    else if (in.shape.x < 3.5) { d = abs(p.x)+abs(p.y)-1.0; }\n"
+  "    else {\n"
+  "      float2 he = float2(in.shape.z, in.shape.w);\n"
+  "      float2 pix = (in.uv - 0.5) * 2.0 * he;\n"
+  "      float2 q = abs(pix) - (he - in.shape.y);\n"
+  "      d = length(max(q,0.0)) + min(max(q.x,q.y),0.0) - in.shape.y;\n"
+  "    }\n"
+  "    float a = 1.0 - smoothstep(-0.015, 0.015, d);\n"
+  "    if (a <= 0.0) discard_fragment();\n"
+  "    return float4(in.color.rgb, in.color.a * a);\n"
+  "  }\n"
+  "  return tex.sample(samp, in.uv) * in.color;\n"
+  "}\n";
+
+static const char *cache_shader =
+  "struct Cmd { uint type; uint flags; float x,y,w,h; uint color; uint texture;\n"
+  "  float p0,p1,p2,p3; uint d0,d1,r0,r1; };\n"
+  "struct Glyph { float x,y,w,h,u0,v0,u1,v1; };\n"
+  "struct Vert { float x,y,u,v; uint color; };\n"
+  "struct TexRev { uint id; uint pad; ulong rev; };\n"
+  "struct Params { uint cmd_count, glyph_count, vert_count, tex_count;\n"
+  "  uint tile_size, cols, rows, width, height, valid; };\n"
+  "uint fnv(uint h, uint v) { return (h ^ v) * 16777619u; }\n"
+  "uint ff(uint h, float f) { return fnv(h, as_type<uint>(f)); }\n"
+  "int4 cmd_rect(thread const Cmd &c) {\n"
+  "  return int4((int)c.x, (int)c.y, (int)c.x + (int)c.w, (int)c.y + (int)c.h);\n"
+  "}\n"
+  "int4 isect(int4 a, int4 b) {\n"
+  "  int x0=max(a.x,b.x), y0=max(a.y,b.y);\n"
+  "  int x1=min(a.z,b.z), y1=min(a.w,b.w);\n"
+  "  if (x1 < x0) x1 = x0; if (y1 < y0) y1 = y0;\n"
+  "  return int4(x0,y0,x1,y1);\n"
+  "}\n"
+  "bool overlap(int4 a, int4 b) {\n"
+  "  return a.x < b.z && a.z > b.x && a.y < b.w && a.w > b.y;\n"
+  "}\n"
+  "uint hash_cmd(uint h, thread const Cmd &c, int4 r) {\n"
+  "  h=fnv(h,c.type); h=fnv(h,c.flags);\n"
+  "  h=ff(h,c.x); h=ff(h,c.y); h=ff(h,c.w); h=ff(h,c.h);\n"
+  "  h=fnv(h,as_type<uint>(float(r.x))); h=fnv(h,as_type<uint>(float(r.y)));\n"
+  "  h=fnv(h,as_type<uint>(float(r.z-r.x)));\n"
+  "  h=fnv(h,as_type<uint>(float(r.w-r.y)));\n"
+  "  h=fnv(h,c.color); h=fnv(h,c.texture);\n"
+  "  h=ff(h,c.p0); h=ff(h,c.p1); h=ff(h,c.p2); h=ff(h,c.p3);\n"
+  "  h=fnv(h,c.d0); h=fnv(h,c.d1);\n"
+  "  return h;\n"
+  "}\n"
+  "kernel void cache_kernel(\n"
+  "  device const Cmd *cmds [[buffer(0)]],\n"
+  "  device const Glyph *glyphs [[buffer(1)]],\n"
+  "  device const Vert *verts [[buffer(2)]],\n"
+  "  device const TexRev *texs [[buffer(3)]],\n"
+  "  device const uint *prev [[buffer(4)]],\n"
+  "  device uint *cur [[buffer(5)]],\n"
+  "  device uint *dirty [[buffer(6)]],\n"
+  "  constant Params &p [[buffer(7)]],\n"
+  "  uint gid [[thread_position_in_grid]])\n"
+  "{\n"
+  "  if (gid >= p.cols * p.rows) return;\n"
+  "  uint tx = gid % p.cols, ty = gid / p.cols;\n"
+  "  int4 tile = int4((int)(tx*p.tile_size), (int)(ty*p.tile_size),\n"
+  "    (int)(min((tx+1)*p.tile_size, p.width)),\n"
+  "    (int)(min((ty+1)*p.tile_size, p.height)));\n"
+  "  int4 clip = int4(0,0,(int)p.width,(int)p.height);\n"
+  "  int4 stack[32]; int depth = 0;\n"
+  "  uint h = 2166136261u; uint forced = 0;\n"
+  "  for (uint i=0; i<p.cmd_count; i++) {\n"
+  "    Cmd c = cmds[i];\n"
+  "    if (c.type == 9) { clip = isect(cmd_rect(c), tile); depth = 0; continue; }\n"
+  "    if (c.type == 10) { if (depth < 32) stack[depth++] = clip;\n"
+  "      clip = isect(clip, cmd_rect(c)); continue; }\n"
+  "    if (c.type == 11) { if (depth > 0) clip = stack[--depth]; continue; }\n"
+  "    int4 eff = isect(cmd_rect(c), clip);\n"
+  "    if (eff.z <= eff.x || eff.w <= eff.y || !overlap(eff, tile)) continue;\n"
+  "    h = hash_cmd(h, c, eff);\n"
+  "    if (c.flags & 6u) forced = 1;\n"
+  "    if (c.type == 6) {\n"
+  "      for (uint g=0; g<c.d1 && c.d0+g<p.glyph_count; g++) {\n"
+  "        Glyph q = glyphs[c.d0+g];\n"
+  "        h=ff(h,q.x); h=ff(h,q.y); h=ff(h,q.w); h=ff(h,q.h);\n"
+  "        h=ff(h,q.u0); h=ff(h,q.v0); h=ff(h,q.u1); h=ff(h,q.v1);\n"
+  "      }\n"
+  "    }\n"
+  "    if (c.type == 7 || c.type == 8) {\n"
+  "      for (uint v=0; v<c.d1 && c.d0+v<p.vert_count; v++) {\n"
+  "        Vert q = verts[c.d0+v];\n"
+  "        h=ff(h,q.x); h=ff(h,q.y); h=ff(h,q.u); h=ff(h,q.v);\n"
+  "        h=fnv(h,q.color);\n"
+  "      }\n"
+  "    }\n"
+  "    if (c.type == 5 || c.type == 6) {\n"
+  "      for (uint t=0; t<p.tex_count; t++) {\n"
+  "        if (texs[t].id == c.texture) {\n"
+  "          h=fnv(h,(uint)texs[t].rev); h=fnv(h,(uint)(texs[t].rev>>32));\n"
+  "          break;\n"
+  "        }\n"
+  "      }\n"
+  "    }\n"
+  "  }\n"
+  "  uint was = prev[gid];\n"
+  "  dirty[gid] = (p.valid == 0 || forced || was != h) ? 1u : 0u;\n"
+  "  cur[gid] = h;\n"
+  "}\n";
+
+
+@interface TaMetalState : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, strong) CAMetalLayer *layer;
+@property (nonatomic, strong) id<MTLRenderPipelineState> uiPipeline;
+@property (nonatomic, strong) id<MTLRenderPipelineState> clearPipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> cachePipeline;
+@property (nonatomic, strong) id<MTLSamplerState> sampler;
+@property (nonatomic, strong) id<MTLSamplerState> linearSampler;
+@property (nonatomic, strong) id<MTLTexture> target;
+@property (nonatomic, strong) MTLRenderPassDescriptor *renderPass;
+@property (nonatomic, strong) id<MTLTexture> white;
+@property (nonatomic, strong) NSMutableArray *textures;
+@property (nonatomic, assign) int width;
+@property (nonatomic, assign) int height;
+@property (nonatomic, assign) int tileSize;
+@property (nonatomic, assign) int cols;
+@property (nonatomic, assign) int rows;
+@property (nonatomic, assign) uint32_t maxCommands;
+@property (nonatomic, assign) uint32_t maxGlyphs;
+@property (nonatomic, assign) uint32_t maxVertices;
+@property (nonatomic, assign) uint32_t maxTextures;
+@property (nonatomic, assign) uint32_t maxDraws;
+@property (nonatomic, assign) uint32_t maxDrawVerts;
+@property (nonatomic, assign) uint32_t *textureGens;
+@property (nonatomic, assign) unsigned char *textureLinear;
+- (instancetype)initWithView:(NSView*)view width:(int)width height:(int)height
+  tileSize:(int)tileSize config:(const ta_MetalConfig*)config;
+- (void)resize:(int)width height:(int)height;
+- (ta_TextureId)createTexture:(const ta_TextureDesc*)desc;
+- (id<MTLTexture>)textureFor:(ta_TextureId)texture_id;
+- (void)invalidateCache;
+- (void)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats;
+- (int)present;
+@end
+
+
+@implementation TaMetalState {
+  id<MTLBuffer> _hashA;
+  id<MTLBuffer> _hashB;
+  id<MTLBuffer> _dirtyBuf;
+  BOOL _cacheValid;
+  NSUInteger _cacheTiles;
+  __unsafe_unretained NSView *_view;
+  float _scale;
+  int _pixelWidth;
+  int _pixelHeight;
+  id<MTLBuffer> _cmdBufs[TA_METAL_FRAME_SLOTS];
+  id<MTLBuffer> _glyphBufs[TA_METAL_FRAME_SLOTS];
+  id<MTLBuffer> _vertBufs[TA_METAL_FRAME_SLOTS];
+  id<MTLBuffer> _texBufs[TA_METAL_FRAME_SLOTS];
+  id<MTLBuffer> _drawVertBufs[TA_METAL_FRAME_SLOTS];
+  TaMetalVertex *_drawVerts;
+  TaMetalDraw *_draws;
+  uint32_t *_textureGens;
+  unsigned char *_textureLinear;
+  unsigned char *_seen;
+  ta_Rect *_runs;
+  NSUInteger _scratchTiles;
+  uint32_t _frameSlot;
+}
+
+- (instancetype)initWithView:(NSView*)view width:(int)width height:(int)height
+  tileSize:(int)tileSize config:(const ta_MetalConfig*)config
+{
+  self = [super init];
+  NSError *error = nil;
+  id<MTLLibrary> library;
+  MTLRenderPipelineDescriptor *pd;
+  MTLSamplerDescriptor *sd;
+  NSString *source;
+  ta_MetalConfig cfg;
+  if (!self) { return nil; }
+  if (config) {
+    cfg = *config;
+  } else {
+    cfg.command_capacity = TA_COMMAND_CAPACITY;
+    cfg.glyph_capacity = TA_GLYPH_CAPACITY;
+    cfg.vertex_capacity = TA_VERTEX_CAPACITY;
+    cfg.texture_capacity = TA_TEXTURE_CAPACITY;
+    cfg.tile_size = tileSize > 0 ? tileSize : 32;
+  }
+  if (cfg.command_capacity == 0 || cfg.glyph_capacity == 0 ||
+      cfg.vertex_capacity == 0 || cfg.texture_capacity == 0) {
+    return nil;
+  }
+  _maxCommands = cfg.command_capacity;
+  _maxGlyphs = cfg.glyph_capacity;
+  _maxVertices = cfg.vertex_capacity;
+  _maxTextures = cfg.texture_capacity;
+  _maxDraws = cfg.command_capacity + cfg.glyph_capacity + 1;
+  _maxDrawVerts = (cfg.command_capacity + cfg.glyph_capacity) * 6 + 12;
+  if (cfg.tile_size > 0) { tileSize = cfg.tile_size; }
+
+  _device = MTLCreateSystemDefaultDevice();
+  if (!_device) { return nil; }
+  _queue = [_device newCommandQueue];
+  _view = view;
+  _layer = [CAMetalLayer layer];
+  _layer.device = _device;
+  _layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+  _layer.framebufferOnly = NO;
+  _scale = view.window ? (float) view.window.backingScaleFactor : 1.0f;
+  _layer.contentsScale = _scale;
+  view.wantsLayer = YES;
+  view.layer = _layer;
+  _width = width;
+  _height = height;
+  _tileSize = tileSize > 0 ? tileSize : 32;
+  _layer.frame = view.bounds;
+  _layer.drawableSize = CGSizeMake(width * _scale, height * _scale);
+
+  source = [NSString stringWithFormat:@"%s\n%s", metal_shader, cache_shader];
+  library = [_device newLibraryWithSource:source options:nil error:&error];
+  if (!library) {
+    NSLog(@"taushi metal shader: %@", error);
+    return nil;
+  }
+
+  pd = [MTLRenderPipelineDescriptor new];
+  pd.vertexFunction = [library newFunctionWithName:@"vmain"];
+  pd.fragmentFunction = [library newFunctionWithName:@"fmain"];
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+  pd.colorAttachments[0].blendingEnabled = YES;
+  pd.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+  pd.colorAttachments[0].destinationRGBBlendFactor =
+    MTLBlendFactorOneMinusSourceAlpha;
+  pd.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+  pd.colorAttachments[0].destinationAlphaBlendFactor =
+    MTLBlendFactorOneMinusSourceAlpha;
+  _uiPipeline = [_device newRenderPipelineStateWithDescriptor:pd error:&error];
+  if (!_uiPipeline) { NSLog(@"taushi metal pipeline: %@", error); return nil; }
+
+  pd.colorAttachments[0].blendingEnabled = NO;
+  _clearPipeline = [_device newRenderPipelineStateWithDescriptor:pd
+    error:&error];
+  if (!_clearPipeline) { NSLog(@"taushi metal clear pipeline: %@", error); return nil; }
+
+  _cachePipeline = [_device
+    newComputePipelineStateWithFunction:
+      [library newFunctionWithName:@"cache_kernel"] error:&error];
+  if (!_cachePipeline) { NSLog(@"taushi metal cache pipeline: %@", error); return nil; }
+
+  sd = [MTLSamplerDescriptor new];
+  sd.minFilter = MTLSamplerMinMagFilterNearest;
+  sd.magFilter = MTLSamplerMinMagFilterNearest;
+  sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
+  sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
+  _sampler = [_device newSamplerStateWithDescriptor:sd];
+  sd.minFilter = MTLSamplerMinMagFilterLinear;
+  sd.magFilter = MTLSamplerMinMagFilterLinear;
+  _linearSampler = [_device newSamplerStateWithDescriptor:sd];
+
+  {
+    uint32_t white = 0xffffffffu;
+    MTLTextureDescriptor *td = [MTLTextureDescriptor
+      texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+      width:1 height:1 mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    _white = [_device newTextureWithDescriptor:td];
+    [_white replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+      withBytes:&white bytesPerRow:4];
+  }
+
+  _textures = [NSMutableArray arrayWithCapacity:_maxTextures];
+  for (NSUInteger i = 0; i < _maxTextures; i++) {
+    [_textures addObject:[NSNull null]];
+  }
+  _drawVerts = ta_memory_calloc((size_t) _maxDrawVerts,
+    sizeof(TaMetalVertex));
+  _draws = ta_memory_calloc((size_t) _maxDraws,
+    sizeof(TaMetalDraw));
+  _textureGens = ta_memory_calloc((size_t) _maxTextures,
+    sizeof(uint32_t));
+  _textureLinear = ta_memory_calloc((size_t) _maxTextures, 1);
+  self.textureGens = _textureGens;
+  self.textureLinear = _textureLinear;
+  if (!_drawVerts || !_draws || !_textureGens || !_textureLinear) {
+    return nil;
+  }
+  for (NSUInteger slot = 0; slot < TA_METAL_FRAME_SLOTS; slot++) {
+    _cmdBufs[slot] = [_device
+      newBufferWithLength:(NSUInteger) _maxCommands * sizeof(ta_GpuCommand)
+      options:MTLResourceStorageModeShared];
+    _glyphBufs[slot] = [_device
+      newBufferWithLength:(NSUInteger) _maxGlyphs * sizeof(ta_Glyph)
+      options:MTLResourceStorageModeShared];
+    _vertBufs[slot] = [_device
+      newBufferWithLength:(NSUInteger) _maxVertices * sizeof(ta_Vertex)
+      options:MTLResourceStorageModeShared];
+    _texBufs[slot] = [_device
+      newBufferWithLength:(NSUInteger) _maxTextures *
+        sizeof(ta_TextureRevision)
+      options:MTLResourceStorageModeShared];
+    _drawVertBufs[slot] = [_device
+      newBufferWithLength:(NSUInteger) _maxDrawVerts *
+        sizeof(TaMetalVertex)
+      options:MTLResourceStorageModeShared];
+    if (!_cmdBufs[slot] || !_glyphBufs[slot] || !_vertBufs[slot] ||
+        !_texBufs[slot] || !_drawVertBufs[slot]) {
+      return nil;
+    }
+  }
+  [self resize:width height:height];
+  return self;
+}
+
+
+- (void)dealloc {
+  ta_memory_free(_drawVerts);
+  ta_memory_free(_draws);
+  ta_memory_free(_seen);
+  ta_memory_free(_runs);
+  ta_memory_free(_textureGens);
+  ta_memory_free(_textureLinear);
+}
+
+
+- (void)resize:(int)width height:(int)height {
+  MTLTextureDescriptor *td;
+  NSUInteger tiles;
+  _width = width;
+  _height = height;
+  _scale = _view.window ? (float) _view.window.backingScaleFactor : _scale;
+  if (_scale < 1.0f) { _scale = 1.0f; }
+  _pixelWidth = (int) (width * _scale);
+  _pixelHeight = (int) (height * _scale);
+  _layer.contentsScale = _scale;
+  _cols = (width + _tileSize - 1) / _tileSize;
+  _rows = (height + _tileSize - 1) / _tileSize;
+  tiles = (NSUInteger) _cols * (NSUInteger) _rows;
+  _layer.frame = NSMakeRect(0, 0, width, height);
+  _layer.drawableSize = CGSizeMake(_pixelWidth, _pixelHeight);
+  td = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    width:_pixelWidth height:_pixelHeight mipmapped:NO];
+  td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  td.storageMode = MTLStorageModePrivate;
+  _target = [_device newTextureWithDescriptor:td];
+  _renderPass = [MTLRenderPassDescriptor renderPassDescriptor];
+  _renderPass.colorAttachments[0].texture = _target;
+  _renderPass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+  _renderPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  if (tiles != _cacheTiles) {
+    _hashA = [_device newBufferWithLength:tiles * sizeof(uint32_t)
+      options:MTLResourceStorageModeShared];
+    _hashB = [_device newBufferWithLength:tiles * sizeof(uint32_t)
+      options:MTLResourceStorageModeShared];
+    _dirtyBuf = [_device newBufferWithLength:tiles * sizeof(uint32_t)
+      options:MTLResourceStorageModeShared];
+    _cacheTiles = tiles;
+  }
+  if (tiles != _scratchTiles) {
+    ta_memory_free(_seen);
+    ta_memory_free(_runs);
+    _seen = ta_memory_calloc(tiles, 1);
+    _runs = ta_memory_alloc(tiles * sizeof(ta_Rect));
+    _scratchTiles = tiles;
+  }
+  _cacheValid = NO;
+}
+
+
+- (void)invalidateCache {
+  _cacheValid = NO;
+}
+
+
+- (ta_TextureId)createTexture:(const ta_TextureDesc*)desc {
+  NSUInteger index = 0;
+  id<MTLTexture> texture;
+  MTLTextureDescriptor *td;
+  MTLPixelFormat format;
+  NSUInteger bpp;
+  while (index < _textures.count &&
+         [_textures[index] isKindOfClass:[NSNull class]] == NO) {
+    index++;
+  }
+  if (index >= _maxTextures) { return 0; }
+
+  switch (desc->format) {
+    case TA_TEXTURE_R8:     format = MTLPixelFormatRGBA8Unorm; bpp = 4; break;
+    case TA_TEXTURE_RGBA8:  format = MTLPixelFormatRGBA8Unorm; bpp = 4; break;
+    case TA_TEXTURE_BGRA8:  format = MTLPixelFormatBGRA8Unorm; bpp = 4; break;
+    case TA_TEXTURE_RGBA16F: format = MTLPixelFormatRGBA16Float; bpp = 8; break;
+    default: return 0;
+  }
+  td = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:format
+    width:desc->width height:desc->height mipmapped:NO];
+  td.usage = MTLTextureUsageShaderRead;
+  td.storageMode = MTLStorageModeShared;
+  texture = [_device newTextureWithDescriptor:td];
+  if (!texture) { return 0; }
+
+  if (desc->native && desc->format == TA_TEXTURE_R8) {
+    const unsigned char *src = (const unsigned char*) desc->native;
+    unsigned char *dst = ta_memory_alloc(desc->width * desc->height * 4);
+    int i, n = desc->width * desc->height;
+    for (i = 0; i < n; i++) {
+      dst[i * 4 + 0] = 255;
+      dst[i * 4 + 1] = 255;
+      dst[i * 4 + 2] = 255;
+      dst[i * 4 + 3] = src[i];
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, desc->width, desc->height)
+      mipmapLevel:0 withBytes:dst bytesPerRow:desc->width * 4];
+    ta_memory_free(dst);
+  } else if (desc->native) {
+    [texture replaceRegion:MTLRegionMake2D(0, 0, desc->width, desc->height)
+      mipmapLevel:0 withBytes:desc->native
+      bytesPerRow:desc->width * bpp];
+  }
+
+  _textures[index] = texture;
+  _textureLinear[index] = (desc->flags & TA_TEXTURE_SMOOTH) ? 1 : 0;
+  return (ta_TextureId) ((_textureGens[index] << 16) |
+    (uint32_t) (index + 1));
+}
+
+
+- (id<MTLTexture>)textureFor:(ta_TextureId)texture_id {
+  uint32_t index = texture_id & 0xffffu;
+  uint32_t generation = texture_id >> 16;
+  if (index == 0 || index > _textures.count ||
+      _textureGens[index - 1] != generation) {
+    return nil;
+  }
+  {
+    id texture = _textures[index - 1];
+    if ([texture isKindOfClass:[NSNull class]]) { return nil; }
+    return texture;
+  }
+}
+
+
+static ta_Rect intersect_rect(ta_Rect a, ta_Rect b) {
+  int x1 = max_int(a.x, b.x);
+  int y1 = max_int(a.y, b.y);
+  int x2 = min_int(a.x + a.w, b.x + b.w);
+  int y2 = min_int(a.y + a.h, b.y + b.h);
+  if (x2 < x1) { x2 = x1; }
+  if (y2 < y1) { y2 = y1; }
+  return rect_make(x1, y1, x2 - x1, y2 - y1);
+}
+
+static void push_quad_f(TaMetalVertex *v,
+  float x, float y, float w, float h,
+  float u0, float v0, float u1, float v1, ta_Color c)
+{
+  float cr = c.r / 255.0f, cg = c.g / 255.0f;
+  float cb = c.b / 255.0f, ca = c.a / 255.0f;
+  float x0 = x, y0 = y;
+  float x1 = x + w, y1 = y + h;
+  TaMetalVertex q[6] = {
+    { x0, y0, u0, v0, cr, cg, cb, ca, 0, 0, 0, 0 },
+    { x1, y0, u1, v0, cr, cg, cb, ca, 0, 0, 0, 0 },
+    { x0, y1, u0, v1, cr, cg, cb, ca, 0, 0, 0, 0 },
+    { x1, y0, u1, v0, cr, cg, cb, ca, 0, 0, 0, 0 },
+    { x1, y1, u1, v1, cr, cg, cb, ca, 0, 0, 0, 0 },
+    { x0, y1, u0, v1, cr, cg, cb, ca, 0, 0, 0, 0 }
+  };
+  memcpy(v, q, sizeof(q));
+}
+
+static void push_quad(TaMetalVertex *v, ta_Rect r,
+  float u0, float v0, float u1, float v1, ta_Color c)
+{
+  push_quad_f(v, (float) r.x, (float) r.y, (float) r.w, (float) r.h,
+    u0, v0, u1, v1, c);
+}
+
+
+static void push_shape_quad(TaMetalVertex *v, ta_Rect r, ta_Color c,
+  float type, float p0, float p1, float p2)
+{
+  int i;
+  push_quad(v, r, 0, 0, 1, 1, c);
+  for (i = 0; i < 6; i++) {
+    v[i].shape_type = type;
+    v[i].shape_p0 = p0;
+    v[i].shape_p1 = p1;
+    v[i].shape_p2 = p2;
+  }
+}
+
+static int metal_command_supported(ta_GpuCommandType type) {
+  switch (type) {
+    case TA_GPU_RECT:
+    case TA_GPU_CIRCLE:
+    case TA_GPU_RING:
+    case TA_GPU_DIAMOND:
+    case TA_GPU_TEXTURE:
+    case TA_GPU_GLYPHS:
+    case TA_GPU_CLIP_SET:
+    case TA_GPU_CLIP_PUSH:
+    case TA_GPU_CLIP_POP:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+- (void)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats {
+  TaCacheParams params;
+  id<MTLBuffer> cmd_buf;
+  id<MTLBuffer> glyph_buf;
+  id<MTLBuffer> vert_buf;
+  id<MTLBuffer> tex_buf;
+  id<MTLBuffer> prev_buf = _hashA;
+  id<MTLBuffer> cur_buf = _hashB;
+  id<MTLCommandBuffer> cb;
+  id<MTLComputeCommandEncoder> ce;
+  uint32_t *dirty_flags;
+  uint32_t dirty_count = 0;
+  uint32_t i;
+  int tile_x, tile_y;
+  TaMetalVertex *verts;
+  TaMetalDraw *draws;
+  uint64_t max_tris;
+  uint32_t vert_count = 0;
+  uint32_t draw_count = 0;
+  uint32_t slot;
+  ta_Rect clip = rect_make(0, 0, _width, _height);
+  ta_Rect stack[32];
+  int depth = 0;
+  id<MTLBuffer> vertex_buffer;
+
+  memset(stats, 0, sizeof(*stats));
+  ta_memory_frame_begin();
+  stats->tiles_total = (uint32_t) (_cols * _rows);
+  if (!_cachePipeline || !_hashA || !_dirtyBuf) { return; }
+  if (_cacheTiles != (NSUInteger) (_cols * _rows)) { return; }
+  if (!_seen || !_runs || !_drawVerts || !_draws) { return; }
+  if (frame->command_count > _maxCommands ||
+      frame->glyph_count > _maxGlyphs ||
+      frame->vertex_count > _maxVertices ||
+      frame->texture_count > _maxTextures) {
+    _cacheValid = NO;
+    return;
+  }
+  for (i = 0; i < frame->command_count; i++) {
+    if (!metal_command_supported(frame->commands[i].type)) {
+      _cacheValid = NO;
+      return;
+    }
+  }
+
+  slot = _frameSlot++ % TA_METAL_FRAME_SLOTS;
+  cmd_buf = _cmdBufs[slot];
+  glyph_buf = _glyphBufs[slot];
+  vert_buf = _vertBufs[slot];
+  tex_buf = _texBufs[slot];
+  memcpy(cmd_buf.contents, frame->commands,
+    frame->command_count * sizeof(ta_GpuCommand));
+  memcpy(glyph_buf.contents, frame->glyphs,
+    frame->glyph_count * sizeof(ta_Glyph));
+  memcpy(vert_buf.contents, frame->vertices,
+    frame->vertex_count * sizeof(ta_Vertex));
+  memcpy(tex_buf.contents, frame->textures,
+    frame->texture_count * sizeof(ta_TextureRevision));
+
+  params.cmd_count = frame->command_count;
+  params.glyph_count = frame->glyph_count;
+  params.vert_count = frame->vertex_count;
+  params.tex_count = frame->texture_count;
+  params.tile_size = (uint32_t) _tileSize;
+  params.cols = (uint32_t) _cols;
+  params.rows = (uint32_t) _rows;
+  params.width = (uint32_t) _width;
+  params.height = (uint32_t) _height;
+  params.valid = (_cacheValid &&
+    !(frame->flags & TA_FRAME_FORCE_PAINT)) ? 1u : 0u;
+
+  cb = [_queue commandBuffer];
+  ce = [cb computeCommandEncoder];
+  [ce setComputePipelineState:_cachePipeline];
+  [ce setBuffer:cmd_buf offset:0 atIndex:0];
+  [ce setBuffer:glyph_buf offset:0 atIndex:1];
+  [ce setBuffer:vert_buf offset:0 atIndex:2];
+  [ce setBuffer:tex_buf offset:0 atIndex:3];
+  [ce setBuffer:prev_buf offset:0 atIndex:4];
+  [ce setBuffer:cur_buf offset:0 atIndex:5];
+  [ce setBuffer:_dirtyBuf offset:0 atIndex:6];
+  [ce setBytes:&params length:sizeof(params) atIndex:7];
+  [ce dispatchThreads:MTLSizeMake((NSUInteger) (_cols * _rows), 1, 1)
+    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+  [ce endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  if (cb.status != MTLCommandBufferStatusCompleted || cb.error) {
+    _cacheValid = NO;
+    return;
+  }
+
+  dirty_flags = (uint32_t*) _dirtyBuf.contents;
+  for (i = 0; i < (uint32_t) (_cols * _rows); i++) {
+    if (dirty_flags[i]) { dirty_count++; }
+  }
+  stats->tiles_painted = dirty_count;
+  stats->tiles_skipped = stats->tiles_total - dirty_count;
+  stats->frame_id = frame->frame_id;
+  if (dirty_count == 0) {
+    id<MTLBuffer> swap = _hashA;
+    _hashA = _hashB;
+    _hashB = swap;
+    _cacheValid = YES;
+    return;
+  }
+
+  /* exact vertex demand, including one glyph run per glyph command */
+  max_tris = 12;
+  for (i = 0; i < frame->command_count; i++) {
+    const ta_GpuCommand *cmd = &frame->commands[i];
+    if (cmd->type == TA_GPU_GLYPHS) {
+      uint32_t n = cmd->data1;
+      if (cmd->data0 >= frame->glyph_count) { n = 0; }
+      else if (n > frame->glyph_count - cmd->data0) {
+        n = frame->glyph_count - cmd->data0;
+      }
+      max_tris += (uint64_t) n * 6;
+    } else if (cmd->type >= TA_GPU_RECT && cmd->type <= TA_GPU_TEXTURE) {
+      max_tris += 6;
+    }
+  }
+  if (max_tris > _maxDrawVerts) {
+    _cacheValid = NO;
+    return;
+  }
+  verts = _drawVerts;
+  draws = _draws;
+
+  for (i = 0; i < frame->command_count; i++) {
+    const ta_GpuCommand *cmd = &frame->commands[i];
+    TaMetalDraw *draw;
+    ta_Rect r = rect_make((int) cmd->x, (int) cmd->y,
+      (int) cmd->w, (int) cmd->h);
+    if (cmd->type == TA_GPU_CLIP_SET) {
+      clip = intersect_rect(r, rect_make(0, 0, _width, _height));
+      depth = 0;
+      continue;
+    }
+    if (cmd->type == TA_GPU_CLIP_PUSH) {
+      if (depth < (int) (sizeof(stack) / sizeof(stack[0]))) {
+        stack[depth++] = clip;
+      }
+      clip = intersect_rect(clip, r);
+      continue;
+    }
+    if (cmd->type == TA_GPU_CLIP_POP) {
+      if (depth > 0) { clip = stack[--depth]; }
+      continue;
+    }
+    if (cmd->type == TA_GPU_RECT) {
+      ta_Rect scissor = intersect_rect(clip, r);
+      float radius = cmd->p0;
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      if (radius > 0.0f) {
+        push_shape_quad(&verts[vert_count], r, cmd->color, 4.0f,
+          radius, cmd->w * 0.5f, cmd->h * 0.5f);
+      } else {
+        push_quad(&verts[vert_count], r, 0, 0, 1, 1, cmd->color);
+      }
+      draw = &draws[draw_count++];
+      draw->texture = _white;
+      draw->linear = 0;
+      draw->scissor = scissor;
+      draw->first = vert_count;
+      draw->count = 6;
+      vert_count += 6;
+    } else if (cmd->type == TA_GPU_CIRCLE) {
+      ta_Rect scissor = intersect_rect(clip, r);
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      push_shape_quad(&verts[vert_count], r, cmd->color, 1.0f, 0.0f, 0.0f, 0.0f);
+      draw = &draws[draw_count++];
+      draw->texture = _white;
+      draw->linear = 0;
+      draw->scissor = scissor;
+      draw->first = vert_count;
+      draw->count = 6;
+      vert_count += 6;
+    } else if (cmd->type == TA_GPU_RING) {
+      ta_Rect scissor = intersect_rect(clip, r);
+      float min_dim = (float) min_int((int) cmd->w, (int) cmd->h);
+      float thickness = min_dim > 0 ? cmd->p0 / (min_dim * 0.5f) : 0.0f;
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      push_shape_quad(&verts[vert_count], r, cmd->color, 2.0f, thickness, 0.0f, 0.0f);
+      draw = &draws[draw_count++];
+      draw->texture = _white;
+      draw->linear = 0;
+      draw->scissor = scissor;
+      draw->first = vert_count;
+      draw->count = 6;
+      vert_count += 6;
+    } else if (cmd->type == TA_GPU_DIAMOND) {
+      ta_Rect scissor = intersect_rect(clip, r);
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      push_shape_quad(&verts[vert_count], r, cmd->color, 3.0f, 0.0f, 0.0f, 0.0f);
+      draw = &draws[draw_count++];
+      draw->texture = _white;
+      draw->linear = 0;
+      draw->scissor = scissor;
+      draw->first = vert_count;
+      draw->count = 6;
+      vert_count += 6;
+    } else if (cmd->type == TA_GPU_TEXTURE) {
+      ta_Rect scissor = intersect_rect(clip, r);
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      {
+        id<MTLTexture> tex = [self textureFor:cmd->texture];
+        if (!tex) { continue; }
+        push_quad(&verts[vert_count], r,
+          cmd->p0, cmd->p1, cmd->p2, cmd->p3, cmd->color);
+        draw = &draws[draw_count++];
+        draw->texture = tex;
+        draw->linear = self.textureLinear[(cmd->texture & 0xffffu) - 1];
+      }
+      draw->scissor = scissor;
+      draw->first = vert_count;
+      draw->count = 6;
+      vert_count += 6;
+    } else if (cmd->type == TA_GPU_GLYPHS) {
+      uint32_t g;
+      ta_Rect scissor = intersect_rect(clip, r);
+      uint32_t first = vert_count;
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      for (g = 0; g < cmd->data1; g++) {
+        uint32_t gi = cmd->data0 + g;
+        const ta_Glyph *glyph;
+        float gx, gy;
+        if (gi >= frame->glyph_count) { break; }
+        glyph = &frame->glyphs[gi];
+        /* Glyphs are rasterized at the device scale. Snap the quad origin to
+        ** the device pixel grid so linear sampling reads texel centres exactly;
+        ** cell sizes are already an integer number of device pixels. */
+        gx = roundf(glyph->x * _scale) / _scale;
+        gy = roundf(glyph->y * _scale) / _scale;
+        push_quad_f(&verts[vert_count],
+          gx, gy,
+          roundf((glyph->x + glyph->w) * _scale) / _scale - gx,
+          roundf((glyph->y + glyph->h) * _scale) / _scale - gy,
+          glyph->u0, glyph->v0, glyph->u1, glyph->v1, cmd->color);
+        vert_count += 6;
+      }
+      if (vert_count > first) {
+        id<MTLTexture> tex = [self textureFor:cmd->texture];
+        if (!tex) {
+          vert_count = first;
+          continue;
+        }
+        draw = &draws[draw_count++];
+        draw->texture = tex;
+        draw->linear = self.textureLinear[(cmd->texture & 0xffffu) - 1];
+        draw->scissor = scissor;
+        draw->first = first;
+        draw->count = vert_count - first;
+      }
+    }
+  }
+
+  vertex_buffer = nil;
+  if (vert_count > 0) {
+    vertex_buffer = _drawVertBufs[slot];
+    memcpy(vertex_buffer.contents, verts,
+      (size_t) vert_count * sizeof(TaMetalVertex));
+  }
+
+  {
+    uint32_t tiles = (uint32_t) (_cols * _rows);
+    unsigned char *seen = _seen;
+    ta_Rect *runs = _runs;
+    uint32_t run_count = 0;
+    uint32_t run;
+    int paint_failed = 0;
+    id<MTLCommandBuffer> pcb;
+    id<MTLRenderCommandEncoder> enc;
+
+    memset(seen, 0, tiles);
+
+    /* Merge adjacent dirty tiles into rectangles. A window drag otherwise
+    ** turns into hundreds of tiny render passes and draws. */
+    for (tile_y = 0; tile_y < _rows; tile_y++) {
+      for (tile_x = 0; tile_x < _cols; tile_x++) {
+        uint32_t tid = (uint32_t) (tile_y * _cols + tile_x);
+        int x1 = tile_x, y1 = tile_y, x2 = tile_x, y2 = tile_y;
+        int xx, yy;
+        if (!dirty_flags[tid] || seen[tid]) { continue; }
+        while (x2 + 1 < _cols) {
+          uint32_t t = (uint32_t) (y1 * _cols + x2 + 1);
+          if (!dirty_flags[t] || seen[t]) { break; }
+          x2++;
+        }
+        while (y2 + 1 < _rows) {
+          int ok = 1;
+          for (xx = x1; xx <= x2; xx++) {
+            uint32_t t = (uint32_t) ((y2 + 1) * _cols + xx);
+            if (!dirty_flags[t] || seen[t]) { ok = 0; break; }
+          }
+          if (!ok) { break; }
+          y2++;
+        }
+        for (yy = y1; yy <= y2; yy++) {
+          for (xx = x1; xx <= x2; xx++) {
+            seen[yy * _cols + xx] = 1;
+          }
+        }
+        runs[run_count++] = rect_make(
+          x1 * _tileSize, y1 * _tileSize,
+          min_int((x2 + 1) * _tileSize, _width) - x1 * _tileSize,
+          min_int((y2 + 1) * _tileSize, _height) - y1 * _tileSize);
+      }
+    }
+
+    pcb = [_queue commandBuffer];
+    enc = [pcb renderCommandEncoderWithDescriptor:_renderPass];
+    [enc setViewport:(MTLViewport){ 0, 0, _pixelWidth, _pixelHeight, 0, 1 }];
+    for (run = 0; run < run_count; run++) {
+      ta_Rect rect = runs[run];
+      TaMetalVertex clear_quad[6];
+      float viewport[2] = { (float) _width, (float) _height };
+      uint32_t d;
+
+      push_quad(clear_quad, rect, 0, 0, 1, 1, color_make(0, 0, 0, 0));
+      [enc setRenderPipelineState:_clearPipeline];
+      [enc setVertexBytes:clear_quad length:sizeof(clear_quad) atIndex:0];
+      [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+      [enc setFragmentTexture:_white atIndex:0];
+      [enc setScissorRect:(MTLScissorRect){
+        (NSUInteger) (rect.x * _scale), (NSUInteger) (rect.y * _scale),
+        (NSUInteger) (rect.w * _scale), (NSUInteger) (rect.h * _scale) }];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+
+      if (draw_count > 0) {
+        [enc setRenderPipelineState:_uiPipeline];
+        [enc setVertexBuffer:vertex_buffer offset:0 atIndex:0];
+        [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+        for (d = 0; d < draw_count; d++) {
+          ta_Rect sc = intersect_rect(draws[d].scissor, rect);
+          if (sc.w <= 0 || sc.h <= 0) { continue; }
+          [enc setScissorRect:(MTLScissorRect){
+            (NSUInteger) (sc.x * _scale), (NSUInteger) (sc.y * _scale),
+            (NSUInteger) (sc.w * _scale), (NSUInteger) (sc.h * _scale) }];
+          [enc setFragmentSamplerState:
+            draws[d].linear ? _linearSampler : _sampler atIndex:0];
+          [enc setFragmentTexture:draws[d].texture atIndex:0];
+          [enc drawPrimitives:MTLPrimitiveTypeTriangle
+            vertexStart:draws[d].first vertexCount:draws[d].count];
+        }
+      }
+    }
+    [enc endEncoding];
+    [pcb commit];
+    [pcb waitUntilCompleted];
+    if (pcb.status != MTLCommandBufferStatusCompleted || pcb.error) {
+      paint_failed = 1;
+    }
+    if (paint_failed) {
+      _cacheValid = NO;
+      stats->painted = 0;
+      return;
+    }
+  }
+  {
+    id<MTLBuffer> swap = _hashA;
+    _hashA = _hashB;
+    _hashB = swap;
+  }
+#ifndef NDEBUG
+  assert(ta_memory_frame_allocs() == 0);
+#endif
+  _cacheValid = YES;
+  stats->draw_calls = draw_count;
+  stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
+  stats->painted = 1;
+}
+
+
+- (int)present {
+  id<CAMetalDrawable> drawable = [_layer nextDrawable];
+  id<MTLCommandBuffer> cb;
+  id<MTLBlitCommandEncoder> blit;
+  if (!drawable || !_target) { return 0; }
+  cb = [_queue commandBuffer];
+  blit = [cb blitCommandEncoder];
+  [blit copyFromTexture:_target sourceSlice:0 sourceLevel:0
+    sourceOrigin:MTLOriginMake(0, 0, 0)
+    sourceSize:MTLSizeMake(_pixelWidth, _pixelHeight, 1)
+    toTexture:drawable.texture destinationSlice:0 destinationLevel:0
+    destinationOrigin:MTLOriginMake(0, 0, 0)];
+  [blit endEncoding];
+  [cb presentDrawable:drawable];
+  [cb commit];
+  return 1;
+}
+
+@end
+
+
+struct ta_MetalBackend {
+  ta_Backend backend;
+  void *impl;
+  int width, height;
+};
+
+static ta_MetalBackend *metal_from_backend(ta_Backend *backend) {
+  return (ta_MetalBackend*) backend->user;
+}
+
+static TaMetalState *state_from_backend(ta_Backend *backend) {
+  ta_MetalBackend *mb = metal_from_backend(backend);
+  return (__bridge TaMetalState*) mb->impl;
+}
+
+static int metal_init(ta_Backend *backend, const ta_SurfaceDesc *desc) {
+  (void) backend; (void) desc; return 1;
+}
+static void metal_shutdown(ta_Backend *backend) { (void) backend; }
+
+static int metal_resize(ta_Backend *backend, int width, int height, float scale) {
+  ta_MetalBackend *mb = metal_from_backend(backend);
+  TaMetalState *state = state_from_backend(backend);
+  (void) scale;
+  [state resize:width height:height];
+  mb->width = width;
+  mb->height = height;
+  return 1;
+}
+
+static int metal_create_texture(ta_Backend *backend,
+  const ta_TextureDesc *desc, ta_TextureId *texture)
+{
+  TaMetalState *state = state_from_backend(backend);
+  *texture = [state createTexture:desc];
+  return *texture != 0;
+}
+
+static void metal_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
+  TaMetalState *state = state_from_backend(backend);
+  uint32_t index = texture & 0xffffu;
+  uint32_t generation = texture >> 16;
+  if (index > 0 && index <= state.maxTextures &&
+      state.textureGens[index - 1] == generation) {
+    state.textures[index - 1] = [NSNull null];
+    state.textureGens[index - 1]++;
+    state.textureLinear[index - 1] = 0;
+  }
+}
+
+static int metal_update_texture(ta_Backend *backend, ta_TextureId texture,
+  const ta_TextureUpdate *update)
+{
+  (void) backend; (void) texture; (void) update;
+  return 0;
+}
+
+static int metal_submit(ta_Backend *backend, const ta_Frame *frame,
+  ta_PaintStats *stats)
+{
+  TaMetalState *state = state_from_backend(backend);
+  [state submit:frame stats:stats];
+  return stats->painted;
+}
+
+static int metal_present(ta_Backend *backend) {
+  return [state_from_backend(backend) present];
+}
+
+static void metal_invalidate(ta_Backend *backend, ta_Rect rect) {
+  (void) rect;
+  [state_from_backend(backend) invalidateCache];
+}
+
+static ta_BackendVTable metal_vtable = {
+  TA_GPU_ABI_VERSION,
+  "metal",
+  metal_init,
+  metal_shutdown,
+  metal_resize,
+  metal_create_texture,
+  metal_destroy_texture,
+  metal_update_texture,
+  metal_submit,
+  metal_present,
+  metal_invalidate
+};
+
+
+ta_MetalBackend *ta_metal_create(void *ns_view,
+  int width, int height, const ta_MetalConfig *config)
+{
+  ta_MetalBackend *mb;
+  TaMetalState *state;
+  int tile_size = config && config->tile_size > 0 ? config->tile_size : 32;
+  mb = ta_memory_calloc(1, sizeof(*mb));
+  if (!mb) { return NULL; }
+  state = [[TaMetalState alloc] initWithView:(__bridge NSView*) ns_view
+    width:width height:height tileSize:tile_size config:config];
+  if (!state) { ta_memory_free(mb); return NULL; }
+  mb->impl = (void*) CFBridgingRetain(state);
+  mb->backend.vt = &metal_vtable;
+  mb->backend.user = mb;
+  mb->width = width;
+  mb->height = height;
+  return mb;
+}
+
+
+void ta_metal_destroy(ta_MetalBackend *mb) {
+  if (!mb) { return; }
+  if (mb->impl) { CFBridgingRelease(mb->impl); }
+  ta_memory_free(mb);
+}
+
+
+ta_Backend *ta_metal_backend(ta_MetalBackend *mb) {
+  return &mb->backend;
+}
+
+
+int ta_metal_resize(ta_MetalBackend *mb, int width, int height) {
+  return metal_resize(&mb->backend, width, height, 1.0f);
+}
+
+
+int ta_metal_present(ta_MetalBackend *mb) {
+  return metal_present(&mb->backend);
+}

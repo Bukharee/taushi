@@ -1,0 +1,7 @@
+demo/taushi-demo
+demo/macos/taushi-metal-demo
+demo/*.dSYM/
+demo/macos/*.dSYM/
+*.o
+doc/
+.DS_Store

@@ -1,0 +1,151 @@
+# taushi
+
+A procedural, GPU-first immediate-mode UI foundation for high-density
+applications: video editors, timelines, DAWs, and similar tools.
+
+Taushi grew out of [rxi's microui](https://github.com/rxi/microui). The widget
+core and the pure-C programming style are inherited; the renderer model is
+being rebuilt around a GPU command stream and retained tiles, following public
+writing on cached immediate-mode UI painting and
+[rxi's cached software rendering](https://rxi.github.io/cached_software_rendering.html).
+
+**Status: early foundation.** The core, reference cache, Metal backend and
+AppKit host work and are tested. The API is not stable yet (`0.1.0`).
+
+## Design
+
+- **Pure C core.** No OOP framework, no code generation, no hidden allocation.
+  UI code is still ordinary top-to-bottom immediate-mode C.
+- **C ABI.** The platform shell can be AppKit/Metal on macOS and Win32/D3D12 on
+  Windows without giving up the same UI core.
+- **Describe UI, retain pixels.** Every UI command carries its bounds. A painter
+  bins commands into tiles, hashes what affects each tile, and keeps unchanged
+  pixels.
+- **GPU-first painter.** `src/painter/taushi_gpu.h` defines a fixed-size
+  (64-byte) command language with analytic shapes, textured quads, glyph runs,
+  clip/transform stacks, shape groups and alpha barriers.
+- **Native where it matters.** Use the platform for OS behavior — windows,
+  menus, file panels, IME, accessibility, drag and drop — and custom GPU
+  drawing for the editor surface. The macOS target is AppKit + `CAMetalLayer` +
+  Metal, the same split Ghostty and Rex use on their respective platforms.
+- **No Odin.** Taushi and its editor are pure C; the only non-C code in the
+  macOS target will be the thin Objective-C/Swift host required by AppKit and
+  Metal.
+
+## Repository layout
+
+```
+src/core/            immediate-mode widgets, layout, input, display list,
+                     damage cache
+src/painter/         GPU command ABI and backend interface
+src/backend/cpu/     reference software backend (same display list)
+src/backend/metal/   Metal backend (MVP: retained texture, CPU tile cache)
+src/platform/macos/  production AppKit host plan
+demo/                SDL CPU reference demo
+demo/macos/          minimal native AppKit + Metal host
+test/                headless cache, pixel-equivalence and GPU ABI tests
+```
+
+## Build and test
+
+```sh
+./test/run.sh
+
+cd demo
+./build.sh
+./taushi-demo
+
+cd macos
+./build.sh
+./taushi-metal-demo
+```
+
+The CPU reference demo and the Metal demo both settle to
+`all 475 tiles cached` and skip painting when nothing changes.
+
+## Current state
+
+- Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
+  text controls.
+- One linear, fixed-size 64-byte display list emitted directly by the core.
+  Per-root command lists make nested windows/popups correct; there is no jump
+  chain and no second CPU command model.
+- `ta_Context` is created from a caller-owned `ta_MemoryArena` with an explicit
+  command/glyph/vertex/texture budget. Budget overflow sets `failed` and
+  `ta_failed(ctx)`; it does not abort mid-frame.
+- `ta_MetalConfig` sizes the Metal frame rings; backend textures use fixed slot
+  tables with generation-encoded handles. Taushi-owned allocations are counted,
+  and `ta_PaintStats.frame_allocs` is exposed for the zero-allocation frame rule.
+- Platform text service: text and icons are emitted as glyph runs referencing an
+  atlas, not as strings. The macOS demo rasterizes an anti-aliased Core Text
+  system-font atlas at the backing scale and samples it linearly; icons keep
+  nearest sampling.
+- Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
+  2D dirty-rectangle merging, explicit invalidation and resize support.
+- CPU reference backend implementing the same `ta_Backend` contract as the
+  Metal backend.
+- Handmade-Hero-style memory model: fixed arena/temporary-memory API, explicit
+  lifetimes, no per-frame general-purpose allocation; the Metal backend uses
+  persistent 3-slot frame buffers and backend scratch.
+- Metal backend: persistent BGRA8 target, **Metal compute tile hashing and
+  dirty-flag generation**, retained tiles, per-command scissor clipping,
+  textured rects/glyphs, SDF circles/rings/diamonds/rounded rects, and
+  CAMetalLayer presentation.
+- Minimal AppKit host: native window/menu, CAMetalLayer view, mouse/keyboard
+  input and a display-paced render timer.
+- Pixel-equivalence test: cached and full rendering are compared across a
+  scripted interaction sequence.
+- Differential fuzz test: 300 randomized frames by default, comparing cached
+  and full rendering pixel-for-pixel.
+- GPU painter command/backend ABI with a headless builder test.
+
+## Roadmap
+
+1. **GPU tile lists.** The Metal compute cache currently hashes every command
+   against every tile. The next optimization is coarse-region bitsets and
+   per-tile command lists, then indirect paint dispatch.
+2. **Composition features.** Shape groups, alpha barriers, front-to-back
+   early-out and richer resource revisions.
+3. **Production AppKit host.** IME through `NSTextInputClient`, Core Text
+   shaping, accessibility, full keyboard handling, display-link pacing,
+   resizing/Retina and native panels.
+4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
+   effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
+5. **Windows backend.** D3D12 painter behind the same backend ABI.
+
+## Caching and the painter
+
+The reference cache and the GPU painter share one idea: the display list is a
+pure description and can be hashed; pixels are retained separately.
+
+```c
+ta_begin(ctx);
+ta_draw_rect(ctx, screen, background);   /* background is a command */
+/* ... describe the whole UI ... */
+ta_end(ctx);
+
+ta_Frame frame;
+ta_get_frame(ctx, &frame);
+frame.flags = TA_FRAME_ALLOW_SKIP;
+
+if (ta_cache_update(&cache, &frame) == 0) {
+  /* nothing changed: keep the previous pixels and sleep */
+}
+
+int cursor = 0;
+ta_Rect dirty;
+while (ta_cache_next_dirty(&cache, &cursor, &dirty)) {
+  /* replay frame.commands clipped to `dirty`, leaving other tiles alone */
+}
+```
+
+## Attribution
+
+Taushi is derived from [microui](https://github.com/rxi/microui),
+Copyright (c) 2024 rxi, under the MIT license. The GPU painter design is
+inspired by public writing on cached immediate-mode UI painting, rxi's cached
+software rendering write-up, and Guerrilla's tile-based UIPainter work.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
