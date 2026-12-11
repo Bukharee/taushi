@@ -177,7 +177,8 @@ typedef enum {
 } ta_EditCommand;
 
 enum {
-  TA_EDIT_FLAG_SHIFT = 1 << 0
+  TA_EDIT_FLAG_SHIFT = 1 << 0,
+  TA_EDIT_FLAG_ALT = 1 << 1
 };
 
 typedef struct {

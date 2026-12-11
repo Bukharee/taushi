@@ -592,6 +592,7 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command) {
   int flags = 0;
   if (!context || command <= 0) { return; }
   if (context->key_down & TA_KEY_SHIFT) { flags |= TA_EDIT_FLAG_SHIFT; }
+  if (context->key_down & TA_KEY_ALT) { flags |= TA_EDIT_FLAG_ALT; }
   if (command == TA_EDIT_TAB) {
     context->focus_move += (flags & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
   }
@@ -600,90 +601,92 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command) {
 
 
 void ta_input_keydown(ta_Context *context, int key) {
-  int shift;
+  int edit_flags;
   if (!context) { return; }
   context->key_pressed |= key;
   if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
       TA_KEY_PASTE))) {
     context->key_down |= key;
   }
-  shift = (context->key_down & TA_KEY_SHIFT) ? TA_EDIT_FLAG_SHIFT : 0;
+  edit_flags = 0;
+  if (context->key_down & TA_KEY_SHIFT) { edit_flags |= TA_EDIT_FLAG_SHIFT; }
+  if (context->key_down & TA_KEY_ALT) { edit_flags |= TA_EDIT_FLAG_ALT; }
 
   if (key & TA_KEY_SELECT_ALL) {
-    ta_input_push_edit(context, TA_EDIT_SELECT_ALL, shift);
+    ta_input_push_edit(context, TA_EDIT_SELECT_ALL, edit_flags);
   }
   if (key & TA_KEY_COPY) {
-    ta_input_push_edit(context, TA_EDIT_COPY, shift);
+    ta_input_push_edit(context, TA_EDIT_COPY, edit_flags);
   }
   if (key & TA_KEY_CUT) {
-    ta_input_push_edit(context, TA_EDIT_CUT, shift);
+    ta_input_push_edit(context, TA_EDIT_CUT, edit_flags);
   }
   if (key & TA_KEY_PASTE) {
-    ta_input_push_edit(context, TA_EDIT_PASTE, shift);
+    ta_input_push_edit(context, TA_EDIT_PASTE, edit_flags);
   }
   if (key & TA_KEY_BACKSPACE) {
     if (context->key_down & TA_KEY_SUPER) {
-      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_START, shift);
+      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_START, edit_flags);
     } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
-      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_BACKWARD, shift);
+      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_BACKWARD, edit_flags);
     } else {
-      ta_input_push_edit(context, TA_EDIT_BACKSPACE, shift);
+      ta_input_push_edit(context, TA_EDIT_BACKSPACE, edit_flags);
     }
   }
   if (key & TA_KEY_DELETE) {
     if (context->key_down & TA_KEY_SUPER) {
-      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_END, shift);
+      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_END, edit_flags);
     } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
-      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_FORWARD, shift);
+      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_FORWARD, edit_flags);
     } else {
-      ta_input_push_edit(context, TA_EDIT_DELETE, shift);
+      ta_input_push_edit(context, TA_EDIT_DELETE, edit_flags);
     }
   }
   if (key & TA_KEY_LEFT) {
     if (context->key_down & TA_KEY_SUPER) {
-      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, edit_flags);
     } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
-      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_LEFT, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_LEFT, edit_flags);
     } else {
-      ta_input_push_edit(context, TA_EDIT_MOVE_LEFT, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_LEFT, edit_flags);
     }
   }
   if (key & TA_KEY_RIGHT) {
     if (context->key_down & TA_KEY_SUPER) {
-      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, edit_flags);
     } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
-      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_RIGHT, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_RIGHT, edit_flags);
     } else {
-      ta_input_push_edit(context, TA_EDIT_MOVE_RIGHT, shift);
+      ta_input_push_edit(context, TA_EDIT_MOVE_RIGHT, edit_flags);
     }
   }
   if (key & TA_KEY_HOME) {
-    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, shift);
+    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, edit_flags);
   }
   if (key & TA_KEY_END) {
-    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, shift);
+    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, edit_flags);
   }
   if (key & TA_KEY_RETURN) {
-    ta_input_push_edit(context, TA_EDIT_SUBMIT, shift);
+    ta_input_push_edit(context, TA_EDIT_SUBMIT, edit_flags);
   }
   if (key & TA_KEY_ESCAPE) {
-    ta_input_push_edit(context, TA_EDIT_CANCEL, shift);
+    ta_input_push_edit(context, TA_EDIT_CANCEL, edit_flags);
   }
   if (key & TA_KEY_TAB) {
-    context->focus_move += (shift & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
-    ta_input_push_edit(context, TA_EDIT_TAB, shift);
+    context->focus_move += (edit_flags & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
+    ta_input_push_edit(context, TA_EDIT_TAB, edit_flags);
   }
   if (key & TA_KEY_UP) {
-    ta_input_push_edit(context, TA_EDIT_INCREMENT, shift);
+    ta_input_push_edit(context, TA_EDIT_INCREMENT, edit_flags);
   }
   if (key & TA_KEY_DOWN) {
-    ta_input_push_edit(context, TA_EDIT_DECREMENT, shift);
+    ta_input_push_edit(context, TA_EDIT_DECREMENT, edit_flags);
   }
   if (key & TA_KEY_PAGE_UP) {
-    ta_input_push_edit(context, TA_EDIT_PAGE_INCREMENT, shift);
+    ta_input_push_edit(context, TA_EDIT_PAGE_INCREMENT, edit_flags);
   }
   if (key & TA_KEY_PAGE_DOWN) {
-    ta_input_push_edit(context, TA_EDIT_PAGE_DECREMENT, shift);
+    ta_input_push_edit(context, TA_EDIT_PAGE_DECREMENT, edit_flags);
   }
 }
 
