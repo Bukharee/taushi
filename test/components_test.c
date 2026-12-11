@@ -1,0 +1,305 @@
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "taushi.h"
+#include "taushi_memory.h"
+#include "taushi_theme.h"
+#include "taushi_ui.h"
+
+static int font_marker;
+static int icon_count;
+static int last_icon;
+static ta_Rect last_icon_rect;
+
+static int text_width(ta_Font font, const char *text, int len) {
+  (void) font;
+  if (len < 0) { len = (int) strlen(text); }
+  return len * 6;
+}
+
+static int text_height(ta_Font font) {
+  (void) font;
+  return 12;
+}
+
+static void draw_icon(void *user, ta_Context *ctx, int icon, ta_Rect rect,
+  ta_Color color)
+{
+  (void) user;
+  (void) ctx;
+  (void) color;
+  icon_count++;
+  last_icon = icon;
+  last_icon_rect = rect;
+}
+
+static void begin(ta_Context *ctx) {
+  ta_begin(ctx);
+}
+
+static void end(ta_Context *ctx) {
+  ta_end(ctx);
+}
+
+static int click_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  ta_Id id)
+{
+  ta_UiButtonDesc desc;
+  int res;
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Apply";
+  desc.variant = TA_UI_BUTTON_DEFAULT;
+  desc.size = TA_UI_CONTROL_SM;
+  desc.id = id;
+  ta_input_mousemove(ctx, rect.x + 8, rect.y + rect.h / 2);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->hover == id);
+  ta_input_mousedown(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  ta_input_mouseup(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  return res;
+}
+
+static void test_theme_tokens(ta_Context *ctx, ta_Ui *ui, ta_UiTheme *theme) {
+  ta_UiButtonDesc desc;
+  ta_Rect rect = ta_rect(0, 0, 100, 28);
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Apply";
+  desc.id = 9001;
+
+  *theme = (ta_UiTheme) { 0 };
+  ta_ui_theme_default(theme);
+  ta_ui_theme_apply(ctx, theme);
+  assert(ctx->draw_frame != NULL);
+  assert(ctx->style->colors[TA_COLOR_WINDOWBG].r == theme->background.r);
+  assert(ctx->style->colors[TA_COLOR_TEXT].g == theme->text.g);
+  assert(ctx->draw_frame_user == (void*) theme);
+
+  ta_ui_theme_areator_dark(theme);
+  ta_ui_theme_apply(ctx, theme);
+  assert(theme->brand.r == 0 && theme->brand.g == 163 &&
+    theme->brand.b == 85);
+  assert(theme->radius_md == 8);
+  assert(theme->border_width == 1);
+  assert(theme->shadow_size > 0);
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(ctx->command_count == 4);
+  assert(ctx->commands[0].p0 == 10.0f); /* 2 shadow rings at radius 10 */
+  assert(ctx->commands[2].p0 == 8.0f);  /* fill; default has no border */
+  assert(ctx->commands[3].p0 == 0.0f);  /* label fallback text */
+
+  /* Zero tokens remove shadow, rounding and border. Only fill and label
+  ** remain, which is the customization contract. */
+  theme->shadow_size = 0;
+  theme->radius_md = 0;
+  theme->border_width = 0;
+  theme->focus_width = 0;
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(ctx->command_count == 2);
+  assert(ctx->commands[0].p0 == 0.0f);
+  assert(ctx->commands[1].p0 == 0.0f);
+}
+
+static void test_button_state(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 0, 100, 28);
+  ta_UiButtonDesc desc;
+  int res;
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Export";
+  desc.id = 42;
+  desc.variant = TA_UI_BUTTON_DEFAULT;
+
+  res = click_button(ctx, ui, rect, 42);
+  assert(res & TA_RES_ACTIVE);
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+
+  desc.id = 43;
+  desc.flags = TA_UI_DISABLED;
+  ta_input_mousemove(ctx, 8, 14);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->focus != 43);
+}
+
+static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[3] = { "Video", "Text", "Audio" };
+  ta_Rect rect = ta_rect(0, 40, 300, 28);
+  int active = 0;
+
+  ta_input_mousemove(ctx, 150, 54);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(active == 0);
+
+  ta_input_mousedown(ctx, 150, 54, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  ta_input_mouseup(ctx, 150, 54, TA_MOUSE_LEFT);
+  assert(active == 1);
+}
+
+static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect section = ta_rect(0, 80, 200, 28);
+  ta_Rect check_rect = ta_rect(0, 120, 200, 28);
+  int open = 1;
+  int checked = 1;
+  int changed;
+
+  icon_count = 0;
+  last_icon = 0;
+  ta_input_mousemove(ctx, 100, 94);
+  begin(ctx);
+  changed = ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
+  end(ctx);
+  assert(changed == 0);
+  assert(open == 1);
+  assert(icon_count > 0);
+  assert(last_icon == TA_UI_ICON_CHEVRON_DOWN);
+
+  ta_input_mousedown(ctx, 100, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 94, TA_MOUSE_LEFT);
+  assert(changed == 1);
+  assert(open == 0);
+
+  ta_input_mousemove(ctx, 100, 94);
+  begin(ctx);
+  ta_ui_section_header(ctx, ui, section, "Transform", &open, 0);
+  end(ctx);
+  assert(last_icon == TA_UI_ICON_CHEVRON_RIGHT);
+
+  ta_input_mousemove(ctx, 100, 134);
+  begin(ctx);
+  changed = ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
+  end(ctx);
+  assert(changed == 0);
+  assert(checked == 1);
+
+  ta_input_mousedown(ctx, 100, 134, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 134, TA_MOUSE_LEFT);
+  assert(changed & TA_RES_CHANGE);
+  assert(checked == 0);
+}
+
+static void test_slider_and_input(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect slider = ta_rect(0, 160, 200, 28);
+  ta_Rect input = ta_rect(0, 200, 200, 28);
+  char buffer[32] = "";
+  float value = 0.0f;
+  int res;
+
+  ta_input_mousemove(ctx, 150, 174);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, slider, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+
+  ta_input_mousedown(ctx, 150, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_slider(ctx, ui, slider, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  ta_input_mouseup(ctx, 150, 174, TA_MOUSE_LEFT);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(value - 75.0f) < 0.01f);
+
+  ta_input_mousemove(ctx, 40, 214);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, input, buffer, sizeof(buffer), 77, "Name",
+    TA_UI_PLAIN);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, input, buffer, sizeof(buffer), 77, "Name",
+    TA_UI_PLAIN);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 214, TA_MOUSE_LEFT);
+  assert(ctx->focus == 77);
+
+  ta_input_text(ctx, "hi");
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, input, buffer, sizeof(buffer), 77, "Name",
+    TA_UI_PLAIN);
+  end(ctx);
+  assert(strcmp(buffer, "hi") == 0);
+
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, input, buffer, sizeof(buffer), 77, "Name",
+    TA_UI_PLAIN);
+  end(ctx);
+  assert(strcmp(buffer, "h") == 0);
+}
+
+static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(4, 4, 14, 14);
+  icon_count = 0;
+  last_icon = 0;
+  last_icon_rect = ta_rect(0, 0, 0, 0);
+  begin(ctx);
+  ta_ui_icon(ctx, ui, 1234, rect, ta_color(255, 0, 0, 255));
+  end(ctx);
+  assert(icon_count == 1);
+  assert(last_icon == 1234);
+  assert(last_icon_rect.x == 4 && last_icon_rect.w == 14);
+}
+
+int main(void) {
+  static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
+  ta_MemoryArena arena;
+  ta_Context *ctx;
+  ta_UiTheme theme;
+  ta_Ui ui;
+  ta_UiFonts fonts;
+
+  assert(ta_arena_init(&arena, memory, sizeof(memory)));
+  ctx = ta_context_create(&arena, NULL);
+  assert(ctx);
+  ctx->text_width = text_width;
+  ctx->text_height = text_height;
+
+  memset(&fonts, 0, sizeof(fonts));
+  fonts.body = &font_marker;
+  fonts.small = &font_marker;
+  fonts.label = &font_marker;
+  fonts.title = &font_marker;
+  fonts.mono = &font_marker;
+
+  ta_ui_theme_default(&theme);
+  ta_ui_init(&ui, &theme, fonts, draw_icon, NULL);
+
+  test_theme_tokens(ctx, &ui, &theme);
+  test_button_state(ctx, &ui);
+  test_tabs(ctx, &ui);
+  test_section_and_checkbox(ctx, &ui);
+  test_slider_and_input(ctx, &ui);
+  test_icon_dispatch(ctx, &ui);
+
+  printf("components ok: theme, button, tabs, section, checkbox, slider,"
+    " input, icons\n");
+  return 0;
+}
