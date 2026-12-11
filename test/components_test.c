@@ -12,6 +12,31 @@ static int font_marker;
 static int icon_count;
 static int last_icon;
 static ta_Rect last_icon_rect;
+static char clipboard_text[256];
+static int clipboard_length;
+
+static void set_clipboard(void *user, const char *text, int length)
+{
+  (void) user;
+  if (length < 0) { length = 0; }
+  if (length > (int) sizeof(clipboard_text) - 1) {
+    length = (int) sizeof(clipboard_text) - 1;
+  }
+  memcpy(clipboard_text, text, (size_t) length);
+  clipboard_text[length] = '\0';
+  clipboard_length = length;
+}
+
+static int get_clipboard(void *user, char *output, int capacity)
+{
+  int length = clipboard_length;
+  (void) user;
+  if (capacity <= 0) { return 0; }
+  if (length > capacity - 1) { length = capacity - 1; }
+  memcpy(output, clipboard_text, (size_t) length);
+  output[length] = '\0';
+  return length;
+}
 
 static int text_width(ta_Font font, const char *text, int len) {
   (void) font;
@@ -1222,6 +1247,8 @@ int main(void) {
   assert(ctx);
   ctx->text_width = text_width;
   ctx->text_height = text_height;
+  ctx->clipboard.set_text = set_clipboard;
+  ctx->clipboard.get_text = get_clipboard;
 
   memset(&fonts, 0, sizeof(fonts));
   fonts.body = &font_marker;
