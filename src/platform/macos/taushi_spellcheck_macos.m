@@ -58,8 +58,9 @@ static int macos_check_text(void *user, const char *text, int length,
   (void) user;
   if (!text || length <= 0 || !ranges || capacity <= 0) { return 0; }
   @autoreleasepool {
-    string = [[NSString alloc] initWithBytes:text length:(NSUInteger) length
-      encoding:NSUTF8StringEncoding];
+    string = [[NSString alloc] initWithBytesNoCopy:(void*) text
+      length:(NSUInteger) length encoding:NSUTF8StringEncoding
+      freeWhenDone:NO];
     if (!string) { return 0; }
     checker = [NSSpellChecker sharedSpellChecker];
     if (spell_document_tag < 0) {
