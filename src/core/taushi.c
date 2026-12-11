@@ -1255,13 +1255,17 @@ int ta_button_ex(ta_Context *context, const char *label, int icon, int options) 
   ta_Rect rect = ta_layout_next(context);
   int interactive = !(options & TA_OPT_NOINTERACT);
   int activated = 0;
+  int accessibility_pressed;
   ta_update_control(context, id, rect,
     options | (interactive ? TA_OPT_FOCUSABLE : 0));
+  accessibility_pressed = interactive &&
+    ta_accessibility_consume_press(context, id);
   /* A click activates only when press and release land on the same control.
   ** Keyboard activation uses Enter or the Space release. */
   if (interactive) {
-    activated = ((context->mouse_released & TA_MOUSE_LEFT) &&
-      context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+    activated = accessibility_pressed ||
+      ((context->mouse_released & TA_MOUSE_LEFT) &&
+        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
       (context->focus == id &&
         ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN)));
@@ -1290,7 +1294,8 @@ int ta_checkbox(ta_Context *context, const char *label, int *state) {
   ta_Rect box = ta_rect(rect.x, rect.y, rect.h, rect.h);
   ta_update_control(context, id, rect, TA_OPT_FOCUSABLE);
   /* Toggle on a completed click or Space release, not on mouse down. */
-  if (((context->mouse_released & TA_MOUSE_LEFT) &&
+  if (ta_accessibility_consume_press(context, id) ||
+      ((context->mouse_released & TA_MOUSE_LEFT) &&
         context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
       (context->focus == id && (context->key_released & TA_KEY_SPACE))) {
     result |= TA_RES_CHANGE;
@@ -2245,6 +2250,7 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   int numeric;
   ta_Font font;
   int focused;
+  int accessibility_value_changed = 0;
 
   if (!buffer || buffer_size <= 0) { return 0; }
   decimal_separator = textbox_numeric_separator(decimal_separator);
@@ -2255,9 +2261,32 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   }
   ta_update_control(context, id, rect,
     options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
-  focused = (context->focus == id);
   interactive = !(options & TA_OPT_NOINTERACT);
   numeric = (options & TA_OPT_NUMERIC) != 0;
+  if (interactive) {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    int pressed = ta_accessibility_consume_press(context, id);
+    if (ta_accessibility_consume_set_value(context, id, requested,
+        (int) sizeof(requested))) {
+      size_t requested_length = strlen(requested);
+      size_t capacity = (size_t) buffer_size - 1;
+      if (requested_length > capacity) {
+        requested_length = capacity;
+        while (requested_length > 0 &&
+            ((unsigned char) requested[requested_length] & 0xc0u) == 0x80u) {
+          requested_length--;
+        }
+      }
+      memcpy(buffer, requested, requested_length);
+      buffer[requested_length] = '\0';
+      length = (uint32_t) requested_length;
+      result |= TA_RES_CHANGE;
+      accessibility_value_changed = 1;
+      ta_set_focus(context, id);
+    }
+    if (pressed) { ta_set_focus(context, id); }
+  }
+  focused = (context->focus == id);
 
   if (focused) {
     if (context->textbox.id != id) {
@@ -2275,6 +2304,10 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
       context->textbox.anchor = textbox_boundary(buffer, length,
         context->textbox.anchor);
     }
+  }
+  if (accessibility_value_changed && focused) {
+    context->textbox.cursor = length;
+    context->textbox.anchor = length;
   }
 
   if (focused && interactive) {
@@ -2633,6 +2666,16 @@ int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
 
   /* handle normal mode */
   ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
+  if (!(options & TA_OPT_NOINTERACT)) {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_press(context, id)) {
+      ta_set_focus(context, id);
+    }
+    if (ta_accessibility_consume_set_value(context, id, requested,
+        (int) sizeof(requested))) {
+      current_value = (ta_Real) strtod(requested, NULL);
+    }
+  }
 
   /* handle input */
   if (context->focus == id &&
@@ -2704,6 +2747,16 @@ int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
 
   /* handle normal mode */
   ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
+  if (!(options & TA_OPT_NOINTERACT)) {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_press(context, id)) {
+      ta_set_focus(context, id);
+    }
+    if (ta_accessibility_consume_set_value(context, id, requested,
+        (int) sizeof(requested))) {
+      *value = (ta_Real) strtod(requested, NULL);
+    }
+  }
 
   /* handle input */
   if (context->focus == id && context->mouse_down == TA_MOUSE_LEFT) {
@@ -2751,7 +2804,8 @@ static int header(ta_Context *context, const char *label, int is_tree_node, int 
   ta_update_control(context, id, rect, TA_OPT_FOCUSABLE);
 
   /* Toggle on a completed click or Space/Enter, matching other buttons. */
-  if (((context->mouse_released & TA_MOUSE_LEFT) &&
+  if (ta_accessibility_consume_press(context, id) ||
+      ((context->mouse_released & TA_MOUSE_LEFT) &&
         context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
       (context->focus == id &&
         ((context->key_released & TA_KEY_SPACE) ||

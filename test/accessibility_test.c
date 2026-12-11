@@ -202,6 +202,207 @@ static void test_core_widgets(ta_Context *ctx) {
   ta_set_focus(ctx, 0);
 }
 
+static const ta_AccessibilityNode *find_role(ta_Context *ctx, int role) {
+  int index;
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    const ta_AccessibilityNode *node = ta_accessibility_node_at(ctx, index);
+    if (node && node->role == role) { return node; }
+  }
+  return NULL;
+}
+
+static void render_core_panel(ta_Context *ctx, char *buffer, int *checked,
+  float *value, int *button_result, int *checkbox_result, int *slider_result)
+{
+  int options = TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
+    TA_OPT_NOFRAME;
+  ta_begin(ctx);
+  assert(ta_begin_window_ex(ctx, "a11y-action", ta_rect(0, 0, 400, 400),
+    options));
+  ta_layout_set_next(ctx, ta_rect(10, 10, 100, 28), 0);
+  *button_result = ta_button_ex(ctx, "Apply", 0, 0);
+  ta_layout_set_next(ctx, ta_rect(10, 50, 200, 28), 0);
+  *checkbox_result = ta_checkbox(ctx, "Visible", checked);
+  ta_layout_set_next(ctx, ta_rect(10, 90, 200, 28), 0);
+  ta_textbox_raw(ctx, buffer, 32, 1234, ta_rect(10, 90, 200, 28), 0);
+  ta_layout_set_next(ctx, ta_rect(10, 130, 200, 28), 0);
+  *slider_result = ta_slider_ex(ctx, value, 0.0f, 100.0f, 1.0f, "%.2f", 0);
+  ta_layout_set_next(ctx, ta_rect(10, 170, 200, 28), 0);
+  ta_header_ex(ctx, "Transform", 0);
+  ta_end_window(ctx);
+  ta_end(ctx);
+}
+
+static void test_core_actions(ta_Context *ctx) {
+  char buffer[32] = "old";
+  int checked = 0;
+  float value = 10.0f;
+  int button_result = 0;
+  int checkbox_result = 0;
+  int slider_result = 0;
+  const ta_AccessibilityNode *node;
+  const ta_AccessibilityNode *button_node;
+  const ta_AccessibilityNode *checkbox_node;
+  const ta_AccessibilityNode *slider_node;
+
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  button_node = find_label(ctx, "Apply");
+  checkbox_node = find_label(ctx, "Visible");
+  slider_node = find_role(ctx, TA_ACCESSIBILITY_ROLE_SLIDER);
+  assert(button_node && checkbox_node && slider_node);
+
+  ta_accessibility_request_press(ctx, button_node->id);
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(button_result & TA_RES_SUBMIT);
+  assert(checkbox_result == 0);
+  assert(slider_result == 0);
+
+  ta_accessibility_request_press(ctx, checkbox_node->id);
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(checked == 1);
+  assert(checkbox_result & TA_RES_CHANGE);
+
+  ta_accessibility_request_set_value(ctx, 1234, "world");
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(strcmp(buffer, "world") == 0);
+  assert(ctx->focus == 1234);
+  node = ta_accessibility_find_node(ctx, 1234);
+  assert(node && strcmp(node->value, "world") == 0);
+
+  ta_accessibility_request_set_value(ctx, slider_node->id, "75");
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(slider_result & TA_RES_CHANGE);
+  assert(value == 75.0f);
+  ta_set_focus(ctx, 0);
+}
+
+typedef struct {
+  char text[32];
+  int checked;
+  int radio;
+  int active;
+  int open;
+  int select_index;
+  float value;
+  int text_result;
+  int button_result;
+  int checkbox_result;
+  int radio_result;
+  int slider_result;
+  int tab_changed;
+  int section_changed;
+  int select_changed;
+} ComponentState;
+
+static void render_component_panel(ta_Context *ctx, const ta_Ui *ui,
+  ComponentState *state)
+{
+  const char *const tabs[3] = { "Video", "Text", "Audio" };
+  const char *const options[3] = { "One", "Two", "Three" };
+  ta_UiButtonDesc button;
+  memset(&button, 0, sizeof(button));
+  button.label = "Render";
+  button.id = 501;
+
+  ta_begin(ctx);
+  state->button_result = ta_ui_button(ctx, ui, ta_rect(10, 10, 100, 28),
+    &button);
+  state->text_result = ta_ui_text_input(ctx, ui, ta_rect(10, 50, 200, 28),
+    state->text, (int) sizeof(state->text), 503, "Name", 0);
+  state->checkbox_result = ta_ui_checkbox(ctx, ui,
+    ta_rect(10, 90, 200, 28), "Muted", &state->checked);
+  state->radio_result = ta_ui_radio(ctx, ui, ta_rect(10, 130, 200, 28),
+    "Radio", &state->radio, 1);
+  state->slider_result = ta_ui_slider(ctx, ui,
+    ta_rect(10, 170, 200, 28), "Scale", &state->value, 0.0f, 100.0f,
+    "%", 0);
+  state->tab_changed = ta_ui_tabs(ctx, ui, ta_rect(10, 210, 300, 28), tabs,
+    3, &state->active);
+  state->section_changed = ta_ui_section_header(ctx, ui,
+    ta_rect(10, 250, 200, 28), "Transform", &state->open, 601);
+  state->select_changed = ta_ui_select(ctx, ui,
+    ta_rect(10, 290, 200, 28), options, 3, &state->select_index, 701);
+  ta_end(ctx);
+}
+
+static void test_component_actions(ta_Context *ctx, const ta_Ui *ui) {
+  ComponentState state;
+  const ta_AccessibilityNode *checkbox_node;
+  const ta_AccessibilityNode *radio_node;
+  const ta_AccessibilityNode *slider_node;
+  const ta_AccessibilityNode *tab_node;
+  const ta_AccessibilityNode *option_node;
+
+  memset(&state, 0, sizeof(state));
+  strcpy(state.text, "Ada");
+  state.checked = 1;
+  state.open = 1;
+  state.value = 40.0f;
+  state.select_index = 1;
+  render_component_panel(ctx, ui, &state);
+  checkbox_node = find_label(ctx, "Muted");
+  radio_node = find_label(ctx, "Radio");
+  slider_node = find_label(ctx, "Scale");
+  tab_node = find_label(ctx, "Audio");
+  assert(checkbox_node && radio_node && slider_node && tab_node);
+
+  ta_accessibility_request_press(ctx, 501);
+  render_component_panel(ctx, ui, &state);
+  assert(state.button_result & TA_RES_ACTIVE);
+
+  ta_accessibility_request_press(ctx, checkbox_node->id);
+  render_component_panel(ctx, ui, &state);
+  assert(state.checked == 0);
+  assert(state.checkbox_result & TA_RES_CHANGE);
+
+  ta_accessibility_request_press(ctx, radio_node->id);
+  render_component_panel(ctx, ui, &state);
+  assert(state.radio == 1);
+  assert(state.radio_result & TA_RES_CHANGE);
+
+  ta_accessibility_request_set_value(ctx, 503, "Grace");
+  render_component_panel(ctx, ui, &state);
+  assert(strcmp(state.text, "Grace") == 0);
+  assert(ctx->focus == 503);
+
+  ta_accessibility_request_set_value(ctx, slider_node->id, "250");
+  render_component_panel(ctx, ui, &state);
+  assert(state.slider_result & TA_RES_CHANGE);
+  assert(state.value == 100.0f);
+
+  ta_accessibility_request_press(ctx, tab_node->id);
+  render_component_panel(ctx, ui, &state);
+  assert(state.tab_changed);
+  assert(state.active == 2);
+
+  ta_accessibility_request_press(ctx, 601);
+  render_component_panel(ctx, ui, &state);
+  assert(state.section_changed);
+  assert(state.open == 0);
+
+  ta_accessibility_request_set_value(ctx, 701, "One");
+  render_component_panel(ctx, ui, &state);
+  assert(state.select_changed);
+  assert(state.select_index == 0);
+
+  ta_accessibility_request_press(ctx, 701);
+  render_component_panel(ctx, ui, &state);
+  render_component_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 701);
+  option_node = find_label(ctx, "Three");
+  assert(option_node && option_node->role == TA_ACCESSIBILITY_ROLE_OPTION);
+  ta_accessibility_request_press(ctx, option_node->id);
+  render_component_panel(ctx, ui, &state);
+  assert(state.select_index == 2);
+  assert(ctx->ui_popup_owner == 0);
+  ta_set_focus(ctx, 0);
+}
+
 static void test_component_widgets(ta_Context *ctx, const ta_Ui *ui) {
   const char *const tabs[3] = { "Video", "Text", "Audio" };
   const char *const options[3] = { "One", "Two", "Three" };
@@ -306,7 +507,9 @@ int main(void) {
   test_capacity(ctx);
   test_actions(ctx);
   test_core_widgets(ctx);
+  test_core_actions(ctx);
   test_component_widgets(ctx, &ui);
+  test_component_actions(ctx, &ui);
 
   printf("accessibility ok: registry, capacity, actions, core and"
     " component widgets\n");

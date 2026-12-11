@@ -154,6 +154,7 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   int changed = 0;
   int opened = 0;
   int was_open;
+  int activation_requested;
   int i;
   if (!context || !ui || !ui->theme || !labels || count <= 0 || !selected ||
       !id) {
@@ -167,6 +168,23 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(context, id, rect,
     TA_OPT_FOCUSABLE | (was_open ? TA_OPT_POPUP_CHILD : 0));
   focus = context->focus == id;
+  activation_requested = interactive &&
+    ta_accessibility_consume_press(context, id);
+  {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_set_value(context, id, requested,
+        (int) sizeof(requested))) {
+      for (i = 0; i < count; i++) {
+        if (strcmp(labels[i], requested) == 0) {
+          if (*selected != i) {
+            *selected = i;
+            changed = 1;
+          }
+          break;
+        }
+      }
+    }
+  }
 
   if (was_open) {
     ta_Rect popup_rect = select_popup_rect(theme, rect, count);
@@ -204,7 +222,8 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   }
 
   if (interactive && !was_open &&
-      (((context->mouse_released & TA_MOUSE_LEFT) &&
+      (activation_requested ||
+       ((context->mouse_released & TA_MOUSE_LEFT) &&
          context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
        (focus && ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN))))) {
@@ -240,8 +259,10 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
         ta_Id item_id = ta_get_id(context, labels[i],
           (int) strlen(labels[i]));
         int item_hover;
+        int item_requested;
         ta_update_control(context, item_id, item, TA_OPT_POPUP_CHILD);
         item_hover = context->hover == item_id;
+        item_requested = ta_accessibility_consume_press(context, item_id);
         if (i == *selected) {
           ta_ui_round_rect(context, tui_inset(item, 1),
             (float) theme->radius_xs, theme->surface_pressed);
@@ -259,9 +280,10 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
             i == *selected || i == context->ui_select_active
               ? theme->text : theme->text_muted, TA_UI_TEXT_LEFT);
         }
-        if ((context->mouse_released & TA_MOUSE_LEFT) &&
-            context->mouse_pressed_id == item_id &&
-            ta_mouse_over(context, item)) {
+        if (item_requested ||
+            ((context->mouse_released & TA_MOUSE_LEFT) &&
+              context->mouse_pressed_id == item_id &&
+              ta_mouse_over(context, item))) {
           *selected = i;
           context->ui_select_active = i;
           changed = 1;

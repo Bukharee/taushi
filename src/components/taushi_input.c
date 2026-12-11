@@ -262,7 +262,8 @@ static ta_Id radio_item_id(ta_Context *context, int value)
 
 static int radio_item_activated(ta_Context *context, ta_Id id, ta_Rect rect)
 {
-  return ((context->mouse_released & TA_MOUSE_LEFT) &&
+  return ta_accessibility_consume_press(context, id) ||
+    ((context->mouse_released & TA_MOUSE_LEFT) &&
       context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
     (context->focus == id && (context->key_released & TA_KEY_SPACE));
 }
@@ -412,6 +413,22 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
   focus = ctx->focus == id;
+  if (ta_accessibility_consume_press(ctx, id)) {
+    ta_set_focus(ctx, id);
+    focus = 1;
+  }
+  {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_set_value(ctx, id, requested,
+        (int) sizeof(requested))) {
+      float requested_value = (float) strtod(requested, NULL);
+      requested_value = tui_clampf(requested_value, min, max);
+      if (requested_value != *value) {
+        *value = requested_value;
+        res |= TA_RES_CHANGE;
+      }
+    }
+  }
   if (focus && (ctx->mouse_down & TA_MOUSE_LEFT) && rect.w > 0) {
     float nv;
     pct = (float) (ctx->mouse_pos.x - rect.x) / (float) rect.w;
@@ -492,7 +509,8 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   id = ta_get_id(ctx, &checked, (int) sizeof(checked));
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
-  if (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+  if (ta_accessibility_consume_press(ctx, id) ||
+      ((ctx->mouse_released & TA_MOUSE_LEFT) &&
         ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
       (ctx->focus == id && (ctx->key_released & TA_KEY_SPACE))) {
     *checked = !*checked;

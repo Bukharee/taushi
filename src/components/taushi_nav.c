@@ -36,6 +36,13 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     r.x = rect.x + r.w * i;
     id = tab_id(ctx, active, labels[i]);
     ta_update_control(ctx, id, r, i == *active ? TA_OPT_FOCUSABLE : 0);
+    if (ta_accessibility_consume_press(ctx, id)) {
+      ta_set_focus(ctx, id);
+      if (*active != i) {
+        *active = i;
+        changed = 1;
+      }
+    }
     if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
     if (ctx->focus == id && t->focus_width > 0) {
@@ -131,7 +138,8 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       : TA_UI_ICON_CHEVRON_RIGHT, ir, t->text_muted);
   }
   if (open &&
-      (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+      (ta_accessibility_consume_press(ctx, id) ||
+       ((ctx->mouse_released & TA_MOUSE_LEFT) &&
          ctx->mouse_pressed_id == id && hover) ||
        (ctx->focus == id &&
          ((ctx->key_released & TA_KEY_SPACE) ||

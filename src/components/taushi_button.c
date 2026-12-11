@@ -13,6 +13,7 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const ta_UiTheme *t;
   ta_Id id;
   int hover, focus, pressed, disabled;
+  int activate_requested;
   int res = 0;
   ta_Color fill, border, text;
   ta_Rect content;
@@ -30,6 +31,8 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     disabled ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
   hover = !disabled && ctx->hover == id;
   focus = !disabled && ctx->focus == id;
+  activate_requested = !disabled &&
+    ta_accessibility_consume_press(ctx, id);
   pressed = !disabled && hover && ctx->mouse_pressed_id == id &&
     (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
   fill = t->surface_raised;
@@ -116,7 +119,8 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   ta_pop_clip_rect(ctx);
   if (!disabled &&
-      (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+      (activate_requested ||
+       ((ctx->mouse_released & TA_MOUSE_LEFT) &&
          ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
        (focus && ((ctx->key_released & TA_KEY_SPACE) ||
          (ctx->key_pressed & TA_KEY_RETURN))))) {
