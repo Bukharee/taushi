@@ -45,6 +45,46 @@ static int text_height(ta_Font font) {
   return text_ui ? ta_text_ui_height(text_ui) : 0;
 }
 
+static void clipboard_set(void *user, const char *text, int len) {
+  NSString *string;
+  NSPasteboard *pasteboard;
+  (void) user;
+  if (len <= 0) { return; }
+  string = [[NSString alloc] initWithBytes:text length:(NSUInteger) len
+    encoding:NSUTF8StringEncoding];
+  if (!string) { return; }
+  pasteboard = [NSPasteboard generalPasteboard];
+  [pasteboard clearContents];
+  [pasteboard setString:string forType:NSPasteboardTypeString];
+}
+
+static int clipboard_get(void *user, char *out, int capacity) {
+  NSPasteboard *pasteboard;
+  NSString *string;
+  NSData *data;
+  const unsigned char *bytes;
+  NSUInteger len;
+  (void) user;
+  if (capacity <= 0) { return 0; }
+  pasteboard = [NSPasteboard generalPasteboard];
+  string = [pasteboard stringForType:NSPasteboardTypeString];
+  if (!string) { return 0; }
+  data = [string dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) { return 0; }
+  bytes = (const unsigned char*) data.bytes;
+  len = data.length;
+  if (len > (NSUInteger) capacity - 1) {
+    len = (NSUInteger) capacity - 1;
+    while (len > 0 && len < data.length &&
+        (bytes[len] & 0xc0u) == 0x80u) {
+      len--;
+    }
+  }
+  memcpy(out, bytes, (size_t) len);
+  out[len] = '\0';
+  return (int) len;
+}
+
 static int demo_draw_text(void *user, ta_Context *context, ta_Font font,
   const char *str, int len, ta_Vec2 pos, ta_Color color, ta_Rect bounds)
 {
@@ -269,12 +309,23 @@ static int key_for_event(NSEvent *event) {
 
 - (void)keyDown:(NSEvent*)event {
   NSEventModifierFlags mods = event.modifierFlags;
+  NSString *chars = event.charactersIgnoringModifiers;
+  unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
   int key = key_for_event(event);
   if (key) {
     ta_input_keydown(ctx, key);
     return;
   }
   if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+    if (ch == 'a' || ch == 'A') {
+      ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+    } else if (ch == 'c' || ch == 'C') {
+      ta_input_keydown(ctx, TA_KEY_COPY);
+    } else if (ch == 'x' || ch == 'X') {
+      ta_input_keydown(ctx, TA_KEY_CUT);
+    } else if (ch == 'v' || ch == 'V') {
+      ta_input_keydown(ctx, TA_KEY_PASTE);
+    }
     return;
   }
   if (event.characters.length > 0) {
@@ -375,6 +426,9 @@ static int key_for_event(NSEvent *event) {
   }
   ctx->text_width = text_width;
   ctx->text_height = text_height;
+  ctx->clipboard.user = NULL;
+  ctx->clipboard.set_text = clipboard_set;
+  ctx->clipboard.get_text = clipboard_get;
 
   metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, NULL);
   if (!metal) {
