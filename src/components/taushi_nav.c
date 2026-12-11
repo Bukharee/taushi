@@ -13,6 +13,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const ta_UiTheme *t;
   int i;
   int changed = 0;
+  int focus_index = -1;
   if (!ctx || !ui || !ui->theme || !labels || count <= 0 || !active) {
     return 0;
   }
@@ -24,8 +25,13 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     r.w = rect.w / count;
     r.x = rect.x + r.w * i;
     id = ta_get_id(ctx, labels[i], (int) strlen(labels[i]));
-    ta_update_control(ctx, id, r, 0);
+    ta_update_control(ctx, id, r, i == *active ? TA_OPT_FOCUSABLE : 0);
+    if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
+    if (ctx->focus == id && t->focus_width > 0) {
+      ta_ui_round_rect(ctx, tui_expand(tui_inset(r, 1), t->focus_width),
+        (float) (t->radius_sm + t->focus_width), t->focus_ring);
+    }
     if (i == *active) {
       ta_ui_round_rect(ctx, tui_inset(r, 1), (float) t->radius_sm,
         t->surface_raised);
@@ -38,9 +44,38 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ta_ui_label(ctx, ui, ui->fonts.label, tr, labels[i],
         i == *active ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
     }
-    if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hover && *active != i) {
+    if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
+        ctx->mouse_pressed_id == id && hover && *active != i) {
       *active = i;
       changed = 1;
+    }
+  }
+  if (focus_index >= 0) {
+    int target = -1;
+    if (ctx->key_pressed & TA_KEY_LEFT) {
+      target = (focus_index + count - 1) % count;
+    }
+    if (ctx->key_pressed & TA_KEY_RIGHT) {
+      target = (focus_index + 1) % count;
+    }
+    if (ctx->key_pressed & TA_KEY_HOME) { target = 0; }
+    if (ctx->key_pressed & TA_KEY_END) { target = count - 1; }
+    if ((ctx->key_pressed & TA_KEY_RETURN) ||
+        (ctx->key_released & TA_KEY_SPACE)) {
+      target = focus_index;
+    }
+    if (target >= 0) {
+      if (*active != target) {
+        *active = target;
+        changed = 1;
+      }
+      if (target != focus_index) {
+        ta_Id target_id = 0;
+        for (i = 0; i <= target; i++) {
+          target_id = ta_get_id(ctx, labels[i], (int) strlen(labels[i]));
+        }
+        ta_set_focus(ctx, target_id);
+      }
     }
   }
   return changed;
