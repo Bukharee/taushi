@@ -1492,6 +1492,15 @@ static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
   end(ctx);
   assert(ctx->display_count > 0);
+
+  /* Typed text is input too, even when no key bit is set. */
+  ta_input_text(ctx, "x");
+  ta_set_time(ctx, 3.6);
+  begin(ctx);
+  ta_ui_tooltip(ctx, ui, target, "Blend mode", id, 0.5);
+  end(ctx);
+  assert(ctx->display_count == 0);
+  assert(ctx->ui_tooltip_id == 0);
 }
 
 
