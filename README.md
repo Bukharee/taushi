@@ -100,11 +100,13 @@ The CPU reference demo and the Metal demo both settle to
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.
-- Single-line UTF-8 text boxes now have caret editing, grapheme-aware
-  backspace/delete, arrow/home/end movement, shift and mouse-drag selection,
+- Single-line UTF-8 text boxes now have caret editing, grapheme and word
+  movement/deletion, double/triple-click selection, numeric filtering,
   selection rendering, horizontal scrolling, host clipboard copy/cut/paste and
-  macOS IME marked text through `NSTextInputClient`. Multi-line rich text and
-  the title/caption editor are still separate work.
+  macOS IME marked text through `NSTextInputClient`. Edit input is an ordered
+  queue of semantic commands (`ta_input_edit`), so native selectors and
+  key-map hosts share one behavior path. Multi-line rich text and the
+  title/caption editor are still separate work.
 - One linear, fixed-size 64-byte display list emitted directly by the core.
   Per-root command lists make nested windows/popups correct; there is no jump
   chain and no second CPU command model.

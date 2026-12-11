@@ -55,10 +55,23 @@ Taushi core owns:
 - the portable behavior contract used by macOS, Windows and Linux.
 
 On macOS, AppKit resolves Option+Delete into `deleteWordBackward:`. The host
-routes that selector to the core as a Backspace with the Alt state already
-held. The core performs the word deletion. This is the intended hybrid: native
-decides *what command the user invoked*; Taushi decides *how the buffer
-changes and how it is drawn*.
+maps that selector directly to `TA_EDIT_DELETE_WORD_BACKWARD` and queues it
+with `ta_input_edit()`. It does not reduce the command to a Backspace plus an
+Alt guess. This is the intended hybrid: native decides *what command the user
+invoked*; Taushi decides *how the buffer changes and how it is drawn*.
+
+### Ordered edit queue
+
+Text and edit commands share one fixed-capacity ordered queue in
+`ta_Context`. `ta_input_text()` appends a text event; `ta_input_edit()` appends
+a semantic command. The text box consumes them in arrival order, so typing,
+deletion and movement cannot overtake each other within a frame, and holding
+Backspace across a slow frame does not collapse our repeat events into one bit.
+
+Hosts that still deliver raw key maps may call `ta_input_keydown()`; it maps
+the key and current modifiers to the same semantic commands at the input
+boundary. Native hosts should prefer `ta_input_edit()` and never infer a word
+or line edit from modifier state inside the text box.
 
 A native `NSTextView` overlay is not part of the current architecture. It
 would bring undo, spellcheck, accessibility and context menus for free on
@@ -299,6 +312,7 @@ Not implemented in the themed kit yet. Contract to follow when added:
 
 | Area | Status |
 |---|---|
+| Text: ordered semantic edit queue | implemented |
 | Text: click, drag, shift-click selection | implemented |
 | Text: double/triple-click selection | implemented |
 | Text: Cmd/Ctrl+A, copy, cut, paste | implemented |

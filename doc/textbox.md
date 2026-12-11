@@ -1,0 +1,160 @@
+# Text box specification
+
+Status: single-line editing implemented. `ta_textbox_raw` has a UTF-8 caret,
+selection, grapheme and word editing, numeric filtering, internal scrolling,
+host clipboard actions and IME marked text. Edit input is an ordered queue of
+semantic commands (`ta_EditCommand` / `ta_input_edit`) rather than a key
+bitmask. Multi-line/rich text remains out of scope. The full cross-component
+contract is in `doc/control-behavior.md`.
+
+## Scope
+
+First slice: **single-line UTF-8 text field** for property panels, names and
+search fields.
+
+Not in the first slice:
+
+- rich text/style spans inside one field,
+- multi-line editing,
+- bidi/RTL,
+- undo/redo,
+- spellcheck,
+- password masking.
+
+The multi-line title/caption editor is a separate `ta_TextEditor` state built on
+the same text layout and edit primitives.
+
+## Ownership and memory
+
+- The UTF-8 byte buffer is caller-owned, with a fixed byte capacity.
+- The core stores only edit state, not a copy of the text.
+- Only one text box is focused at a time, so one fixed `ta_TextBoxState` in
+  `ta_Context` is enough for the immediate-mode version.
+- No allocation in the frame path. The text layout and glyph cache are keyed by
+  the buffer contents and style; editing invalidates the layout, not every
+  frame.
+
+Proposed state:
+
+```c
+typedef struct {
+  ta_Id id;                 /* active textbox, 0 when unfocused */
+  uint32_t cursor;          /* byte offset, always a grapheme boundary */
+  uint32_t anchor;          /* selection anchor byte offset */
+  float scroll_x;           /* horizontal scroll in points */
+  float caret_phase;        /* host/app-driven blink phase */
+  int dragging;             /* mouse selection in progress */
+  uint32_t composition_start;
+  uint32_t composition_end;
+  int composition_active;
+} ta_TextBoxState;
+```
+
+`cursor == anchor` means no selection. Selection is the half-open byte range
+between the two after normalizing order. The bytes inside the range must remain
+valid UTF-8.
+
+## Input behavior
+
+- **Click**: place the caret at the nearest grapheme boundary. Use the text
+  layout hit test, not byte arithmetic.
+- **Drag**: extend the selection from the press anchor.
+- **Shift-click**: extend the existing selection.
+- **Left/Right**: move by grapheme cluster.
+- **Shift+Left/Right**: extend by grapheme cluster.
+- **Home/End**: go to the start/end of the field.
+- **Shift+Home/End**: extend to the start/end.
+- **Backspace/Delete**: delete the selection if present, otherwise one
+  grapheme on each side.
+- **Cmd/Ctrl+A**: select all.
+- **Cmd/Ctrl+C / X / V**: copy, cut, paste. Clipboard is host-owned.
+- **Enter**: submit; single-line fields do not insert a newline.
+- **Escape**: cancel composition, then clear focus.
+- **IME**: the host sends marked/composition text. Committed text replaces the
+  current selection. Marked text is rendered with an underline and is never
+  committed until the host commits it.
+
+Keyboard hosts send semantic commands through `ta_input_edit()`:
+
+- movement: character, word, line start/end, with an extend-selection flag,
+- deletion: character, word, line start/end,
+- selection and clipboard: select all, copy, cut, paste,
+- commit/cancel: submit, cancel.
+
+macOS maps AppKit selectors such as `moveWordLeft:`, `deleteWordBackward:` and
+`selectAll:` directly to those commands. Fallback hosts may call
+`ta_input_keydown()`, which maps key codes and modifiers to the same commands
+at the input boundary. The text box never infers a word or line edit from a
+modifier inside the edit loop.
+
+Text insertion is UTF-8 safe and length-carrying inside the fixed
+`input_text[TA_INPUT_TEXT_CAPACITY]` store. A text event records a byte range
+in that store; it never splits a multi-byte sequence.
+
+## Rendering
+
+Use the text layout for all geometry:
+
+- background/frame from the control style,
+- selection rectangles behind the text (one per line eventually; one rectangle
+  for the first single-line slice),
+- caret at the cursor cluster,
+- clip to the field inset,
+- horizontal scroll to keep the caret visible,
+- focus ring outside the field,
+- placeholder when empty and unfocused,
+- disabled state without caret or selection interaction.
+
+Required style tokens:
+
+- `text`, `text_selected`, `text_placeholder`, `text_disabled`,
+- `selection_bg`, `caret`, `focus_ring`,
+- field fill/border for normal/hover/focus/disabled,
+- inner padding, corner radius, caret width.
+
+Selection colors must be tokens; do not hardcode a blue rectangle in the
+widget.
+
+## Edit state machine
+
+```text
+unfocused -> focused          click/tab
+focused -> dragging           mouse down inside text
+dragging -> focused           mouse up
+focused -> composing          host begins marked text
+composing -> focused          host commits/cancels
+focused -> unfocused          click outside, escape, submit
+```
+
+Focus loss keeps the buffer contents. Selection is cleared. The host decides
+whether a focus loss submits or cancels.
+
+## Clipboard
+
+The core does not own the OS clipboard. A small host interface is required:
+
+```c
+typedef struct {
+  void *user;
+  void (*set_text)(void *user, const char *utf8, int len);
+  int (*get_text)(void *user, char *out, int capacity); /* UTF-8 bytes */
+} ta_Clipboard;
+```
+
+Clipboard data must be bounded and UTF-8 validated. The core must not allocate
+for a paste; it inserts only what fits in the caller buffer.
+
+## Tests
+
+- insertion and deletion at the caret,
+- replacement of a selection,
+- ordered text/command events, including repeated Backspace in one frame,
+- semantic word/line commands without modifier inference,
+- grapheme movement across combining marks and emoji ZWJ sequences,
+- click, drag, double-click and triple-click hit testing,
+- selection rendering bounds,
+- horizontal scroll clamping,
+- UTF-8 and numeric capacity boundaries,
+- no arena movement during a normal frame,
+- clipboard copy/cut/paste through a fake host,
+- IME marked text commit and cancel through a fake host.
