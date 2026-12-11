@@ -925,6 +925,55 @@ static void test_select_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static void test_select_outside_click(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "One", "Two", "Three" };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  ta_Rect button_rect = ta_rect(400, 100, 100, 28);
+  ta_UiButtonDesc button;
+  int selected = 0;
+  int res;
+
+  memset(&button, 0, sizeof(button));
+  button.label = "Behind";
+  button.variant = TA_UI_BUTTON_DEFAULT;
+  button.id = 88;
+
+  open_select_with_mouse(ctx, ui, rect, labels, 3, &selected, 77);
+
+  /* The modal popup keeps pointer input away from the control underneath. */
+  ta_input_mousemove(ctx, button_rect.x + 10, button_rect.y + 14);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  res = ta_ui_button(ctx, ui, button_rect, &button);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->hover != 88);
+
+  /* Clicking outside dismisses without committing and returns focus. */
+  ta_input_mousedown(ctx, button_rect.x + 10, button_rect.y + 14,
+    TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  res = ta_ui_button(ctx, ui, button_rect, &button);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->ui_popup_owner == 0);
+  assert(selected == 0);
+  assert(ctx->focus == 77);
+
+  ta_input_mouseup(ctx, button_rect.x + 10, button_rect.y + 14,
+    TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  res = ta_ui_button(ctx, ui, button_rect, &button);
+  end(ctx);
+  assert(res == 0);
+  assert(selected == 0);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->popup_modal == 0);
+  assert(ctx->focus == 77);
+}
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -976,6 +1025,7 @@ int main(void) {
   test_select_pointer(ctx, &ui);
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
+  test_select_outside_click(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"

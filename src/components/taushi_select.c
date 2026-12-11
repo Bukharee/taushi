@@ -15,6 +15,12 @@ static ta_Rect select_popup_rect(const ta_UiTheme *theme, ta_Rect anchor,
   return ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
 }
 
+static int select_contains_point(ta_Rect rect, ta_Vec2 point)
+{
+  return point.x >= rect.x && point.y >= rect.y &&
+    point.x < rect.x + rect.w && point.y < rect.y + rect.h;
+}
+
 static int select_lower_ascii(int character)
 {
   if (character >= 'A' && character <= 'Z') {
@@ -163,6 +169,7 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   focus = context->focus == id;
 
   if (was_open) {
+    ta_Rect popup_rect = select_popup_rect(theme, rect, count);
     context->ui_popup_frame = context->frame;
     context->popup_modal = 1;
     if (context->ui_select_active < 0) {
@@ -185,6 +192,14 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     } else {
       select_move_active(context, count);
       select_type_ahead(context, labels, count);
+      /* A press outside the option list dismisses without committing and
+      ** returns focus to the control that opened it. */
+      if (context->mouse_pressed &&
+          !select_contains_point(popup_rect, context->mouse_pos)) {
+        select_close_popup(context, id);
+        /* Do not let the matching release re-open the control. */
+        context->mouse_pressed_id = 0;
+      }
     }
   }
 
