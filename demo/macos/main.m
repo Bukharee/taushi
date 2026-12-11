@@ -456,16 +456,18 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     }
   }
   if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
-    if (ch == 'a' || ch == 'A') {
+    /* Character lookup covers layout-specific letters; key codes are a
+    ** fallback for layouts/events that suppress the character. */
+    if (ch == 'a' || ch == 'A' || event.keyCode == 0) {
       ta_input_edit(ctx, TA_EDIT_SELECT_ALL);
       return;
-    } else if (ch == 'c' || ch == 'C') {
+    } else if (ch == 'c' || ch == 'C' || event.keyCode == 8) {
       ta_input_edit(ctx, TA_EDIT_COPY);
       return;
-    } else if (ch == 'x' || ch == 'X') {
+    } else if (ch == 'x' || ch == 'X' || event.keyCode == 7) {
       ta_input_edit(ctx, TA_EDIT_CUT);
       return;
-    } else if (ch == 'v' || ch == 'V') {
+    } else if (ch == 'v' || ch == 'V' || event.keyCode == 9) {
       ta_input_edit(ctx, TA_EDIT_PASTE);
       return;
     } else {
