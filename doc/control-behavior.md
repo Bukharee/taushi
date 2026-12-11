@@ -320,8 +320,10 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
 - Left/Right move between tabs; Home/End jump to first/last.
 - Tab focus and selection are separate: focus follows the selected tab unless
   the implementation uses a roving tabindex.
-- Selected state is visible without hover. Focus ring is visible on the active
-  tab. (Keyboard navigation is not implemented in the themed tabs yet.)
+- Selected state is visible without hover. Keyboard focus is visible on the
+  active tab.
+- The active pill slides between items over 140ms with an ease-out curve. This
+  uses `ta_set_time`; without a host clock it snaps rather than freezing.
 
 ## Section header / disclosure
 

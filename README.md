@@ -100,7 +100,8 @@ The CPU reference demo and the Metal demo both settle to
   separator through `ta_ui_number_input_ex`. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
-  with arrow-key selection over its caller-laid-out rows.
+  with arrow-key selection over its caller-laid-out rows. Tab pills slide
+  between items over a short ease-out when `ta_set_time` supplies the clock.
   Select popups and menus use core popup roots, so they draw above panel clips
   and block input underneath while open. An active select option is separate
   from the committed value: Up/Down wrap, Home/End jump, printable input types
