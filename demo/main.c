@@ -13,9 +13,9 @@
 
 static _Alignas(16) unsigned char context_memory[4 * 1024 * 1024];
 static ta_MemoryArena context_arena;
-static ta_Context *ctx;
-static ta_CpuBackend cpu;
-static DemoText text;
+static ta_Context *context;
+static ta_CpuBackend cpu_backend;
+static DemoText demo_text;
 static unsigned pixels[WIDTH * HEIGHT];
 static ta_CacheTile tile_storage[
   ((WIDTH + TILE_SIZE - 1) / TILE_SIZE) *
@@ -27,9 +27,9 @@ static SDL_Texture *texture;
 static int needs_repaint;
 
 
-static int text_width(ta_Font font, const char *str, int len) {
+static int text_width(ta_Font font, const char *string, int length) {
   (void) font;
-  return demo_text_width(str, len);
+  return demo_text_width(string, length);
 }
 
 static int text_height(ta_Font font) {
@@ -65,37 +65,37 @@ static const char key_map[256] = {
   [ SDLK_BACKSPACE    & 0xff ] = TA_KEY_BACKSPACE,
 };
 
-static void handle_event(SDL_Event *e) {
-  switch (e->type) {
+static void handle_event(SDL_Event *event) {
+  switch (event->type) {
     case SDL_MOUSEMOTION:
-      ta_input_mousemove(ctx, e->motion.x, e->motion.y);
+      ta_input_mousemove(context, event->motion.x, event->motion.y);
       break;
     case SDL_MOUSEWHEEL:
-      ta_input_scroll(ctx, 0, e->wheel.y * -30);
+      ta_input_scroll(context, 0, event->wheel.y * -30);
       break;
     case SDL_TEXTINPUT:
-      ta_input_text(ctx, e->text.text);
+      ta_input_text(context, event->text.text);
       break;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP: {
-      int b = button_map[e->button.button & 0xff];
-      if (b && e->type == SDL_MOUSEBUTTONDOWN) {
-        ta_input_mousedown(ctx, e->button.x, e->button.y, b);
+      int button = button_map[event->button.button & 0xff];
+      if (button && event->type == SDL_MOUSEBUTTONDOWN) {
+        ta_input_mousedown(context, event->button.x, event->button.y, button);
       }
-      if (b && e->type == SDL_MOUSEBUTTONUP) {
-        ta_input_mouseup(ctx, e->button.x, e->button.y, b);
+      if (button && event->type == SDL_MOUSEBUTTONUP) {
+        ta_input_mouseup(context, event->button.x, event->button.y, button);
       }
       break;
     }
     case SDL_KEYDOWN:
     case SDL_KEYUP: {
-      int c = key_map[e->key.keysym.sym & 0xff];
-      if (c && e->type == SDL_KEYDOWN) { ta_input_keydown(ctx, c); }
-      if (c && e->type == SDL_KEYUP) { ta_input_keyup(ctx, c); }
+      int key = key_map[event->key.keysym.sym & 0xff];
+      if (key && event->type == SDL_KEYDOWN) { ta_input_keydown(context, key); }
+      if (key && event->type == SDL_KEYUP) { ta_input_keyup(context, key); }
       break;
     }
     case SDL_WINDOWEVENT:
-      if (e->window.event == SDL_WINDOWEVENT_EXPOSED) { needs_repaint = 1; }
+      if (event->window.event == SDL_WINDOWEVENT_EXPOSED) { needs_repaint = 1; }
       break;
   }
 }
@@ -120,37 +120,37 @@ int main(int argc, char **argv) {
 
   if (!ta_arena_init(&context_arena, context_memory,
       sizeof(context_memory))) { return 1; }
-  ctx = ta_context_create(&context_arena, NULL);
-  if (!ctx) { fprintf(stderr, "context allocation failed\n"); return 1; }
-  ctx->text_width = text_width;
-  ctx->text_height = text_height;
+  context = ta_context_create(&context_arena, NULL);
+  if (!context) { fprintf(stderr, "context allocation failed\n"); return 1; }
+  context->text_width = text_width;
+  context->text_height = text_height;
 
-  if (!ta_cpu_backend_init(&cpu, pixels, WIDTH, HEIGHT, TILE_SIZE,
+  if (!ta_cpu_backend_init(&cpu_backend, pixels, WIDTH, HEIGHT, TILE_SIZE,
       tile_storage, (int) (sizeof(tile_storage) / sizeof(tile_storage[0])))) {
     fprintf(stderr, "ta_cpu_backend_init failed\n");
     return 1;
   }
-  backend = ta_cpu_backend(&cpu);
+  backend = ta_cpu_backend(&cpu_backend);
   if (!demo_text_create_atlas(backend, &atlas)) {
     fprintf(stderr, "atlas texture creation failed\n");
     return 1;
   }
-  demo_text_init(&text, atlas);
-  ctx->text = &text.service;
+  demo_text_init(&demo_text, atlas);
+  context->text = &demo_text.service;
 
   while (running) {
-    SDL_Event e;
+    SDL_Event event;
     ta_Frame frame;
     ta_PaintStats stats;
     int painted;
-    while (SDL_PollEvent(&e)) {
-      if (e.type == SDL_QUIT) { running = 0; }
-      handle_event(&e);
+    while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_QUIT) { running = 0; }
+      handle_event(&event);
     }
     if (!running) { break; }
 
-    process_frame(ctx, WIDTH, HEIGHT);
-    ta_get_frame(ctx, &frame);
+    process_frame(context, WIDTH, HEIGHT);
+    ta_get_frame(context, &frame);
     frame.time = SDL_GetTicks() / 1000.0;
     frame.flags = TA_FRAME_ALLOW_SKIP;
     painted = backend->vt->submit(backend, &frame, &stats);
@@ -160,9 +160,9 @@ int main(int argc, char **argv) {
       present();
       needs_repaint = 0;
     } else {
-      if (SDL_WaitEvent(&e)) {
-        if (e.type == SDL_QUIT) { running = 0; }
-        else { handle_event(&e); }
+      if (SDL_WaitEvent(&event)) {
+        if (event.type == SDL_QUIT) { running = 0; }
+        else { handle_event(&event); }
       }
     }
   }
