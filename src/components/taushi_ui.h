@@ -25,8 +25,10 @@ typedef struct {
   ta_Font label;
   ta_Font title;
   ta_Font mono;
-  /* 8px-class face for dense tab strips and captions. Falls back to label. */
+  /* 8px-class face for dense captions. Falls back to label. */
   ta_Font caption;
+  /* 12px-class face for tab strips and panel titles. Falls back to label. */
+  ta_Font tab;
 } ta_UiFonts;
 
 typedef void (*ta_UiIconFn)(void *user, ta_Context *ctx, int icon,
@@ -164,6 +166,8 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int precision);
 int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *checked);
+int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,
+  const char *const *labels, int count);
 int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active);
 int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
