@@ -225,6 +225,69 @@ static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
   assert(active == 0);
 }
 
+static ta_TabMotionState *find_tab_motion(ta_Context *ctx,
+  const void *key)
+{
+  int i;
+  for (i = 0; i < ctx->tab_motion_count; i++) {
+    if (ctx->tab_motions[i].key == key) { return &ctx->tab_motions[i]; }
+  }
+  return NULL;
+}
+
+static void test_tab_motion(ta_Context *ctx, const ta_Ui *ui) {
+  static int active;
+  const char *const labels[3] = { "Video", "Text", "Audio" };
+  ta_Rect rect = ta_rect(0, 40, 300, 28);
+  ta_TabMotionState *state;
+  ta_Rect video_rect = ta_rect(0, 44, 46, 20);
+  ta_Rect text_rect = ta_rect(50, 44, 40, 20);
+  ta_Rect audio_rect = ta_rect(94, 44, 46, 20);
+
+  active = 0;
+  ta_set_time(ctx, 1.0);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  state = find_tab_motion(ctx, &active);
+  assert(state);
+  assert(state->to_index == 0);
+  assert(state->current_rect.x == video_rect.x);
+  assert(state->current_rect.w == video_rect.w);
+
+  active = 1;
+  ta_set_time(ctx, 1.0);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(state->to_index == 1);
+  assert(state->current_rect.x == video_rect.x);
+
+  ta_set_time(ctx, 1.07);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(state->current_rect.x > video_rect.x);
+  assert(state->current_rect.x < text_rect.x);
+
+  ta_set_time(ctx, 1.2);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(state->current_rect.x == text_rect.x);
+  assert(state->current_rect.w == text_rect.w);
+
+  /* Without a host clock the pill snaps instead of freezing mid-slide. */
+  active = 2;
+  ta_set_time(ctx, 0.0);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
+  end(ctx);
+  assert(state->to_index == 2);
+  assert(state->current_rect.x == audio_rect.x);
+  assert(state->current_rect.w == audio_rect.w);
+}
+
 static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect section = ta_rect(0, 80, 200, 28);
   ta_Rect check_rect = ta_rect(0, 120, 200, 28);
@@ -1549,6 +1612,7 @@ int main(void) {
   test_button_keyboard(ctx, &ui);
   test_focus_traversal(ctx, &ui);
   test_tabs(ctx, &ui);
+  test_tab_motion(ctx, &ui);
   test_section_and_checkbox(ctx, &ui);
   test_slider_and_input(ctx, &ui);
   test_text_input_selection(ctx, &ui, &theme);
