@@ -44,7 +44,7 @@ uint64_t ta_memory_total_allocs(void);
 uint64_t ta_memory_total_bytes(void);
 void *ta_memory_alloc(size_t size);
 void *ta_memory_calloc(size_t count, size_t size);
-void ta_memory_free(void *ptr);
+void ta_memory_free(void *pointer);
 
 typedef struct {
   unsigned char *base;
@@ -72,8 +72,8 @@ size_t ta_arena_pos(const ta_MemoryArena *arena);
 size_t ta_arena_remaining(const ta_MemoryArena *arena);
 size_t ta_arena_peak(const ta_MemoryArena *arena);
 
-/* Rewind to a previous position. Returns 0 if pos is beyond the used range. */
-int ta_arena_set_pos(ta_MemoryArena *arena, size_t pos);
+/* Rewind to a previous position. Returns 0 if it is beyond the used range. */
+int ta_arena_set_pos(ta_MemoryArena *arena, size_t position);
 
 /* Rewind to empty. Does not clear the backing bytes; use push_zero for
 ** zero-initialized reuse. */
@@ -84,14 +84,16 @@ void ta_arena_clear(ta_MemoryArena *arena);
 ta_TempMemory ta_temp_begin(ta_MemoryArena *arena);
 void ta_temp_end(ta_TempMemory temp);
 
-#define ta_push_struct(arena, T) \
-  ((T*) ta_arena_push_zero((arena), sizeof(T), TA_ARENA_DEFAULT_ALIGN))
-#define ta_push_struct_align(arena, T, align) \
-  ((T*) ta_arena_push_zero((arena), sizeof(T), (align)))
-#define ta_push_array(arena, T, n) \
-  ((T*) ta_arena_push_zero((arena), sizeof(T) * (size_t) (n), \
+#define ta_push_struct(arena, element_type) \
+  ((element_type*) ta_arena_push_zero((arena), sizeof(element_type), \
     TA_ARENA_DEFAULT_ALIGN))
-#define ta_push_bytes(arena, n) \
-  ((unsigned char*) ta_arena_push_zero((arena), (n), TA_ARENA_DEFAULT_ALIGN))
+#define ta_push_struct_align(arena, element_type, align) \
+  ((element_type*) ta_arena_push_zero((arena), sizeof(element_type), (align)))
+#define ta_push_array(arena, element_type, count) \
+  ((element_type*) ta_arena_push_zero((arena), \
+    sizeof(element_type) * (size_t) (count), TA_ARENA_DEFAULT_ALIGN))
+#define ta_push_bytes(arena, count) \
+  ((unsigned char*) ta_arena_push_zero((arena), (count), \
+    TA_ARENA_DEFAULT_ALIGN))
 
 #endif

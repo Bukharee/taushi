@@ -10,8 +10,8 @@
 #include <string.h>
 #include "taushi_memory.h"
 
-static int is_power_of_two(size_t v) {
-  return v != 0 && (v & (v - 1)) == 0;
+static int is_power_of_two(size_t value) {
+  return value != 0 && (value & (value - 1)) == 0;
 }
 
 
@@ -32,17 +32,17 @@ int ta_arena_init(ta_MemoryArena *arena, void *memory, size_t size) {
 
 
 void *ta_arena_push(ta_MemoryArena *arena, size_t size, size_t align) {
-  size_t pos;
+  size_t position;
   unsigned char *result;
   if (!arena || !arena->base) { return NULL; }
   if (align == 0) { align = TA_ARENA_DEFAULT_ALIGN; }
   if (!is_power_of_two(align)) { return NULL; }
   if (size == 0) { return NULL; }
   if (arena->used > (size_t) -1 - (align - 1)) { return NULL; }
-  pos = (arena->used + align - 1) & ~(align - 1);
-  if (pos > arena->size || size > arena->size - pos) { return NULL; }
-  result = arena->base + pos;
-  arena->used = pos + size;
+  position = (arena->used + align - 1) & ~(align - 1);
+  if (position > arena->size || size > arena->size - position) { return NULL; }
+  result = arena->base + position;
+  arena->used = position + size;
   if (arena->used > arena->peak) { arena->peak = arena->used; }
   return result;
 }
@@ -71,9 +71,9 @@ size_t ta_arena_peak(const ta_MemoryArena *arena) {
 }
 
 
-int ta_arena_set_pos(ta_MemoryArena *arena, size_t pos) {
-  if (!arena || pos > arena->used) { return 0; }
-  arena->used = pos;
+int ta_arena_set_pos(ta_MemoryArena *arena, size_t position) {
+  if (!arena || position > arena->used) { return 0; }
+  arena->used = position;
   return 1;
 }
 
@@ -141,28 +141,28 @@ uint64_t ta_memory_total_bytes(void) {
 
 
 void *ta_memory_alloc(size_t size) {
-  void *ptr = malloc(size);
-  if (!ptr) { return NULL; }
+  void *pointer = malloc(size);
+  if (!pointer) { return NULL; }
   memory_counters.allocs++;
   memory_counters.frame_allocs++;
   memory_counters.bytes += size;
-  return ptr;
+  return pointer;
 }
 
 
 void *ta_memory_calloc(size_t count, size_t size) {
-  void *ptr = calloc(count, size);
-  if (!ptr) { return NULL; }
+  void *pointer = calloc(count, size);
+  if (!pointer) { return NULL; }
   memory_counters.allocs++;
   memory_counters.frame_allocs++;
   memory_counters.bytes += count * size;
-  return ptr;
+  return pointer;
 }
 
 
-void ta_memory_free(void *ptr) {
-  if (!ptr) { return; }
+void ta_memory_free(void *pointer) {
+  if (!pointer) { return; }
   memory_counters.frees++;
   memory_counters.frame_frees++;
-  free(ptr);
+  free(pointer);
 }

@@ -10,278 +10,314 @@
 #include "taushi_cpu.h"
 
 typedef struct {
-  ta_CpuBackend *cpu;
-  ta_Rect clip;
-  ta_Rect stack[32];
-  int depth;
+  ta_CpuBackend *backend;
+  ta_Rect clip_rect;
+  ta_Rect clip_stack[32];
+  int clip_depth;
 } CpuPaint;
 
-static ta_Rect intersect(ta_Rect a, ta_Rect b) {
-  int x1 = ta_max(a.x, b.x);
-  int y1 = ta_max(a.y, b.y);
-  int x2 = ta_min(a.x + a.w, b.x + b.w);
-  int y2 = ta_min(a.y + a.h, b.y + b.h);
-  if (x2 < x1) { x2 = x1; }
-  if (y2 < y1) { y2 = y1; }
-  return ta_rect(x1, y1, x2 - x1, y2 - y1);
+static ta_Rect intersect(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x = ta_max(first_rect.x, second_rect.x);
+  int min_y = ta_max(first_rect.y, second_rect.y);
+  int max_x = ta_min(first_rect.x + first_rect.w,
+    second_rect.x + second_rect.w);
+  int max_y = ta_min(first_rect.y + first_rect.h,
+    second_rect.y + second_rect.h);
+  if (max_x < min_x) { max_x = min_x; }
+  if (max_y < min_y) { max_y = min_y; }
+  return ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
 }
 
-static ta_Rect command_rect(const ta_GpuCommand *cmd) {
-  return ta_rect((int) cmd->x, (int) cmd->y, (int) cmd->w, (int) cmd->h);
+static ta_Rect command_rect(const ta_GpuCommand *command) {
+  return ta_rect((int) command->x, (int) command->y,
+    (int) command->w, (int) command->h);
 }
 
-static void blend(ta_CpuBackend *cpu, int x, int y,
-  int r, int g, int b, int a)
+static void blend(ta_CpuBackend *backend, int x, int y,
+  int red, int green, int blue, int alpha)
 {
-  unsigned *dst;
-  unsigned d;
-  int dr, dg, db;
-  if (x < 0 || x >= cpu->width || y < 0 || y >= cpu->height || a <= 0) {
+  unsigned *destination;
+  unsigned packed_pixel;
+  int destination_red, destination_green, destination_blue;
+  if (x < 0 || x >= backend->width || y < 0 || y >= backend->height ||
+      alpha <= 0) {
     return;
   }
-  dst = &cpu->pixels[y * cpu->width + x];
-  d = *dst;
-  dr = (d >> 16) & 0xff;
-  dg = (d >> 8) & 0xff;
-  db = d & 0xff;
-  if (a >= 255) {
-    *dst = ((unsigned) 255 << 24) | ((unsigned) r << 16) |
-           ((unsigned) g << 8) | (unsigned) b;
+  destination = &backend->pixels[y * backend->width + x];
+  packed_pixel = *destination;
+  destination_red = (packed_pixel >> 16) & 0xff;
+  destination_green = (packed_pixel >> 8) & 0xff;
+  destination_blue = packed_pixel & 0xff;
+  if (alpha >= 255) {
+    *destination = ((unsigned) 255 << 24) | ((unsigned) red << 16) |
+                   ((unsigned) green << 8) | (unsigned) blue;
     return;
   }
-  r = (r * a + dr * (255 - a)) / 255;
-  g = (g * a + dg * (255 - a)) / 255;
-  b = (b * a + db * (255 - a)) / 255;
-  *dst = ((unsigned) 255 << 24) | ((unsigned) r << 16) |
-         ((unsigned) g << 8) | (unsigned) b;
+  red = (red * alpha + destination_red * (255 - alpha)) / 255;
+  green = (green * alpha + destination_green * (255 - alpha)) / 255;
+  blue = (blue * alpha + destination_blue * (255 - alpha)) / 255;
+  *destination = ((unsigned) 255 << 24) | ((unsigned) red << 16) |
+                 ((unsigned) green << 8) | (unsigned) blue;
 }
 
-static ta_CpuTexture *find_texture(ta_CpuBackend *cpu, ta_TextureId id) {
-  uint32_t index = id & 0xffffu;
-  uint32_t generation = id >> 16;
-  if (index == 0 || index > (uint32_t) cpu->texture_count) { return NULL; }
-  if (cpu->textures[index - 1].width <= 0 ||
-      cpu->texture_generations[index - 1] != generation) {
+static ta_CpuTexture *find_texture(ta_CpuBackend *backend,
+  ta_TextureId texture_id)
+{
+  uint32_t index = texture_id & 0xffffu;
+  uint32_t generation = texture_id >> 16;
+  if (index == 0 || index > (uint32_t) backend->texture_count) { return NULL; }
+  if (backend->textures[index - 1].width <= 0 ||
+      backend->texture_generations[index - 1] != generation) {
     return NULL;
   }
-  return &cpu->textures[index - 1];
+  return &backend->textures[index - 1];
 }
 
-static void draw_glyphs(CpuPaint *p, const ta_Frame *frame,
-  const ta_GpuCommand *cmd)
+static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
+  const ta_GpuCommand *command)
 {
-  ta_CpuTexture *tex = find_texture(p->cpu, cmd->texture);
-  uint32_t i;
-  if (!tex || !tex->pixels) { return; }
-  for (i = 0; i < cmd->data1; i++) {
-    uint32_t idx = cmd->data0 + i;
-    const ta_Glyph *g;
+  ta_CpuTexture *texture = find_texture(paint->backend, command->texture);
+  uint32_t glyph_index;
+  if (!texture || !texture->pixels) { return; }
+  for (glyph_index = 0; glyph_index < command->data1; glyph_index++) {
+    uint32_t glyph_offset = command->data0 + glyph_index;
+    const ta_Glyph *glyph;
     int x, y;
-    if (idx >= frame->glyph_count) { break; }
-    g = &frame->glyphs[idx];
-    for (y = (int) g->y; y < (int) (g->y + g->h); y++) {
-      for (x = (int) g->x; x < (int) (g->x + g->w); x++) {
-        float u, v;
-        int sx, sy;
-        int cov;
-        if (x < p->clip.x || x >= p->clip.x + p->clip.w ||
-            y < p->clip.y || y >= p->clip.y + p->clip.h) {
+    if (glyph_offset >= frame->glyph_count) { break; }
+    glyph = &frame->glyphs[glyph_offset];
+    for (y = (int) glyph->y; y < (int) (glyph->y + glyph->h); y++) {
+      for (x = (int) glyph->x; x < (int) (glyph->x + glyph->w); x++) {
+        float texture_u, texture_v;
+        int texture_x, texture_y;
+        int coverage;
+        if (x < paint->clip_rect.x ||
+            x >= paint->clip_rect.x + paint->clip_rect.w ||
+            y < paint->clip_rect.y ||
+            y >= paint->clip_rect.y + paint->clip_rect.h) {
           continue;
         }
-        u = g->u0 + (g->u1 - g->u0) *
-          (float) (x - (int) g->x + 0.5f) / g->w;
-        v = g->v0 + (g->v1 - g->v0) *
-          (float) (y - (int) g->y + 0.5f) / g->h;
-        sx = (int) (u * tex->width);
-        sy = (int) (v * tex->height);
-        if (sx < 0 || sx >= tex->width || sy < 0 || sy >= tex->height) {
+        texture_u = glyph->u0 + (glyph->u1 - glyph->u0) *
+          (float) (x - (int) glyph->x + 0.5f) / glyph->w;
+        texture_v = glyph->v0 + (glyph->v1 - glyph->v0) *
+          (float) (y - (int) glyph->y + 0.5f) / glyph->h;
+        texture_x = (int) (texture_u * texture->width);
+        texture_y = (int) (texture_v * texture->height);
+        if (texture_x < 0 || texture_x >= texture->width ||
+            texture_y < 0 || texture_y >= texture->height) {
           continue;
         }
-        if (tex->format == TA_TEXTURE_R8) {
-          cov = ((const unsigned char*) tex->pixels)[sy * tex->width + sx];
-          blend(p->cpu, x, y, cmd->color.r, cmd->color.g, cmd->color.b,
-            cmd->color.a * cov / 255);
-        } else if (tex->format == TA_TEXTURE_RGBA8 ||
-                   tex->format == TA_TEXTURE_BGRA8) {
-          const unsigned char *px =
-            ((const unsigned char*) tex->pixels) + (sy * tex->width + sx) * 4;
-          int r = px[0], g = px[1], b = px[2], a = px[3];
-          if (tex->format == TA_TEXTURE_BGRA8) {
-            int t = r; r = b; b = t;
+        if (texture->format == TA_TEXTURE_R8) {
+          coverage = ((const unsigned char*) texture->pixels)[
+            texture_y * texture->width + texture_x];
+          blend(paint->backend, x, y, command->color.r, command->color.g,
+            command->color.b, command->color.a * coverage / 255);
+        } else if (texture->format == TA_TEXTURE_RGBA8 ||
+                   texture->format == TA_TEXTURE_BGRA8) {
+          const unsigned char *pixel =
+            ((const unsigned char*) texture->pixels) +
+            (texture_y * texture->width + texture_x) * 4;
+          int red = pixel[0], green = pixel[1], blue = pixel[2];
+          int alpha = pixel[3];
+          if (texture->format == TA_TEXTURE_BGRA8) {
+            int temporary = red;
+            red = blue;
+            blue = temporary;
           }
-          blend(p->cpu, x, y, r * cmd->color.r / 255,
-            g * cmd->color.g / 255, b * cmd->color.b / 255,
-            a * cmd->color.a / 255);
+          blend(paint->backend, x, y, red * command->color.r / 255,
+            green * command->color.g / 255, blue * command->color.b / 255,
+            alpha * command->color.a / 255);
         }
       }
     }
   }
 }
 
-static void draw_texture(CpuPaint *p, const ta_GpuCommand *cmd) {
-  ta_CpuTexture *tex = find_texture(p->cpu, cmd->texture);
+static void draw_texture(CpuPaint *paint, const ta_GpuCommand *command) {
+  ta_CpuTexture *texture = find_texture(paint->backend, command->texture);
   int x, y;
-  if (!tex || !tex->pixels) { return; }
-  for (y = (int) cmd->y; y < (int) (cmd->y + cmd->h); y++) {
-    for (x = (int) cmd->x; x < (int) (cmd->x + cmd->w); x++) {
-      float u = cmd->p0 + (cmd->p2 - cmd->p0) *
-        (float) (x - (int) cmd->x + 0.5f) / cmd->w;
-      float v = cmd->p1 + (cmd->p3 - cmd->p1) *
-        (float) (y - (int) cmd->y + 0.5f) / cmd->h;
-      int sx, sy;
-      if (x < p->clip.x || x >= p->clip.x + p->clip.w ||
-          y < p->clip.y || y >= p->clip.y + p->clip.h) {
+  if (!texture || !texture->pixels) { return; }
+  for (y = (int) command->y; y < (int) (command->y + command->h); y++) {
+    for (x = (int) command->x; x < (int) (command->x + command->w); x++) {
+      float texture_u = command->p0 + (command->p2 - command->p0) *
+        (float) (x - (int) command->x + 0.5f) / command->w;
+      float texture_v = command->p1 + (command->p3 - command->p1) *
+        (float) (y - (int) command->y + 0.5f) / command->h;
+      int texture_x, texture_y;
+      if (x < paint->clip_rect.x ||
+          x >= paint->clip_rect.x + paint->clip_rect.w ||
+          y < paint->clip_rect.y ||
+          y >= paint->clip_rect.y + paint->clip_rect.h) {
         continue;
       }
-      sx = (int) (u * tex->width);
-      sy = (int) (v * tex->height);
-      if (sx < 0 || sx >= tex->width || sy < 0 || sy >= tex->height) {
+      texture_x = (int) (texture_u * texture->width);
+      texture_y = (int) (texture_v * texture->height);
+      if (texture_x < 0 || texture_x >= texture->width ||
+          texture_y < 0 || texture_y >= texture->height) {
         continue;
       }
-      if (tex->format == TA_TEXTURE_R8) {
-        int cov = ((const unsigned char*) tex->pixels)[sy * tex->width + sx];
-        blend(p->cpu, x, y, cmd->color.r, cmd->color.g, cmd->color.b,
-          cmd->color.a * cov / 255);
+      if (texture->format == TA_TEXTURE_R8) {
+        int coverage = ((const unsigned char*) texture->pixels)[
+          texture_y * texture->width + texture_x];
+        blend(paint->backend, x, y, command->color.r, command->color.g,
+          command->color.b, command->color.a * coverage / 255);
       } else {
-        const unsigned char *px =
-          ((const unsigned char*) tex->pixels) + (sy * tex->width + sx) * 4;
-        int r = px[0], g = px[1], b = px[2], a = px[3];
-        if (tex->format == TA_TEXTURE_BGRA8) {
-          int t = r; r = b; b = t;
+        const unsigned char *pixel =
+          ((const unsigned char*) texture->pixels) +
+          (texture_y * texture->width + texture_x) * 4;
+        int red = pixel[0], green = pixel[1], blue = pixel[2];
+        int alpha = pixel[3];
+        if (texture->format == TA_TEXTURE_BGRA8) {
+          int temporary = red;
+          red = blue;
+          blue = temporary;
         }
-        blend(p->cpu, x, y, r, g, b, a * cmd->color.a / 255);
+        blend(paint->backend, x, y, red, green, blue,
+          alpha * command->color.a / 255);
       }
     }
   }
 }
 
-static void draw_rect(CpuPaint *p, const ta_GpuCommand *cmd) {
+static void draw_rect(CpuPaint *paint, const ta_GpuCommand *command) {
   int x, y;
-  ta_Rect r = intersect(command_rect(cmd), p->clip);
-  int x1 = r.x, y1 = r.y;
-  int x2 = r.x + r.w, y2 = r.y + r.h;
-  float cx = cmd->x + cmd->w * 0.5f;
-  float cy = cmd->y + cmd->h * 0.5f;
-  float hw = cmd->w * 0.5f;
-  float hh = cmd->h * 0.5f;
-  float rad = cmd->p0;
-  if (rad > hw) { rad = hw; }
-  if (rad > hh) { rad = hh; }
-  for (y = y1; y < y2; y++) {
-    for (x = x1; x < x2; x++) {
-      if (rad > 0.0f) {
-        float qx = (float) x + 0.5f - cx;
-        float qy = (float) y + 0.5f - cy;
-        float ax = qx < 0 ? -qx : qx;
-        float ay = qy < 0 ? -qy : qy;
-        float dx = ax - (hw - rad);
-        float dy = ay - (hh - rad);
-        if (dx > 0 && dy > 0) {
-          if (dx * dx + dy * dy > rad * rad) { continue; }
+  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  int min_x = rect.x, min_y = rect.y;
+  int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
+  float center_x = command->x + command->w * 0.5f;
+  float center_y = command->y + command->h * 0.5f;
+  float half_width = command->w * 0.5f;
+  float half_height = command->h * 0.5f;
+  float radius = command->p0;
+  if (radius > half_width) { radius = half_width; }
+  if (radius > half_height) { radius = half_height; }
+  for (y = min_y; y < max_y; y++) {
+    for (x = min_x; x < max_x; x++) {
+      if (radius > 0.0f) {
+        float relative_x = (float) x + 0.5f - center_x;
+        float relative_y = (float) y + 0.5f - center_y;
+        float absolute_x = relative_x < 0 ? -relative_x : relative_x;
+        float absolute_y = relative_y < 0 ? -relative_y : relative_y;
+        float distance_x = absolute_x - (half_width - radius);
+        float distance_y = absolute_y - (half_height - radius);
+        if (distance_x > 0 && distance_y > 0) {
+          if (distance_x * distance_x + distance_y * distance_y >
+              radius * radius) { continue; }
         }
       }
-      blend(p->cpu, x, y, cmd->color.r, cmd->color.g, cmd->color.b,
-        cmd->color.a);
+      blend(paint->backend, x, y, command->color.r, command->color.g,
+        command->color.b, command->color.a);
     }
   }
 }
 
-static void draw_circle(CpuPaint *p, const ta_GpuCommand *cmd, int ring) {
+static void draw_circle(CpuPaint *paint, const ta_GpuCommand *command,
+  int is_ring)
+{
   int x, y;
-  ta_Rect r = intersect(command_rect(cmd), p->clip);
-  float cx = cmd->x + cmd->w * 0.5f;
-  float cy = cmd->y + cmd->h * 0.5f;
-  float rx = cmd->w * 0.5f;
-  float ry = cmd->h * 0.5f;
-  float thick = ring ? cmd->p0 : 0.0f;
-  int x1 = r.x, y1 = r.y;
-  int x2 = r.x + r.w, y2 = r.y + r.h;
-  for (y = y1; y < y2; y++) {
-    for (x = x1; x < x2; x++) {
-      float dx = ((float) x + 0.5f - cx) / rx;
-      float dy = ((float) y + 0.5f - cy) / ry;
-      float d = dx * dx + dy * dy;
-      if (d > 1.0f) { continue; }
-      if (ring && thick > 0.0f) {
-        float inner = 1.0f - thick / (rx < ry ? rx : ry);
-        if (inner < 0.0f) { inner = 0.0f; }
-        if (d < inner * inner) { continue; }
+  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  float center_x = command->x + command->w * 0.5f;
+  float center_y = command->y + command->h * 0.5f;
+  float radius_x = command->w * 0.5f;
+  float radius_y = command->h * 0.5f;
+  float thickness = is_ring ? command->p0 : 0.0f;
+  int min_x = rect.x, min_y = rect.y;
+  int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
+  for (y = min_y; y < max_y; y++) {
+    for (x = min_x; x < max_x; x++) {
+      float normalized_x = ((float) x + 0.5f - center_x) / radius_x;
+      float normalized_y = ((float) y + 0.5f - center_y) / radius_y;
+      float distance_squared =
+        normalized_x * normalized_x + normalized_y * normalized_y;
+      if (distance_squared > 1.0f) { continue; }
+      if (is_ring && thickness > 0.0f) {
+        float inner_radius = 1.0f -
+          thickness / (radius_x < radius_y ? radius_x : radius_y);
+        if (inner_radius < 0.0f) { inner_radius = 0.0f; }
+        if (distance_squared < inner_radius * inner_radius) { continue; }
       }
-      blend(p->cpu, x, y, cmd->color.r, cmd->color.g, cmd->color.b,
-        cmd->color.a);
+      blend(paint->backend, x, y, command->color.r, command->color.g,
+        command->color.b, command->color.a);
     }
   }
 }
 
-static void draw_diamond(CpuPaint *p, const ta_GpuCommand *cmd) {
+static void draw_diamond(CpuPaint *paint, const ta_GpuCommand *command) {
   int x, y;
-  float cx = cmd->x + cmd->w * 0.5f;
-  float cy = cmd->y + cmd->h * 0.5f;
-  ta_Rect r = intersect(command_rect(cmd), p->clip);
-  int x1 = r.x, y1 = r.y;
-  int x2 = r.x + r.w, y2 = r.y + r.h;
-  for (y = y1; y < y2; y++) {
-    for (x = x1; x < x2; x++) {
-      float dx = fabsf((float) x + 0.5f - cx) / (cmd->w * 0.5f);
-      float dy = fabsf((float) y + 0.5f - cy) / (cmd->h * 0.5f);
-      if (dx + dy > 1.0f) { continue; }
-      blend(p->cpu, x, y, cmd->color.r, cmd->color.g, cmd->color.b,
-        cmd->color.a);
+  float center_x = command->x + command->w * 0.5f;
+  float center_y = command->y + command->h * 0.5f;
+  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  int min_x = rect.x, min_y = rect.y;
+  int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
+  for (y = min_y; y < max_y; y++) {
+    for (x = min_x; x < max_x; x++) {
+      float normalized_x =
+        fabsf((float) x + 0.5f - center_x) / (command->w * 0.5f);
+      float normalized_y =
+        fabsf((float) y + 0.5f - center_y) / (command->h * 0.5f);
+      if (normalized_x + normalized_y > 1.0f) { continue; }
+      blend(paint->backend, x, y, command->color.r, command->color.g,
+        command->color.b, command->color.a);
     }
   }
 }
 
-static void clear_rect(ta_CpuBackend *cpu, ta_Rect rect) {
+static void clear_rect(ta_CpuBackend *backend, ta_Rect rect) {
   int x, y;
-  rect = intersect(rect, ta_rect(0, 0, cpu->width, cpu->height));
+  rect = intersect(rect, ta_rect(0, 0, backend->width, backend->height));
   for (y = rect.y; y < rect.y + rect.h; y++) {
     for (x = rect.x; x < rect.x + rect.w; x++) {
-      cpu->pixels[y * cpu->width + x] = 0;
+      backend->pixels[y * backend->width + x] = 0;
     }
   }
 }
 
-static void replay(ta_CpuBackend *cpu, const ta_Frame *frame, ta_Rect tile) {
-  CpuPaint p;
-  uint32_t i;
-  p.cpu = cpu;
-  p.clip = tile;
-  p.depth = 0;
-  clear_rect(cpu, tile);
+static void replay(ta_CpuBackend *backend, const ta_Frame *frame,
+  ta_Rect tile)
+{
+  CpuPaint paint;
+  uint32_t command_index;
+  paint.backend = backend;
+  paint.clip_rect = tile;
+  paint.clip_depth = 0;
+  clear_rect(backend, tile);
 
-  for (i = 0; i < frame->command_count; i++) {
-    const ta_GpuCommand *cmd = &frame->commands[i];
-    switch (cmd->type) {
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    const ta_GpuCommand *command = &frame->commands[command_index];
+    switch (command->type) {
       case TA_GPU_CLIP_SET:
-        p.clip = intersect(command_rect(cmd), tile);
-        p.depth = 0;
+        paint.clip_rect = intersect(command_rect(command), tile);
+        paint.clip_depth = 0;
         break;
       case TA_GPU_CLIP_PUSH:
-        if (p.depth < (int) (sizeof(p.stack) / sizeof(p.stack[0]))) {
-          p.stack[p.depth++] = p.clip;
+        if (paint.clip_depth <
+            (int) (sizeof(paint.clip_stack) / sizeof(paint.clip_stack[0]))) {
+          paint.clip_stack[paint.clip_depth++] = paint.clip_rect;
         }
-        p.clip = intersect(p.clip, command_rect(cmd));
+        paint.clip_rect = intersect(paint.clip_rect, command_rect(command));
         break;
       case TA_GPU_CLIP_POP:
-        if (p.depth > 0) { p.clip = p.stack[--p.depth]; }
+        if (paint.clip_depth > 0) {
+          paint.clip_rect = paint.clip_stack[--paint.clip_depth];
+        }
         break;
       case TA_GPU_RECT:
-        draw_rect(&p, cmd);
+        draw_rect(&paint, command);
         break;
       case TA_GPU_CIRCLE:
-        draw_circle(&p, cmd, 0);
+        draw_circle(&paint, command, 0);
         break;
       case TA_GPU_RING:
-        draw_circle(&p, cmd, 1);
+        draw_circle(&paint, command, 1);
         break;
       case TA_GPU_DIAMOND:
-        draw_diamond(&p, cmd);
+        draw_diamond(&paint, command);
         break;
       case TA_GPU_TEXTURE:
-        draw_texture(&p, cmd);
+        draw_texture(&paint, command);
         break;
       case TA_GPU_GLYPHS:
-        draw_glyphs(&p, frame, cmd);
+        draw_glyphs(&paint, frame, command);
         break;
       /* groups, alpha barriers and transforms are GPU-backend features for
       ** now; their children still draw normally in the CPU reference path */
@@ -291,9 +327,9 @@ static void replay(ta_CpuBackend *cpu, const ta_Frame *frame, ta_Rect tile) {
   }
 }
 
-static int cpu_init(ta_Backend *backend, const ta_SurfaceDesc *desc) {
+static int cpu_init(ta_Backend *backend, const ta_SurfaceDesc *description) {
   (void) backend;
-  (void) desc;
+  (void) description;
   return 1;
 }
 
@@ -302,87 +338,95 @@ static void cpu_shutdown(ta_Backend *backend) {
 }
 
 static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
-  ta_CpuBackend *cpu = backend->user;
+  ta_CpuBackend *cpu_backend = backend->user;
   (void) scale;
-  if (!ta_cache_resize(&cpu->cache, width, height)) { return 0; }
-  cpu->width = width;
-  cpu->height = height;
+  if (!ta_cache_resize(&cpu_backend->cache, width, height)) { return 0; }
+  cpu_backend->width = width;
+  cpu_backend->height = height;
   return 1;
 }
 
 static int cpu_create_texture(ta_Backend *backend,
-  const ta_TextureDesc *desc, ta_TextureId *texture)
+  const ta_TextureDesc *description, ta_TextureId *out_texture)
 {
-  ta_CpuBackend *cpu = backend->user;
-  int i;
-  for (i = 0; i < cpu->texture_count; i++) {
-    if (cpu->textures[i].width == 0) { break; }
+  ta_CpuBackend *cpu_backend = backend->user;
+  int texture_index;
+  for (texture_index = 0; texture_index < cpu_backend->texture_count;
+      texture_index++) {
+    if (cpu_backend->textures[texture_index].width == 0) { break; }
   }
-  if (i == cpu->texture_count) {
-    if (i >= TA_CPU_MAX_TEXTURES) { return 0; }
-    cpu->texture_count++;
+  if (texture_index == cpu_backend->texture_count) {
+    if (texture_index >= TA_CPU_MAX_TEXTURES) { return 0; }
+    cpu_backend->texture_count++;
   }
-  cpu->textures[i].width = desc->width;
-  cpu->textures[i].height = desc->height;
-  cpu->textures[i].format = desc->format;
-  cpu->textures[i].pixels = desc->native;
-  *texture = (ta_TextureId) ((cpu->texture_generations[i] << 16) |
-    (uint32_t) (i + 1));
+  cpu_backend->textures[texture_index].width = description->width;
+  cpu_backend->textures[texture_index].height = description->height;
+  cpu_backend->textures[texture_index].format = description->format;
+  cpu_backend->textures[texture_index].pixels = description->native;
+  *out_texture = (ta_TextureId) (
+    (cpu_backend->texture_generations[texture_index] << 16) |
+    (uint32_t) (texture_index + 1));
   return 1;
 }
 
-static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
-  ta_CpuBackend *cpu = backend->user;
+static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture_id) {
+  ta_CpuBackend *cpu_backend = backend->user;
   {
-    uint32_t index = texture & 0xffffu;
-    uint32_t generation = texture >> 16;
-    if (index > 0 && index <= (uint32_t) cpu->texture_count &&
-        cpu->texture_generations[index - 1] == generation) {
-      memset(&cpu->textures[index - 1], 0, sizeof(ta_CpuTexture));
-      cpu->texture_generations[index - 1]++;
+    uint32_t index = texture_id & 0xffffu;
+    uint32_t generation = texture_id >> 16;
+    if (index > 0 && index <= (uint32_t) cpu_backend->texture_count &&
+        cpu_backend->texture_generations[index - 1] == generation) {
+      memset(&cpu_backend->textures[index - 1], 0, sizeof(ta_CpuTexture));
+      cpu_backend->texture_generations[index - 1]++;
     }
   }
 }
 
-static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture,
-  const ta_TextureUpdate *update)
+static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture_id,
+  const ta_TextureUpdate *texture_update)
 {
   (void) backend;
-  (void) texture;
-  (void) update;
+  (void) texture_id;
+  (void) texture_update;
   return 0;
 }
 
-static int is_draw_command(const ta_GpuCommand *cmd) {
-  return cmd->type >= TA_GPU_RECT && cmd->type <= TA_GPU_TRIANGLES;
+static int is_draw_command(const ta_GpuCommand *command) {
+  return command->type >= TA_GPU_RECT && command->type <= TA_GPU_TRIANGLES;
 }
 
 static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   ta_PaintStats *stats)
 {
-  ta_CpuBackend *cpu = backend->user;
-  int cursor = 0;
-  int dirty;
-  ta_Rect rect;
-  uint32_t i;
+  ta_CpuBackend *cpu_backend = backend->user;
+  int dirty_cursor = 0;
+  int dirty_tile_count;
+  ta_Rect dirty_rect;
+  uint32_t command_index;
 
   memset(stats, 0, sizeof(*stats));
-  stats->tiles_total = (uint32_t) (cpu->cache.cols * cpu->cache.rows);
+  stats->tiles_total = (uint32_t) (cpu_backend->cache.cols *
+    cpu_backend->cache.rows);
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
-    ta_cache_invalidate(&cpu->cache);
+    ta_cache_invalidate(&cpu_backend->cache);
   }
-  dirty = ta_cache_update(&cpu->cache, frame);
-  if (dirty == 0) {
+  dirty_tile_count = ta_cache_update(&cpu_backend->cache, frame);
+  if (dirty_tile_count == 0) {
     stats->tiles_skipped = stats->tiles_total;
     return 0;
   }
-  stats->tiles_painted = (uint32_t) dirty;
-  stats->tiles_skipped = stats->tiles_total - (uint32_t) dirty;
-  while (ta_cache_next_dirty(&cpu->cache, &cursor, &rect)) {
-    replay(cpu, frame, rect);
+  stats->tiles_painted = (uint32_t) dirty_tile_count;
+  stats->tiles_skipped =
+    stats->tiles_total - (uint32_t) dirty_tile_count;
+  while (ta_cache_next_dirty(&cpu_backend->cache, &dirty_cursor,
+      &dirty_rect)) {
+    replay(cpu_backend, frame, dirty_rect);
   }
-  for (i = 0; i < frame->command_count; i++) {
-    if (is_draw_command(&frame->commands[i])) { stats->draw_calls++; }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    if (is_draw_command(&frame->commands[command_index])) {
+      stats->draw_calls++;
+    }
   }
   stats->frame_id = frame->frame_id;
   stats->painted = 1;
@@ -395,11 +439,11 @@ static int cpu_present(ta_Backend *backend) {
 }
 
 static void cpu_invalidate(ta_Backend *backend, ta_Rect rect) {
-  ta_CpuBackend *cpu = backend->user;
-  ta_cache_invalidate_rect(&cpu->cache, rect);
+  ta_CpuBackend *cpu_backend = backend->user;
+  ta_cache_invalidate_rect(&cpu_backend->cache, rect);
 }
 
-static ta_BackendVTable cpu_vtable = {
+static ta_BackendVTable cpu_backend_functions = {
   TA_GPU_ABI_VERSION,
   "cpu",
   cpu_init,
@@ -414,27 +458,27 @@ static ta_BackendVTable cpu_vtable = {
 };
 
 
-int ta_cpu_backend_init(ta_CpuBackend *cpu, unsigned *pixels,
+int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity)
 {
-  memset(cpu, 0, sizeof(*cpu));
-  cpu->pixels = pixels;
-  cpu->width = width;
-  cpu->height = height;
-  cpu->tiles = tiles;
-  cpu->tile_capacity = tile_capacity;
-  cpu->tile_size = tile_size > 0 ? tile_size : TA_CACHE_TILE_SIZE;
-  if (!ta_cache_init(&cpu->cache, width, height, cpu->tile_size,
-      tiles, tile_capacity)) {
+  memset(cpu_backend, 0, sizeof(*cpu_backend));
+  cpu_backend->pixels = pixels;
+  cpu_backend->width = width;
+  cpu_backend->height = height;
+  cpu_backend->tiles = tiles;
+  cpu_backend->tile_capacity = tile_capacity;
+  cpu_backend->tile_size = tile_size > 0 ? tile_size : TA_CACHE_TILE_SIZE;
+  if (!ta_cache_init(&cpu_backend->cache, width, height,
+      cpu_backend->tile_size, tiles, tile_capacity)) {
     return 0;
   }
-  cpu->backend.vt = &cpu_vtable;
-  cpu->backend.user = cpu;
+  cpu_backend->backend.vt = &cpu_backend_functions;
+  cpu_backend->backend.user = cpu_backend;
   return 1;
 }
 
 
-ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu) {
-  return &cpu->backend;
+ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu_backend) {
+  return &cpu_backend->backend;
 }
