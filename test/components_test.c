@@ -186,17 +186,17 @@ static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 40, 300, 28);
   int active = 0;
 
-  ta_input_mousemove(ctx, 150, 54);
+  ta_input_mousemove(ctx, 70, 54);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
   assert(active == 0);
 
-  ta_input_mousedown(ctx, 150, 54, TA_MOUSE_LEFT);
+  ta_input_mousedown(ctx, 70, 54, TA_MOUSE_LEFT);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
-  ta_input_mouseup(ctx, 150, 54, TA_MOUSE_LEFT);
+  ta_input_mouseup(ctx, 70, 54, TA_MOUSE_LEFT);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
