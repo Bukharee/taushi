@@ -555,6 +555,53 @@ static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static void test_select(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "One", "Two", "Three" };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  int selected = 0;
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  assert(selected == 0);
+
+  ta_input_mousemove(ctx, 40, 14);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 77);
+
+  /* The popup is a root; it is drawn on the following frame. */
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+
+  ta_input_mousemove(ctx, 40, 74);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 74, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 74, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
+  end(ctx);
+  assert(selected == 1);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->popup_modal == 0);
+}
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -602,9 +649,10 @@ int main(void) {
   test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
+  test_select(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
-    " slider, number, radio, input, icons\n");
+    " slider, number, radio, select, input, icons\n");
   return 0;
 }
