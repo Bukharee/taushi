@@ -119,6 +119,20 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, int flags);
 int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *selected, int value);
+/* One row of a radio group. The whole `rect` is the hit target. Values may be
+** any distinct integers; group navigation does not assume contiguous values. */
+typedef struct {
+  ta_Rect rect;
+  const char *label;
+  int value;
+} ta_UiRadioItem;
+/* Draw caller-laid-out radio rows as one keyboard group. Up/Left select the
+** previous row, Down/Right the next (wrapping), Home/End the first/last. The
+** selected or focused row is the single Tab stop, and focus follows selection.
+** `id` identifies the group; pass 0 to derive it from `selected`. Item values
+** must be distinct. */
+int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiRadioItem *items, int count, int *selected, ta_Id id);
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
   int precision);
