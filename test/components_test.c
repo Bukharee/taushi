@@ -1337,6 +1337,7 @@ static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
   begin(ctx);
   ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
   end(ctx);
+  assert(ctx->ui_menu_active == 1);
   ta_input_mousedown(ctx, 20, 366, TA_MOUSE_LEFT);
   begin(ctx);
   ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
