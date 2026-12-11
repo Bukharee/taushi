@@ -230,10 +230,35 @@ static void render_frame(void) {
 }
 
 
-@interface TaushiView : NSView
+@interface TaushiView : NSView <NSTextInputClient>
 @end
 
-@implementation TaushiView
+@implementation TaushiView {
+  NSRange _markedRange;
+  NSRange _selectedRange;
+  NSMutableAttributedString *_markedText;
+}
+
+static NSString *input_string(id value) {
+  if ([value isKindOfClass:[NSAttributedString class]]) {
+    return [(NSAttributedString*) value string];
+  }
+  if ([value isKindOfClass:[NSString class]]) {
+    return (NSString*) value;
+  }
+  return nil;
+}
+
+static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
+  NSString *prefix;
+  NSData *data;
+  if (!string) { return 0; }
+  if (location > string.length) { location = string.length; }
+  prefix = [string substringToIndex:location];
+  data = [prefix dataUsingEncoding:NSUTF8StringEncoding];
+  return data ? (int) data.length : 0;
+}
+
 - (BOOL)isFlipped { return YES; }
 - (void)viewDidChangeBackingProperties {
   [super viewDidChangeBackingProperties];
@@ -311,11 +336,6 @@ static int key_for_event(NSEvent *event) {
   NSEventModifierFlags mods = event.modifierFlags;
   NSString *chars = event.charactersIgnoringModifiers;
   unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
-  int key = key_for_event(event);
-  if (key) {
-    ta_input_keydown(ctx, key);
-    return;
-  }
   if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
     if (ch == 'a' || ch == 'A') {
       ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
@@ -328,12 +348,7 @@ static int key_for_event(NSEvent *event) {
     }
     return;
   }
-  if (event.characters.length > 0) {
-    unichar ch = [event.characters characterAtIndex:0];
-    if (ch >= 0x20 && ch != 0x7f && !(ch >= 0xf700 && ch <= 0xf8ff)) {
-      ta_input_text(ctx, [event.characters UTF8String]);
-    }
-  }
+  [self interpretKeyEvents:@[event]];
 }
 - (void)keyUp:(NSEvent*)event {
   int key = key_for_event(event);
@@ -358,6 +373,134 @@ static int key_for_event(NSEvent *event) {
   }
   last = now;
 }
+- (BOOL)hasMarkedText {
+  return _markedText != nil && _markedText.length > 0;
+}
+
+- (NSRange)markedRange {
+  if (![self hasMarkedText]) { return NSMakeRange(NSNotFound, 0); }
+  return _markedRange;
+}
+
+- (NSRange)selectedRange {
+  if (![self hasMarkedText]) { return NSMakeRange(NSNotFound, 0); }
+  return _selectedRange;
+}
+
+- (NSArray*)validAttributesForMarkedText {
+  return @[];
+}
+
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range
+  actualRange:(NSRangePointer)actualRange
+{
+  (void) range;
+  if (actualRange) { *actualRange = NSMakeRange(NSNotFound, 0); }
+  return nil;
+}
+
+- (void)insertText:(id)string {
+  [self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+  NSString *text = input_string(string);
+  (void) replacementRange;
+  if (!text) { return; }
+  if (ctx && text.length > 0) {
+    ta_input_text(ctx, [text UTF8String]);
+  }
+  [self unmarkText];
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange
+  replacementRange:(NSRange)replacementRange
+{
+  NSString *text = input_string(string);
+  (void) replacementRange;
+  if (!text || text.length == 0) {
+    [self unmarkText];
+    return;
+  }
+  _markedText = [[NSMutableAttributedString alloc] initWithString:text];
+  _markedRange = NSMakeRange(0, text.length);
+  _selectedRange = selectedRange;
+  if (ctx) {
+    ta_input_composition(ctx, [text UTF8String],
+      utf8_offset_for_utf16(text, selectedRange.location));
+  }
+}
+
+- (void)unmarkText {
+  if (ctx) { ta_input_composition(ctx, "", 0); }
+  _markedText = nil;
+  _markedRange = NSMakeRange(NSNotFound, 0);
+  _selectedRange = NSMakeRange(NSNotFound, 0);
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+  int key = 0;
+  if (selector == @selector(moveLeft:)) { key = TA_KEY_LEFT; }
+  else if (selector == @selector(moveRight:)) { key = TA_KEY_RIGHT; }
+  else if (selector == @selector(moveLeftAndModifySelection:)) {
+    key = TA_KEY_LEFT;
+  } else if (selector == @selector(moveRightAndModifySelection:)) {
+    key = TA_KEY_RIGHT;
+  } else if (selector == @selector(moveToBeginningOfLine:)) {
+    key = TA_KEY_HOME;
+  } else if (selector == @selector(moveToEndOfLine:)) {
+    key = TA_KEY_END;
+  } else if (selector == @selector(moveToBeginningOfLineAndModifySelection:)) {
+    key = TA_KEY_HOME;
+  } else if (selector == @selector(moveToEndOfLineAndModifySelection:)) {
+    key = TA_KEY_END;
+  } else if (selector == @selector(deleteBackward:)) {
+    key = TA_KEY_BACKSPACE;
+  } else if (selector == @selector(deleteForward:)) {
+    key = TA_KEY_DELETE;
+  } else if (selector == @selector(insertNewline:)) {
+    key = TA_KEY_RETURN;
+  } else if (selector == @selector(insertTab:)) {
+    key = TA_KEY_TAB;
+  } else if (selector == @selector(selectAll:)) {
+    key = TA_KEY_SELECT_ALL;
+  } else if (selector == @selector(copy:)) {
+    key = TA_KEY_COPY;
+  } else if (selector == @selector(cut:)) {
+    key = TA_KEY_CUT;
+  } else if (selector == @selector(paste:)) {
+    key = TA_KEY_PASTE;
+  } else if (selector == @selector(cancelOperation:)) {
+    [self unmarkText];
+    key = TA_KEY_ESCAPE;
+  } else {
+    [super doCommandBySelector:selector];
+    return;
+  }
+  ta_input_keydown(ctx, key);
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range
+  actualRange:(NSRangePointer)actualRange
+{
+  ta_Rect caret;
+  NSRect rect;
+  (void) range;
+  if (actualRange) { *actualRange = range; }
+  if (!ctx || !ta_textbox_caret_rect(ctx, &caret) || !self.window) {
+    return NSZeroRect;
+  }
+  rect = NSMakeRect(caret.x, caret.y,
+    caret.w > 0 ? caret.w : 1, caret.h > 0 ? caret.h : 1);
+  rect = [self convertRect:rect toView:nil];
+  return [self.window convertRectToScreen:rect];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+  (void) point;
+  return 0;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   (void) dirtyRect;
   needs_present = 1;
