@@ -7,9 +7,13 @@
 #include "taushi_utf8.h"
 
 #define TEXTBOX_ID 0x12345678u
-#define TEXT_RECT ta_rect(10, 10, 120, 20)
+#define TEXT_RECT ta_rect(10, 40, 120, 20)
 
 static ta_Context *ctx;
+static int mouse_x;
+static int mouse_y;
+static int mouse_down;
+static int mouse_pressed;
 
 static int text_width(ta_Font font, const char *text, int len) {
   (void) font;
@@ -24,11 +28,19 @@ static int text_height(ta_Font font) {
 
 static int frame(char *buf, int bufsz, const char *input, int keys) {
   int res;
+  ctx->mouse_pos = ta_vec2(mouse_x, mouse_y);
+  ctx->mouse_down = mouse_down;
+  ctx->mouse_pressed = mouse_pressed;
   ta_begin(ctx);
   if (input) { ta_input_text(ctx, input); }
   ctx->key_pressed |= keys;
-  res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, 0);
+  res = 0;
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 120))) {
+    res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, 0);
+    ta_end_window(ctx);
+  }
   ta_end(ctx);
+  mouse_pressed = 0;
   return res;
 }
 
@@ -110,12 +122,51 @@ int main(void) {
   assert(ctx->focus == 0);
   assert(ctx->textbox.id == 0);
 
+  /* Mouse click and drag selection, replaced by typing. */
+  strcpy(buf, "abcdef");
+  mouse_x = 15;
+  mouse_y = 45;
+  mouse_down = 0;
+  mouse_pressed = 0;
   ta_set_focus(ctx, TEXTBOX_ID);
+  frame(buf, sizeof(buf), NULL, 0);
+  mouse_down = TA_MOUSE_LEFT;
+  mouse_pressed = TA_MOUSE_LEFT;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.cursor == 0);
+  assert(ctx->textbox.anchor == 0);
+  mouse_x = 39;
+  mouse_pressed = 0;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 3);
+  mouse_down = 0;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 3);
+  frame(buf, sizeof(buf), "X", 0);
+  assert(strcmp(buf, "Xdef") == 0);
+  assert(ctx->textbox.cursor == 1);
+  assert(ctx->textbox.anchor == 1);
+
+  /* Shift selection and grapheme-safe deletion. */
+  strcpy(buf, "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_HOME);
+  ctx->key_down |= TA_KEY_SHIFT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 2);
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  assert(strcmp(buf, "cdef") == 0);
+  assert(ctx->textbox.cursor == 0);
+
   res = frame(buf, 9, NULL, TA_KEY_ESCAPE);
   assert(res == 0);
   assert(ctx->focus == 0);
   assert(ctx->textbox.id == 0);
 
-  printf("textbox ok: UTF-8 editing, caret, keys\n");
+  printf("textbox ok: UTF-8 editing, caret, selection, keys\n");
   return 0;
 }
