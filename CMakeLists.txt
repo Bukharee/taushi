@@ -215,6 +215,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(input_test PRIVATE taushi_core)
   add_test(NAME input_test COMMAND input_test)
 
+  taushi_test(textbox_test test/textbox_test.c)
+  target_link_libraries(textbox_test PRIVATE taushi_core)
+  add_test(NAME textbox_test COMMAND textbox_test)
+
   taushi_test(cache_test test/cache_test.c)
   target_link_libraries(cache_test PRIVATE taushi_core)
   add_test(NAME cache_test COMMAND cache_test)

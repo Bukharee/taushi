@@ -58,6 +58,8 @@ enum {
   TA_COLOR_BASEFOCUS,
   TA_COLOR_SCROLLBASE,
   TA_COLOR_SCROLLTHUMB,
+  TA_COLOR_SELECTION,
+  TA_COLOR_CARET,
   TA_COLOR_MAX
 };
 
@@ -170,6 +172,14 @@ typedef struct {
 } ta_Container;
 
 typedef struct {
+  ta_Id id;
+  uint32_t cursor;
+  uint32_t anchor;
+  float scroll_x;
+  uint8_t dragging;
+} ta_TextBoxState;
+
+typedef struct {
   ta_Font font;
   ta_Vec2 size;
   int padding;
@@ -203,6 +213,7 @@ struct ta_Context {
   ta_Container *scroll_target;
   char number_edit_buf[TA_MAX_FMT];
   ta_Id number_edit;
+  ta_TextBoxState textbox;
 
   /* budgeted display storage, carved from the caller's arena */
   ta_GpuCommand *commands;
