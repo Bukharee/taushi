@@ -1,0 +1,337 @@
+# Fundamental control behavior specification
+
+Status: normative for the controls listed below. This document defines what
+the user should be able to do, independent of the current visual skin. Visual
+tokens live in `ta_UiTheme`; text-box internals live in `doc/textbox.md`.
+
+This is the answer to "is there a spec for this?" Yes, but no single spec
+covers a GPU-drawn cross-platform UI. We combine:
+
+- **WAI-ARIA Authoring Practices Guide (APG)** for keyboard semantics and
+  component patterns: <https://www.w3.org/WAI/ARIA/apg/patterns/>
+- **HTML Living Standard, form controls and selection** for the plain-text
+  editing model: <https://html.spec.whatwg.org/multipage/forms.html>
+- **Apple Human Interface Guidelines** for text fields, focus and selection:
+  <https://developer.apple.com/design/human-interface-guidelines/text-fields>,
+  <https://developer.apple.com/design/human-interface-guidelines/focus-and-selection>
+- **Microsoft Windows design guidance** for text boxes and number boxes:
+  <https://learn.microsoft.com/en-us/windows/apps/design/controls/text-box>,
+  <https://learn.microsoft.com/en-us/windows/apps/design/controls/number-box>
+- **Material Design 3** for text-field state and error presentation:
+  <https://m3.material.io/components/text-fields/overview>
+- **GNOME HIG** for desktop text-field conventions:
+  <https://developer.gnome.org/hig/patterns/controls/text-fields.html>
+- **WCAG 2.2** for focus visibility and target size:
+  <https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html>,
+  <https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html>
+- **AppKit `NSTextInputClient`** for macOS input-method and command
+  integration:
+  <https://developer.apple.com/documentation/appkit/nstextinputclient>
+
+Where those documents disagree, the platform the app is running on wins for
+key bindings, and Taushi's visual skin wins for appearance. The behavior in
+this document is the portable contract the core must preserve.
+
+## Platform boundary
+
+Do not reimplement platform text services, and do not embed a native text
+control for every field.
+
+Native platform owns:
+
+- translating a physical key event into a semantic editing command,
+- keyboard layouts, dead keys, compose sequences and input methods (IME),
+- the system clipboard,
+- platform word/line deletion and movement conventions,
+- accessibility exposure (future),
+- native context menus and spell/grammar services (future).
+
+Taushi core owns:
+
+- the UTF-8 buffer and its fixed capacity,
+- selection, anchor, caret and horizontal scroll state,
+- applying semantic commands to that buffer,
+- text measurement, selection/caret rendering and GPU command emission,
+- the portable behavior contract used by macOS, Windows and Linux.
+
+On macOS, AppKit resolves Option+Delete into `deleteWordBackward:`. The host
+routes that selector to the core as a Backspace with the Alt state already
+held. The core performs the word deletion. This is the intended hybrid: native
+decides *what command the user invoked*; Taushi decides *how the buffer
+changes and how it is drawn*.
+
+A native `NSTextView` overlay is not part of the current architecture. It
+would bring undo, spellcheck, accessibility and context menus for free on
+macOS, but it would make the focused field a native view compositor on top of
+the GPU surface, complicate clipping/z-order/theme matching, and leave Windows
+with a different implementation. Revisit that only as a deliberate
+`ta_TextEditor` backend decision, not as an ad-hoc field implementation.
+
+## Common rules for every control
+
+1. **Focus is visible and is not a value state.** Draw a focus ring outside the
+   control, or a focus border. Do not tint the value/background solely to show
+   focus. A tinted input background reads as selection or validation.
+2. **No layout shift between states.** Hover, pressed and focus may change
+   color, border and shadow, but not the control's rect or text position.
+3. **Disabled controls are not focusable and do not react.** They keep their
+   label visible with the disabled text token.
+4. **Pointer and keyboard are equivalent.** Every mouse action must have a
+   keyboard path, and every keyboard action must expose its state visually.
+5. **State is explicit.** Normal, hover, pressed, focused, disabled, selected
+   and checked are separate facts. Do not infer one from another when the
+   platform already provides it.
+6. **Hit targets follow the control rect.** Minimum target is 24x24 logical
+   points for dense editor UI, 32x32 for touch-oriented surfaces.
+7. **Text clips inside the control.** Clip labels and values; never paint over
+   an adjacent control. Truncation is deliberate (ellipsis or scroll).
+8. **No allocation in the frame path.** Buffers and edit state are caller-owned
+   or fixed in `ta_Context`.
+9. **One focus owner.** Focus is a single `ta_Id`; widgets must call
+   `ta_update_control` in the frame or lose focus.
+10. **Focus is restored only by the host or a deliberate control action.**
+    Clicking outside a text field commits/clears focus. Escape cancels.
+
+## State and token mapping
+
+| State | Fill | Border/ring | Text |
+|---|---|---|---|
+| normal | `input` / `surface_raised` | `border` | `text` |
+| hover | `input_hover` / `surface_hover` | `border_strong` | `text` |
+| focused | normal fill | `focus_ring` outside | `text` |
+| pressed | `surface_pressed` | `border_strong` | `text` |
+| disabled | muted surface | none | `text_disabled` |
+| selected | `selection` behind text | normal | `text` |
+| checked | `brand` | `border_strong` | `brand_text` |
+
+`input_focus` remains available for a custom theme that deliberately wants a
+focused value surface, but the reference themes set it equal to `input`. Focus
+is carried by `focus_ring`.
+
+## Single-line text input
+
+The buffer is UTF-8, NUL-terminated and caller-owned. Selection is a half-open
+byte range; both ends are always grapheme boundaries. `cursor == anchor` means
+no selection.
+
+### Pointer
+
+- **Click** places the caret at the nearest grapheme boundary.
+- **Click and drag** extends the selection from the press anchor.
+- **Shift+click** extends the existing selection instead of discarding it.
+- **Double-click** selects the word under the pointer. If the pointer is on
+  trailing whitespace, select the previous word.
+- **Triple-click** selects the whole field.
+- Clicking outside the field clears focus.
+
+### Keyboard: movement
+
+| Shortcut | macOS meaning | Windows/Linux meaning | Behavior |
+|---|---|---|---|
+| Left/Right | character | character | Move one grapheme cluster |
+| Shift+Left/Right | extend | extend | Extend selection by one cluster |
+| Option+Left/Right | word | — | Move to previous/next word boundary |
+| Ctrl+Left/Right | — | word | Move to previous/next word boundary |
+| Command+Left/Right | line edge | — | Move to start/end of field |
+| Home/End | line edge | line edge | Move to start/end of field |
+| Shift+Home/End | extend | extend | Extend selection to start/end |
+
+When a selection exists and Shift is not held:
+
+- Left collapses to the start of the selection.
+- Right collapses to the end of the selection.
+- Home/End collapse to the start/end of the field.
+
+Shift+movement keeps the anchor and moves the cursor.
+
+### Keyboard: deletion
+
+| Shortcut | Behavior |
+|---|---|
+| Backspace | Delete selection if present; otherwise previous grapheme |
+| Delete | Delete selection if present; otherwise next grapheme |
+| Option+Backspace / Ctrl+Backspace | Delete previous word; leave the preceding space |
+| Option+Delete / Ctrl+Delete | Delete next word and its trailing whitespace |
+| Command+Backspace | Delete from caret to start of field |
+| Command+Delete | Delete from caret to end of field |
+| Cmd/Ctrl+A | Select all |
+| Typing a printable character | Replace selection, then insert |
+| Cmd/Ctrl+C / X / V | Copy, cut, paste through the host clipboard |
+
+Word movement and word deletion are whitespace-delimited in the portable
+first slice. Punctuation stays attached to the word it touches. Full UAX #29
+word segmentation is a text-backend/editor feature, not a widget-specific
+keymap.
+
+### Keyboard: commit, cancel and focus
+
+- **Enter**: submit (`TA_RES_SUBMIT`), then clear focus. Single-line fields
+  never insert a newline.
+- **Escape**: cancel composition, clear selection and focus.
+- **Tab/Shift+Tab**: move focus to the next/previous control (not yet
+  implemented; text fields must not insert a tab in the single-line slice).
+- **IME composition**: marked text is displayed at the caret and is not
+  committed to the caller buffer until the platform commits it.
+- **Focus loss**: buffer contents stay; edit state and selection are cleared by
+  the next frame.
+
+### Numeric mode
+
+Numeric fields are text fields with a constrained grammar:
+
+```text
+sign? ( digits ( "." digits? )? | "." digits )
+```
+
+Accepted while editing: empty string, `-`, `+`, `.`, `-.`, `1`, `1.`, `1.5`.
+Rejected: letters, spaces, a second decimal point, a sign anywhere except the
+first byte.
+
+- Invalid typed characters are ignored; the caret does not move for them.
+- Pasted text is sanitized with the same rule. For example `1,234.50` becomes
+  `1234.50`.
+- The caller parses and clamps on commit. A numeric text field must never write
+  a value outside its declared range into the model.
+- Implemented: character filtering and paste sanitization.
+- Not implemented yet: range/step, Up/Down increment, Shift for coarse step,
+  locale decimal separator, commit-on-blur parse and revert-on-invalid.
+
+### Rendering
+
+- Selection rectangle behind the text, clipped to the field.
+- Caret at the cursor cluster, blinking only when focused.
+- Horizontal scroll keeps the caret visible and is clamped to measured text.
+- Placeholder only when the buffer is empty and the field is unfocused.
+- Focus ring outside the field; the fill stays on `input`/`input_hover`.
+- Disabled field has no caret, selection or editing interaction.
+
+## Number field / spin box
+
+The full component is not implemented yet. Target behavior:
+
+- Allowed grammar as in numeric mode, plus a locale decimal separator.
+- Up/Down increments by `step`; Shift+Up/Down by 10x; Alt+Up/Down by 0.1x.
+- Page Up/Page Down for larger steps when a range is configured.
+- On focus, select all so typing replaces the current value.
+- On Enter, blur or step, parse, clamp to `[min, max]`, format with precision
+  and write back. Invalid text reverts to the last valid value on blur.
+- Never allow a model value that is not representable by the configured range.
+- Optional drag-to-scrub belongs to the editor, not to every field.
+
+## Button
+
+- Pointer: pressed on mouse down inside, activated on mouse up inside.
+  Moving outside cancels; re-entering does not activate.
+- Keyboard: Enter activates the default button; Space presses on key down and
+  activates on key up. (Current `ta_ui_button` returns `TA_RES_ACTIVE` on press;
+  release semantics are still a gap.)
+- Focus ring outside; disabled buttons are skipped by focus traversal.
+- Icon, label and gap follow theme tokens. Labels clip inside the button.
+- Variants: default, secondary, outline, ghost, danger. Variant changes color,
+  not geometry.
+- Do not use hover color as the only pressed indication.
+
+## Checkbox and radio
+
+- Click toggles; Space toggles when focused.
+- The whole label area is the target, not only the box glyph.
+- Checkbox: independent `checked` boolean.
+- Radio: one selected value per group; arrow keys move selection within the
+  group. (Radio is not implemented; use checkbox for independent flags only.)
+- Check mark is an icon in a token color, not a font glyph.
+- Disabled state dims both box and label.
+
+## Slider
+
+- Clicking the track moves the thumb to that position and starts dragging.
+- Dragging continues while the pointer is outside the control.
+- Keyboard: Left/Down decrement, Right/Up increment, Home/End jump to bounds,
+  Shift for a fine step. (Keyboard control is not implemented in the themed
+  slider yet.)
+- Value label follows the theme font and precision; it does not overlap the
+  track.
+- Focus ring is visible while dragging. Disabled slider is inert.
+
+## Tabs
+
+- Click selects a tab.
+- Left/Right move between tabs; Home/End jump to first/last.
+- Tab focus and selection are separate: focus follows the selected tab unless
+  the implementation uses a roving tabindex.
+- Selected state is visible without hover. Focus ring is visible on the active
+  tab. (Keyboard navigation is not implemented in the themed tabs yet.)
+
+## Section header / disclosure
+
+- Click, Enter or Space toggles expanded/collapsed.
+- Chevron points down when expanded and right when collapsed.
+- The whole header row is the target.
+- State is exposed by the chevron and the content visibility, not by hover.
+- Disabled headers do not toggle.
+
+## Select, dropdown, menu and combobox
+
+Not implemented in the themed kit yet. Contract to follow when added:
+
+- Collapsed control shows the current value.
+- Click/Enter/Space opens; Escape closes; click outside closes.
+- Up/Down moves the active option; Enter commits; Home/End jump.
+- The active option is visually distinct from the selected option.
+- Type-ahead selects by label.
+- Menus are not focus traps; focus returns to the opener on close.
+- Popup clipping and z-order use the existing root/popup model.
+
+## Tooltip
+
+- Hover delay before showing; hide on pointer leave or any input.
+- Tooltips never receive focus and never block pointer input.
+- Text is bounded; do not create a tooltip larger than the screen.
+
+## Scrollbar
+
+- Track and thumb use scroll tokens.
+- Thumb has a minimum size and reflects the visible content ratio.
+- Wheel scrolling targets the container under the pointer.
+- Dragging the thumb continues outside the track.
+- Keyboard scrolling belongs to the focused scrollable region.
+
+## Status matrix
+
+| Area | Status |
+|---|---|
+| Text: click, drag, shift-click selection | implemented |
+| Text: double/triple-click selection | implemented |
+| Text: Cmd/Ctrl+A, copy, cut, paste | implemented |
+| Text: selection replacement and selection deletion | implemented |
+| Text: grapheme-aware backspace/delete | implemented |
+| Text: Cmd/Ctrl word and line deletion | implemented |
+| Text: numeric character filtering | implemented |
+| Text: IME marked text | implemented |
+| Text: Tab focus traversal | gap |
+| Number field: range, step, commit/clamp | gap |
+| Button: release semantics and Space activation | gap |
+| Slider keyboard control | gap |
+| Tabs keyboard navigation | gap |
+| Radio group | gap |
+| Select/dropdown/menu | gap |
+| Accessibility tree | gap |
+| Undo/redo, spellcheck, native context menu | gap; platform-service work |
+
+## Acceptance tests
+
+Every listed behavior must have a headless test in `test/` that drives the
+public input API. At minimum:
+
+- selection survives click, drag, shift-click, double-click and triple-click,
+- typing replaces a selection; Backspace/Delete remove a selection in one step,
+- word/line movement and deletion use grapheme boundaries,
+- numeric mode rejects invalid characters and sanitizes paste,
+- focus ring renders without changing the fill,
+- disabled controls never take focus,
+- every keyboard shortcut has a mouse equivalent (and vice versa) where the
+  platform defines one,
+- a normal frame performs zero general-purpose allocations,
+- the UTF-8 buffer stays valid after every operation.
+
+When a behavior is not implemented yet, it stays in the status matrix and is
+not silently implied by the API.
