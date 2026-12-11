@@ -1,0 +1,507 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#include "taushi_utf8.h"
+
+#define TA_UTF8_REPLACEMENT 0xFFFDu
+#define TA_UTF8_ZWJ         0x200Du
+
+static int ta__utf8_is_continuation(unsigned char byte) {
+  return (byte & 0xC0u) == 0x80u;
+}
+
+
+/*
+** Start of the code point (or invalid byte) that contains `index`.
+** Continuation bytes are only grouped when a valid sequence covers them.
+*/
+static size_t ta__utf8_unit_start(const char *text, size_t length,
+  size_t index)
+{
+  unsigned char byte;
+  size_t floor;
+  size_t probe;
+
+  if (!text || index >= length) { return index; }
+  byte = (unsigned char) text[index];
+  if (!ta__utf8_is_continuation(byte)) { return index; }
+
+  floor = index > 3u ? index - 3u : 0u;
+  probe = index;
+  while (probe > floor) {
+    ta_Utf8Codepoint cp;
+    probe--;
+    if (ta__utf8_is_continuation((unsigned char) text[probe])) { continue; }
+    if (ta_utf8_decode(text, length, probe, &cp) &&
+        cp.size > index - probe) {
+      return probe;
+    }
+    break;
+  }
+  return index;
+}
+
+
+int ta_utf8_decode(const char *text, size_t length, size_t offset,
+  ta_Utf8Codepoint *out)
+{
+  const unsigned char *bytes;
+  unsigned char lead;
+  uint32_t codepoint;
+
+  if (out) {
+    out->codepoint = TA_UTF8_REPLACEMENT;
+    out->size = 0;
+  }
+  if (!text || !out || offset >= length) { return 0; }
+
+  bytes = (const unsigned char *) text;
+  lead = bytes[offset];
+
+  if (lead < 0x80u) {
+    out->codepoint = lead;
+    out->size = 1;
+    return 1;
+  }
+
+  if (lead >= 0xC2u && lead <= 0xDFu) {
+    if (length - offset < 2u ||
+        !ta__utf8_is_continuation(bytes[offset + 1u])) {
+      out->size = 1;
+      return 0;
+    }
+    codepoint = ((uint32_t) (lead & 0x1Fu) << 6) |
+      (uint32_t) (bytes[offset + 1u] & 0x3Fu);
+    out->codepoint = codepoint;
+    out->size = 2;
+    return 1;
+  }
+
+  if (lead >= 0xE0u && lead <= 0xEFu) {
+    unsigned char second;
+    unsigned char third;
+    if (length - offset < 3u) {
+      out->size = 1;
+      return 0;
+    }
+    second = bytes[offset + 1u];
+    third = bytes[offset + 2u];
+    if (!ta__utf8_is_continuation(second) ||
+        !ta__utf8_is_continuation(third)) {
+      out->size = 1;
+      return 0;
+    }
+    /* Reject overlong forms and UTF-16 surrogate code points. */
+    if (lead == 0xE0u && second < 0xA0u) {
+      out->size = 1;
+      return 0;
+    }
+    if (lead == 0xEDu && second > 0x9Fu) {
+      out->size = 1;
+      return 0;
+    }
+    codepoint = ((uint32_t) (lead & 0x0Fu) << 12) |
+      ((uint32_t) (second & 0x3Fu) << 6) |
+      (uint32_t) (third & 0x3Fu);
+    out->codepoint = codepoint;
+    out->size = 3;
+    return 1;
+  }
+
+  if (lead >= 0xF0u && lead <= 0xF4u) {
+    unsigned char second;
+    unsigned char third;
+    unsigned char fourth;
+    if (length - offset < 4u) {
+      out->size = 1;
+      return 0;
+    }
+    second = bytes[offset + 1u];
+    third = bytes[offset + 2u];
+    fourth = bytes[offset + 3u];
+    if (!ta__utf8_is_continuation(second) ||
+        !ta__utf8_is_continuation(third) ||
+        !ta__utf8_is_continuation(fourth)) {
+      out->size = 1;
+      return 0;
+    }
+    /* Reject overlong forms and code points above U+10FFFF. */
+    if (lead == 0xF0u && second < 0x90u) {
+      out->size = 1;
+      return 0;
+    }
+    if (lead == 0xF4u && second > 0x8Fu) {
+      out->size = 1;
+      return 0;
+    }
+    codepoint = ((uint32_t) (lead & 0x07u) << 18) |
+      ((uint32_t) (second & 0x3Fu) << 12) |
+      ((uint32_t) (third & 0x3Fu) << 6) |
+      (uint32_t) (fourth & 0x3Fu);
+    out->codepoint = codepoint;
+    out->size = 4;
+    return 1;
+  }
+
+  /* 0x80..0xC1, 0xF5..0xFF: continuation byte or invalid lead. */
+  out->size = 1;
+  return 0;
+}
+
+
+int ta_utf8_validate(const char *text, size_t length) {
+  size_t offset = 0;
+  ta_Utf8Codepoint cp;
+
+  if (length == 0u) { return 1; }
+  if (!text) { return 0; }
+  while (offset < length) {
+    if (!ta_utf8_decode(text, length, offset, &cp)) { return 0; }
+    offset += cp.size;
+  }
+  return 1;
+}
+
+
+size_t ta_utf8_next(const char *text, size_t length, size_t offset) {
+  ta_Utf8Codepoint cp;
+  size_t unit;
+
+  if (!text || offset >= length) { return length; }
+  if (ta_utf8_decode(text, length, offset, &cp)) {
+    return offset + cp.size;
+  }
+
+  /* An offset inside a valid multi-byte code point skips the whole unit. */
+  unit = ta__utf8_unit_start(text, length, offset);
+  if (unit < offset &&
+      ta_utf8_decode(text, length, unit, &cp) &&
+      cp.size > offset - unit) {
+    return unit + cp.size;
+  }
+  return offset + 1u;
+}
+
+
+size_t ta_utf8_prev(const char *text, size_t length, size_t offset) {
+  if (!text || length == 0u || offset == 0u) { return 0; }
+  if (offset > length) { offset = length; }
+  return ta__utf8_unit_start(text, length, offset - 1u);
+}
+
+
+static int ta__utf8_is_regional_indicator(uint32_t codepoint) {
+  return codepoint >= 0x1F1E6u && codepoint <= 0x1F1FFu;
+}
+
+
+static int ta__utf8_is_extender(uint32_t codepoint) {
+  if (codepoint >= 0x0300u && codepoint <= 0x036Fu) { return 1; }
+  if (codepoint >= 0x1AB0u && codepoint <= 0x1AFFu) { return 1; }
+  if (codepoint >= 0x1DC0u && codepoint <= 0x1DFFu) { return 1; }
+  if (codepoint >= 0x20D0u && codepoint <= 0x20FFu) { return 1; }
+  if (codepoint >= 0xFE20u && codepoint <= 0xFE2Fu) { return 1; }
+  if (codepoint >= 0xFE00u && codepoint <= 0xFE0Fu) { return 1; }
+  if (codepoint >= 0xE0100u && codepoint <= 0xE01EFu) { return 1; }
+  if (codepoint >= 0x1F3FBu && codepoint <= 0x1F3FFu) { return 1; }
+  return 0;
+}
+
+
+static size_t ta__utf8_consume_extenders(const char *text, size_t length,
+  size_t pos)
+{
+  ta_Utf8Codepoint cp;
+  while (pos < length &&
+         ta_utf8_decode(text, length, pos, &cp) &&
+         ta__utf8_is_extender(cp.codepoint)) {
+    pos += cp.size;
+  }
+  return pos;
+}
+
+
+static size_t ta__utf8_consume_regional_pair(const char *text,
+  size_t length, size_t pos)
+{
+  ta_Utf8Codepoint cp;
+  if (pos < length &&
+      ta_utf8_decode(text, length, pos, &cp) &&
+      ta__utf8_is_regional_indicator(cp.codepoint)) {
+    return pos + cp.size;
+  }
+  return pos;
+}
+
+
+size_t ta_utf8_next_grapheme(const char *text, size_t length, size_t offset) {
+  ta_Utf8Codepoint cp;
+  size_t pos = offset;
+
+  if (!text || offset >= length) { return length; }
+  if (!ta_utf8_decode(text, length, pos, &cp)) {
+    size_t unit = ta__utf8_unit_start(text, length, pos);
+    if (unit < pos &&
+        ta_utf8_decode(text, length, unit, &cp) &&
+        cp.size > pos - unit) {
+      size_t cluster = ta_utf8_prev_grapheme(text, length, pos);
+      if (cluster < pos) {
+        return ta_utf8_next_grapheme(text, length, cluster);
+      }
+    }
+    return pos + 1u;
+  }
+
+  pos += cp.size;
+  if (ta__utf8_is_regional_indicator(cp.codepoint)) {
+    pos = ta__utf8_consume_regional_pair(text, length, pos);
+  }
+  pos = ta__utf8_consume_extenders(text, length, pos);
+
+  while (pos < length) {
+    if (!ta_utf8_decode(text, length, pos, &cp) ||
+        cp.codepoint != TA_UTF8_ZWJ) {
+      break;
+    }
+    pos += cp.size;
+    if (pos >= length) { break; }
+
+    if (!ta_utf8_decode(text, length, pos, &cp)) {
+      pos += 1u;
+      break;
+    }
+    pos += cp.size;
+    if (ta__utf8_is_regional_indicator(cp.codepoint)) {
+      pos = ta__utf8_consume_regional_pair(text, length, pos);
+    }
+    pos = ta__utf8_consume_extenders(text, length, pos);
+  }
+  return pos;
+}
+
+
+/*
+** A ZWJ is a connector when a preceding element exists and this is the first,
+** third, fifth... ZWJ of a consecutive run. Without a preceding element the
+** first ZWJ starts the cluster and the second, fourth... one is the connector.
+*/
+static int ta__utf8_zwj_is_connector(const char *text, size_t length,
+  size_t zwj)
+{
+  ta_Utf8Codepoint cp;
+  size_t run = zwj;
+  uint32_t depth = 0;
+  int has_previous = 0;
+
+  while (run > 0u) {
+    size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+    if (!ta_utf8_decode(text, length, probe, &cp) ||
+        cp.codepoint != TA_UTF8_ZWJ) {
+      break;
+    }
+    depth++;
+    run = probe;
+  }
+
+  if (run > 0u) {
+    size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+    if (ta_utf8_decode(text, length, probe, &cp) &&
+        cp.codepoint != TA_UTF8_ZWJ) {
+      has_previous = 1;
+    }
+  }
+
+  if (has_previous) { return (depth & 1u) == 0u; }
+  return (depth & 1u) != 0u;
+}
+
+
+size_t ta_utf8_prev_grapheme(const char *text, size_t length, size_t offset) {
+  ta_Utf8Codepoint cp;
+
+  if (!text || length == 0u || offset == 0u) { return 0; }
+  if (offset > length) { offset = length; }
+  if (offset == 0u) { return 0; }
+
+  for (;;) {
+    size_t unit;
+    if (offset == 0u) { return 0; }
+
+    unit = ta__utf8_unit_start(text, length, offset - 1u);
+
+    if (!ta_utf8_decode(text, length, unit, &cp)) {
+      /* An invalid byte is its own cluster unless a connector ZWJ owns it. */
+      if (unit > 0u) {
+        size_t zwj = ta__utf8_unit_start(text, length, unit - 1u);
+        ta_Utf8Codepoint zwj_cp;
+        if (ta_utf8_decode(text, length, zwj, &zwj_cp) &&
+            zwj_cp.codepoint == TA_UTF8_ZWJ &&
+            ta__utf8_zwj_is_connector(text, length, zwj)) {
+          offset = zwj;
+          continue;
+        }
+      }
+      return unit;
+    }
+
+    if (ta__utf8_is_extender(cp.codepoint)) {
+      size_t run = unit;
+      while (run > 0u) {
+        size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+        ta_Utf8Codepoint previous;
+        if (!ta_utf8_decode(text, length, probe, &previous) ||
+            !ta__utf8_is_extender(previous.codepoint)) {
+          break;
+        }
+        run = probe;
+      }
+      if (run == 0u) { return 0; }
+      {
+        size_t previous_start = ta__utf8_unit_start(text, length, run - 1u);
+        ta_Utf8Codepoint previous;
+        if (!ta_utf8_decode(text, length, previous_start, &previous)) {
+          return run;
+        }
+        if (previous.codepoint == TA_UTF8_ZWJ) {
+          if (ta__utf8_zwj_is_connector(text, length, previous_start)) {
+            offset = previous_start;
+            continue;
+          }
+          return run;
+        }
+        /* The extenders belong to the element ending at `run`. */
+        offset = previous_start + previous.size;
+        continue;
+      }
+    }
+
+    if (cp.codepoint == TA_UTF8_ZWJ) {
+      size_t run = unit;
+      while (run > 0u) {
+        size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+        ta_Utf8Codepoint previous;
+        if (!ta_utf8_decode(text, length, probe, &previous) ||
+            previous.codepoint != TA_UTF8_ZWJ) {
+          break;
+        }
+        run = probe;
+      }
+      if (run == 0u) { return 0; }
+      {
+        size_t previous_start = ta__utf8_unit_start(text, length, run - 1u);
+        ta_Utf8Codepoint previous;
+        if (ta_utf8_decode(text, length, previous_start, &previous)) {
+          offset = run;
+          continue;
+        }
+        return run;
+      }
+    }
+
+    {
+      size_t base = unit;
+      if (ta__utf8_is_regional_indicator(cp.codepoint)) {
+        size_t run_start = unit;
+        uint32_t before = 0;
+        for (;;) {
+          size_t probe;
+          ta_Utf8Codepoint previous;
+          if (run_start == 0u) { break; }
+          probe = ta__utf8_unit_start(text, length, run_start - 1u);
+          if (!ta_utf8_decode(text, length, probe, &previous) ||
+              !ta__utf8_is_regional_indicator(previous.codepoint)) {
+            break;
+          }
+          before++;
+          run_start = probe;
+        }
+        if ((before & 1u) != 0u) {
+          base = ta__utf8_unit_start(text, length, unit - 1u);
+        }
+      }
+
+      if (base > 0u) {
+        size_t zwj = ta__utf8_unit_start(text, length, base - 1u);
+        ta_Utf8Codepoint zwj_cp;
+        if (ta_utf8_decode(text, length, zwj, &zwj_cp) &&
+            zwj_cp.codepoint == TA_UTF8_ZWJ &&
+            ta__utf8_zwj_is_connector(text, length, zwj)) {
+          offset = zwj;
+          continue;
+        }
+      }
+      return base;
+    }
+  }
+}
+
+
+uint32_t ta_utf8_count(const char *text, size_t length) {
+  size_t offset = 0;
+  uint32_t count = 0;
+  ta_Utf8Codepoint cp;
+
+  if (!text) { return 0; }
+  while (offset < length) {
+    if (ta_utf8_decode(text, length, offset, &cp)) {
+      offset += cp.size;
+    } else {
+      offset += 1u;
+    }
+    count++;
+  }
+  return count;
+}
+
+
+int ta_utf8_is_whitespace(uint32_t codepoint) {
+  if (codepoint >= 0x0009u && codepoint <= 0x000Du) { return 1; }
+  if (codepoint == 0x0020u) { return 1; }
+  if (codepoint >= 0x2000u && codepoint <= 0x200Au) { return 1; }
+  switch (codepoint) {
+    case 0x0085u: return 1; /* next line */
+    case 0x00A0u: return 1; /* no-break space */
+    case 0x1680u: return 1; /* ogham space mark */
+    case 0x2028u: return 1; /* line separator */
+    case 0x2029u: return 1; /* paragraph separator */
+    case 0x202Fu: return 1; /* narrow no-break space */
+    case 0x205Fu: return 1; /* medium mathematical space */
+    case 0x3000u: return 1; /* ideographic space */
+    default: break;
+  }
+  return 0;
+}
+
+
+uint32_t ta_utf8_encode(uint32_t codepoint, char out[4]) {
+  if (!out) { return 0; }
+
+  if (codepoint <= 0x7Fu) {
+    out[0] = (char) codepoint;
+    return 1;
+  }
+  if (codepoint <= 0x7FFu) {
+    out[0] = (char) (0xC0u | (codepoint >> 6));
+    out[1] = (char) (0x80u | (codepoint & 0x3Fu));
+    return 2;
+  }
+  if (codepoint >= 0xD800u && codepoint <= 0xDFFFu) { return 0; }
+  if (codepoint <= 0xFFFFu) {
+    out[0] = (char) (0xE0u | (codepoint >> 12));
+    out[1] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
+    out[2] = (char) (0x80u | (codepoint & 0x3Fu));
+    return 3;
+  }
+  if (codepoint <= 0x10FFFFu) {
+    out[0] = (char) (0xF0u | (codepoint >> 18));
+    out[1] = (char) (0x80u | ((codepoint >> 12) & 0x3Fu));
+    out[2] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
+    out[3] = (char) (0x80u | (codepoint & 0x3Fu));
+    return 4;
+  }
+  return 0;
+}

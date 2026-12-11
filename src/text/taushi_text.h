@@ -196,6 +196,8 @@ typedef struct {
 } ta_TextLayout;
 
 typedef struct {
+  const char *text;         /* UTF-8 */
+  uint32_t length;          /* bytes */
   ta_TextStyle base_style;
   const ta_TextSpan *spans; /* sorted, non-overlapping, may be NULL */
   uint32_t span_count;

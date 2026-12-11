@@ -6,7 +6,7 @@ OUT=`mktemp -d`
 trap 'rm -rf "$OUT"' EXIT
 
 CC=${CC:-cc}
-CFLAGS=(-I"$DIR/src/core" -I"$DIR/src/painter" -I"$DIR/src/backend/cpu" -std=c11 -pedantic -Wall -Wextra -Werror -O2 -g)
+CFLAGS=(-I"$DIR/src/core" -I"$DIR/src/painter" -I"$DIR/src/backend/cpu" -I"$DIR/src/text" -std=c11 -pedantic -Wall -Wextra -Werror -O2 -g)
 
 "$CC" "${CFLAGS[@]}" "$DIR/test/memory_test.c" \
   "$DIR/src/core/taushi_memory.c" \
@@ -54,3 +54,14 @@ if [ "`uname`" = "Darwin" ]; then
     -o "$OUT/macos_text_test"
   "$OUT/macos_text_test"
 fi
+
+"$CC" "${CFLAGS[@]}" "$DIR/test/utf8_test.c" \
+  "$DIR/src/text/taushi_utf8.c" \
+  -o "$OUT/utf8_test"
+"$OUT/utf8_test"
+
+"$CC" "${CFLAGS[@]}" "$DIR/test/text_layout_test.c" \
+  "$DIR/src/text/taushi_text.c" "$DIR/src/text/taushi_utf8.c" \
+  "$DIR/src/core/taushi_memory.c" \
+  -o "$OUT/text_layout_test"
+"$OUT/text_layout_test"

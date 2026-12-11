@@ -89,4 +89,12 @@ struct ta_TextBackend {
   void *user;
 };
 
+/*
+** Convenience entry point for glyph caches and composition renderers. The
+** engine resolves the public face ID and calls the backend rasterizer. The
+** operation is a resource/prepare step, not a per-frame call.
+*/
+int ta_text_engine_rasterize_glyph(ta_TextEngine *engine,
+  ta_FontFaceId face, const ta_GlyphRasterDesc *desc, ta_GlyphBitmap *out);
+
 #endif
