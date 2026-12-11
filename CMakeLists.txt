@@ -211,6 +211,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(context_test PRIVATE taushi_core)
   add_test(NAME context_test COMMAND context_test)
 
+  taushi_test(input_test test/input_test.c)
+  target_link_libraries(input_test PRIVATE taushi_core)
+  add_test(NAME input_test COMMAND input_test)
+
   taushi_test(cache_test test/cache_test.c)
   target_link_libraries(cache_test PRIVATE taushi_core)
   add_test(NAME cache_test COMMAND cache_test)

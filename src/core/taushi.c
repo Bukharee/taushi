@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "taushi.h"
+#include "taushi_utf8.h"
 
 #define unused(x) ((void) (x))
 
@@ -509,10 +510,26 @@ void ta_input_keyup(ta_Context *ctx, int key) {
 
 
 void ta_input_text(ta_Context *ctx, const char *text) {
-  int len = strlen(ctx->input_text);
-  int size = strlen(text) + 1;
-  expect(len + size <= (int) sizeof(ctx->input_text));
-  memcpy(ctx->input_text + len, text, size);
+  size_t current;
+  size_t length;
+  size_t offset = 0;
+  size_t add = 0;
+  size_t capacity;
+  if (!ctx || !text || !text[0]) { return; }
+  current = strlen(ctx->input_text);
+  length = strlen(text);
+  capacity = sizeof(ctx->input_text) - 1;
+  if (current > capacity) { current = capacity; }
+  while (offset < length) {
+    ta_Utf8Codepoint cp;
+    if (!ta_utf8_decode(text, length, offset, &cp)) { break; }
+    if (cp.size > capacity - current - add) { break; }
+    add += cp.size;
+    offset += cp.size;
+  }
+  if (add == 0) { return; }
+  memcpy(ctx->input_text + current, text, add);
+  ctx->input_text[current + add] = '\0';
 }
 
 

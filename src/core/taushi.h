@@ -101,9 +101,19 @@ enum {
   TA_KEY_SHIFT        = (1 << 0),
   TA_KEY_CTRL         = (1 << 1),
   TA_KEY_ALT          = (1 << 2),
-  TA_KEY_BACKSPACE    = (1 << 3),
-  TA_KEY_RETURN       = (1 << 4)
+  TA_KEY_SUPER        = (1 << 3),
+  TA_KEY_BACKSPACE    = (1 << 4),
+  TA_KEY_RETURN       = (1 << 5),
+  TA_KEY_LEFT         = (1 << 6),
+  TA_KEY_RIGHT        = (1 << 7),
+  TA_KEY_HOME         = (1 << 8),
+  TA_KEY_END          = (1 << 9),
+  TA_KEY_DELETE       = (1 << 10),
+  TA_KEY_ESCAPE       = (1 << 11),
+  TA_KEY_TAB          = (1 << 12)
 };
+
+#define TA_INPUT_TEXT_CAPACITY 256
 
 
 typedef struct ta_Context ta_Context;
@@ -246,7 +256,7 @@ struct ta_Context {
   int mouse_pressed;
   int key_down;
   int key_pressed;
-  char input_text[32];
+  char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
 
