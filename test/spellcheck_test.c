@@ -59,6 +59,11 @@ static int fake_check_text(void *user, const char *text, int length,
   return service_range_count;
 }
 
+static void set_service_range(int index, uint32_t start, uint32_t end) {
+  service_ranges[index].start = start;
+  service_ranges[index].end = end;
+}
+
 static int frame_options(const char *input, int keys, int options) {
   int result;
   ta_begin(ctx);
@@ -133,8 +138,8 @@ int main(void) {
   strcpy(buffer, "helo wrld");
   ctx->textbox.cursor = (uint32_t) strlen(buffer);
   ctx->textbox.anchor = ctx->textbox.cursor;
-  service_ranges[0] = (ta_SpellRange) { 0, 4 };
-  service_ranges[1] = (ta_SpellRange) { 5, 9 };
+  set_service_range(0, 0, 4);
+  set_service_range(1, 5, 9);
   service_range_count = 2;
   service_return_count = -1;
   arena_position = ta_arena_pos(&arena);
@@ -165,7 +170,7 @@ int main(void) {
   assert(rects[0].x == TEXT_X && rects[0].w == 32);
 
   /* Typing changes the text and invalidates the cache. */
-  service_ranges[0] = (ta_SpellRange) { 0, 4 };
+  set_service_range(0, 0, 4);
   service_range_count = 1;
   frame("x", 0);
   assert(strcmp(buffer, "helo wrldx") == 0);
@@ -224,12 +229,12 @@ int main(void) {
   /* Host ranges are untrusted: clamp, drop and snap to grapheme edges. */
   strcpy(buffer, "h\xc3\xa9llo w\xc3\xb6rld");
   assert(strlen(buffer) == 13);
-  service_ranges[0] = (ta_SpellRange) { 1, 2 };
-  service_ranges[1] = (ta_SpellRange) { 2, 3 };
-  service_ranges[2] = (ta_SpellRange) { 7, 13 };
-  service_ranges[3] = (ta_SpellRange) { 20, 30 };
-  service_ranges[4] = (ta_SpellRange) { 4, 2 };
-  service_ranges[5] = (ta_SpellRange) { 3, 3 };
+  set_service_range(0, 1, 2);
+  set_service_range(1, 2, 3);
+  set_service_range(2, 7, 13);
+  set_service_range(3, 20, 30);
+  set_service_range(4, 4, 2);
+  set_service_range(5, 3, 3);
   service_range_count = 6;
   frame(NULL, 0);
   assert(service_calls == 6);
@@ -269,7 +274,7 @@ int main(void) {
 
   /* Marked IME text suppresses underlines; the base text is not rechecked. */
   strcpy(buffer, "helo");
-  service_ranges[0] = (ta_SpellRange) { 0, 4 };
+  set_service_range(0, 0, 4);
   service_range_count = 1;
   frame(NULL, 0);
   assert(service_calls == 8);
