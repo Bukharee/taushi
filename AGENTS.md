@@ -45,9 +45,10 @@ If these cannot be answered clearly, the change is not ready.
 ## Build and verification
 
 ```sh
-./test/run.sh
-cd demo && ./build.sh
-cd demo/macos && ./build.sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
 
-ASan/UBSan runs are expected for cache, fuzz and backend changes.
+Or run `./test/run.sh`, which uses the same CMake/CTest path. ASan/UBSan runs
+are expected for cache, fuzz and backend changes.

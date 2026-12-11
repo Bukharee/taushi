@@ -41,24 +41,43 @@ src/painter/         GPU command ABI and backend interface
 src/backend/cpu/     reference software backend (same display list)
 src/backend/metal/   Metal backend (MVP: retained texture, CPU tile cache)
 src/platform/macos/  production AppKit host plan
+src/text/            portable text engine, UTF-8, glyph cache and UI bridge
+src/text/coretext/   optional macOS Core Text backend
+src/text/harfbuzz/   optional HarfBuzz + FreeType backend
+examples/            headless text example
 demo/                SDL CPU reference demo
 demo/macos/          minimal native AppKit + Metal host
-test/                headless cache, pixel-equivalence and GPU ABI tests
+test/                headless cache, pixel-equivalence, text and GPU ABI tests
+cmake/               package config
 ```
 
 ## Build and test
 
 ```sh
-./test/run.sh
-
-cd demo
-./build.sh
-./taushi-demo
-
-cd macos
-./build.sh
-./taushi-metal-demo
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
+
+Or use the wrapper:
+
+```sh
+./test/run.sh
+```
+
+On macOS this builds the Metal demo and a headless text example:
+
+```sh
+./build/taushi-metal-demo
+./build/taushi-headless-text   # writes taushi-text.ppm
+```
+
+The core, CPU backend, text engine and glyph cache have no third-party
+dependencies. The SDL CPU demo builds when SDL2 is found. Core Text and Metal
+are enabled automatically on macOS. HarfBuzz + FreeType builds when CMake can
+find them; pass `CMAKE_PREFIX_PATH` when they are in a non-standard location.
+No Homebrew path is hardcoded. The current HarfBuzz backend is source/tree
+only; it is not part of the installed package yet.
 
 The CPU reference demo and the Metal demo both settle to
 `all 475 tiles cached` and skip painting when nothing changes.
@@ -100,6 +119,8 @@ The CPU reference demo and the Metal demo both settle to
   CAMetalLayer presentation.
 - Minimal AppKit host: native window/menu, CAMetalLayer view, mouse/keyboard
   input and a display-paced render timer.
+- CMake package with installable targets and headers, CTest, and macOS/Linux
+  CI. Optional backends and demos are discovered, not hardcoded.
 - Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,
   glyph atlas packing, Core Text and HarfBuzz backend tests, and a full
   text-to-pixels UI test through the CPU backend.

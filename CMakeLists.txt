@@ -1,0 +1,392 @@
+cmake_minimum_required(VERSION 3.20)
+project(taushi VERSION 0.1.0 LANGUAGES C)
+
+if(APPLE)
+  enable_language(OBJC)
+endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(TAUSHI_BUILD_TESTS "Build the test suite" ON)
+option(TAUSHI_BUILD_DEMOS "Build available demos" ON)
+option(TAUSHI_BUILD_EXAMPLES "Build examples" ON)
+option(TAUSHI_WERROR "Treat compiler warnings as errors" ON)
+option(TAUSHI_ENABLE_CORETEXT "Build the optional macOS Core Text backend" ${APPLE})
+option(TAUSHI_ENABLE_HARFBUZZ "Build the optional HarfBuzz + FreeType backend" ON)
+
+function(taushi_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+    if(TAUSHI_WERROR)
+      target_compile_options(${target} PRIVATE /WX)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE
+      $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic>
+      $<$<COMPILE_LANGUAGE:OBJC>:-Wall;-Wextra>)
+    if(TAUSHI_WERROR)
+      target_compile_options(${target} PRIVATE -Werror)
+    endif()
+  endif()
+endfunction()
+
+function(taushi_target target)
+  set(_taushi_build_includes)
+  foreach(_dir IN LISTS ARGN)
+    list(APPEND _taushi_build_includes
+      "$<BUILD_INTERFACE:${_dir}>")
+  endforeach()
+  target_include_directories(${target} PUBLIC
+    ${_taushi_build_includes}
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/taushi>)
+  taushi_warnings(${target})
+endfunction()
+
+function(taushi_export_name target export_name)
+  set_target_properties(${target} PROPERTIES EXPORT_NAME ${export_name})
+  add_library(taushi::${export_name} ALIAS ${target})
+endfunction()
+
+#-----------------------------------------------------------------------------
+# core
+#-----------------------------------------------------------------------------
+
+add_library(taushi_core STATIC
+  src/core/taushi.c
+  src/core/taushi_memory.c
+  src/core/taushi_cache.c)
+taushi_target(taushi_core ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+taushi_export_name(taushi_core core)
+
+#-----------------------------------------------------------------------------
+# painter and CPU reference backend
+#-----------------------------------------------------------------------------
+
+add_library(taushi_painter STATIC src/painter/taushi_gpu.c)
+taushi_target(taushi_painter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_painter PUBLIC taushi_core)
+taushi_export_name(taushi_painter painter)
+
+add_library(taushi_cpu STATIC src/backend/cpu/taushi_cpu.c)
+taushi_target(taushi_cpu
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/cpu
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_cpu PUBLIC taushi_core taushi_painter)
+taushi_export_name(taushi_cpu cpu)
+
+#-----------------------------------------------------------------------------
+# portable text
+#-----------------------------------------------------------------------------
+
+add_library(taushi_text STATIC
+  src/text/taushi_text.c
+  src/text/taushi_utf8.c
+  src/text/taushi_glyph_cache.c)
+taushi_target(taushi_text
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/text
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_text PUBLIC taushi_core)
+taushi_export_name(taushi_text text)
+
+add_library(taushi_text_ui STATIC src/text/taushi_text_ui.c)
+taushi_target(taushi_text_ui
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/text
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_text_ui PUBLIC taushi_core taushi_text taushi_painter)
+taushi_export_name(taushi_text_ui text_ui)
+
+if(UNIX AND NOT APPLE)
+  target_link_libraries(taushi_text PUBLIC m)
+  target_link_libraries(taushi_cpu PUBLIC m)
+endif()
+
+#-----------------------------------------------------------------------------
+# optional platform backends
+#-----------------------------------------------------------------------------
+
+if(APPLE)
+  find_library(TAUSHI_COCOA_FRAMEWORK Cocoa REQUIRED)
+  find_library(TAUSHI_METAL_FRAMEWORK Metal REQUIRED)
+  find_library(TAUSHI_QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+  find_library(TAUSHI_CORETEXT_FRAMEWORK CoreText REQUIRED)
+  find_library(TAUSHI_COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+
+  add_library(taushi_metal STATIC src/backend/metal/taushi_metal.m)
+  taushi_target(taushi_metal
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/metal
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+  target_link_libraries(taushi_metal PUBLIC taushi_core taushi_painter)
+  target_link_libraries(taushi_metal PRIVATE
+    ${TAUSHI_METAL_FRAMEWORK}
+    ${TAUSHI_QUARTZCORE_FRAMEWORK}
+    ${TAUSHI_COCOA_FRAMEWORK})
+  target_compile_options(taushi_metal PRIVATE -fobjc-arc -fmodules)
+  taushi_export_name(taushi_metal metal)
+
+  if(TAUSHI_ENABLE_CORETEXT)
+    add_library(taushi_text_coretext STATIC
+      src/text/coretext/taushi_text_coretext.m)
+    taushi_target(taushi_text_coretext
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/text/coretext
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/text
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+    target_link_libraries(taushi_text_coretext PUBLIC taushi_core taushi_text)
+    target_link_libraries(taushi_text_coretext PRIVATE
+      ${TAUSHI_CORETEXT_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK}
+      ${TAUSHI_COCOA_FRAMEWORK})
+    target_compile_options(taushi_text_coretext PRIVATE
+      -fobjc-arc -fmodules)
+    taushi_export_name(taushi_text_coretext text_coretext)
+  endif()
+endif()
+
+if(TAUSHI_ENABLE_HARFBUZZ)
+  find_path(TAUSHI_HARFBUZZ_INCLUDE_DIR hb.h PATH_SUFFIXES harfbuzz)
+  find_library(TAUSHI_HARFBUZZ_LIBRARY NAMES harfbuzz)
+  find_package(Freetype QUIET)
+
+  if(TAUSHI_HARFBUZZ_INCLUDE_DIR AND TAUSHI_HARFBUZZ_LIBRARY AND Freetype_FOUND)
+    add_library(taushi_text_harfbuzz STATIC
+      src/text/harfbuzz/taushi_text_harfbuzz.c)
+    taushi_target(taushi_text_harfbuzz
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/text/harfbuzz
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/text
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+    target_include_directories(taushi_text_harfbuzz PRIVATE
+      ${TAUSHI_HARFBUZZ_INCLUDE_DIR})
+    target_link_libraries(taushi_text_harfbuzz PUBLIC
+      taushi_core taushi_text)
+    if(TARGET Freetype::Freetype)
+      target_link_libraries(taushi_text_harfbuzz PRIVATE
+        ${TAUSHI_HARFBUZZ_LIBRARY} Freetype::Freetype)
+    else()
+      target_include_directories(taushi_text_harfbuzz PRIVATE
+        ${FREETYPE_INCLUDE_DIRS})
+      target_link_libraries(taushi_text_harfbuzz PRIVATE
+        ${TAUSHI_HARFBUZZ_LIBRARY} ${FREETYPE_LIBRARIES})
+    endif()
+    taushi_export_name(taushi_text_harfbuzz text_harfbuzz)
+  else()
+    message(STATUS
+      "taushi: HarfBuzz/FreeType not found; portable composition backend disabled")
+  endif()
+endif()
+
+#-----------------------------------------------------------------------------
+# tests
+#-----------------------------------------------------------------------------
+
+if(TAUSHI_BUILD_TESTS)
+  enable_testing()
+
+  function(taushi_test target)
+    add_executable(${target} ${ARGN})
+    taushi_warnings(${target})
+  endfunction()
+
+  taushi_test(memory_test test/memory_test.c)
+  target_link_libraries(memory_test PRIVATE taushi_core)
+  add_test(NAME memory_test COMMAND memory_test)
+
+  taushi_test(context_test test/context_test.c)
+  target_link_libraries(context_test PRIVATE taushi_core)
+  add_test(NAME context_test COMMAND context_test)
+
+  taushi_test(cache_test test/cache_test.c)
+  target_link_libraries(cache_test PRIVATE taushi_core)
+  add_test(NAME cache_test COMMAND cache_test)
+
+  taushi_test(cache_render_test test/cache_render_test.c)
+  target_link_libraries(cache_render_test PRIVATE taushi_cpu)
+  add_test(NAME cache_render_test COMMAND cache_render_test)
+
+  taushi_test(cache_fuzz_test test/cache_fuzz_test.c)
+  target_link_libraries(cache_fuzz_test PRIVATE taushi_cpu)
+  add_test(NAME cache_fuzz_test COMMAND cache_fuzz_test 1 300)
+
+  taushi_test(gpu_test test/gpu_test.c)
+  target_link_libraries(gpu_test PRIVATE taushi_painter)
+  add_test(NAME gpu_test COMMAND gpu_test)
+
+  taushi_test(utf8_test test/utf8_test.c)
+  target_link_libraries(utf8_test PRIVATE taushi_text)
+  add_test(NAME utf8_test COMMAND utf8_test)
+
+  taushi_test(text_layout_test test/text_layout_test.c)
+  target_link_libraries(text_layout_test PRIVATE taushi_text)
+  add_test(NAME text_layout_test COMMAND text_layout_test)
+
+  taushi_test(glyph_cache_test test/glyph_cache_test.c)
+  target_link_libraries(glyph_cache_test PRIVATE taushi_text)
+  add_test(NAME glyph_cache_test COMMAND glyph_cache_test)
+
+  if(TARGET taushi_text_harfbuzz)
+    taushi_test(harfbuzz_text_test test/harfbuzz_text_test.c)
+    target_link_libraries(harfbuzz_text_test PRIVATE
+      taushi_text_harfbuzz)
+    add_test(NAME harfbuzz_text_test COMMAND harfbuzz_text_test)
+
+    taushi_test(text_engine_harfbuzz_test test/text_engine_harfbuzz_test.c)
+    target_link_libraries(text_engine_harfbuzz_test PRIVATE
+      taushi_text_harfbuzz)
+    add_test(NAME text_engine_harfbuzz_test COMMAND text_engine_harfbuzz_test)
+
+    taushi_test(text_ui_test test/text_ui_test.c)
+    target_link_libraries(text_ui_test PRIVATE
+      taushi_cpu taushi_text_ui taushi_text_harfbuzz)
+    add_test(NAME text_ui_test COMMAND text_ui_test)
+  endif()
+
+  if(TARGET taushi_text_coretext)
+    taushi_test(coretext_text_test test/coretext_text_test.m)
+    target_compile_options(coretext_text_test PRIVATE -fobjc-arc -fmodules)
+    target_link_libraries(coretext_text_test PRIVATE
+      taushi_text_coretext
+      ${TAUSHI_CORETEXT_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK}
+      ${TAUSHI_COCOA_FRAMEWORK})
+    add_test(NAME coretext_text_test COMMAND coretext_text_test)
+
+    taushi_test(text_ui_coretext_test test/text_ui_coretext_test.m)
+    target_compile_options(text_ui_coretext_test PRIVATE -fobjc-arc -fmodules)
+    target_link_libraries(text_ui_coretext_test PRIVATE
+      taushi_cpu taushi_text_ui taushi_text_coretext
+      ${TAUSHI_CORETEXT_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK}
+      ${TAUSHI_COCOA_FRAMEWORK})
+    add_test(NAME text_ui_coretext_test COMMAND text_ui_coretext_test)
+  endif()
+endif()
+
+#-----------------------------------------------------------------------------
+# demos
+#-----------------------------------------------------------------------------
+
+if(TAUSHI_BUILD_DEMOS)
+  if(APPLE AND TARGET taushi_metal AND TARGET taushi_text_coretext)
+    add_executable(taushi-metal-demo demo/macos/main.m)
+    target_include_directories(taushi-metal-demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo)
+    target_link_libraries(taushi-metal-demo PRIVATE
+      taushi_text_ui
+      taushi_text_coretext
+      taushi_metal
+      ${TAUSHI_COCOA_FRAMEWORK}
+      ${TAUSHI_METAL_FRAMEWORK}
+      ${TAUSHI_QUARTZCORE_FRAMEWORK}
+      ${TAUSHI_CORETEXT_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK})
+    target_compile_options(taushi-metal-demo PRIVATE -fobjc-arc -fmodules)
+    taushi_warnings(taushi-metal-demo)
+  endif()
+
+  find_package(SDL2 QUIET)
+  if(SDL2_FOUND)
+    add_executable(taushi-demo demo/main.c demo/text_service.c)
+    target_include_directories(taushi-demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo)
+    target_link_libraries(taushi-demo PRIVATE taushi_cpu)
+    if(TARGET SDL2::SDL2)
+      target_link_libraries(taushi-demo PRIVATE SDL2::SDL2)
+    else()
+      target_include_directories(taushi-demo PRIVATE ${SDL2_INCLUDE_DIRS})
+      target_link_libraries(taushi-demo PRIVATE ${SDL2_LIBRARIES})
+    endif()
+    taushi_warnings(taushi-demo)
+  endif()
+endif()
+
+#-----------------------------------------------------------------------------
+# examples
+#-----------------------------------------------------------------------------
+
+if(TAUSHI_BUILD_EXAMPLES AND TARGET taushi_text_coretext)
+  add_executable(taushi-headless-text examples/headless_text.m)
+  target_link_libraries(taushi-headless-text PRIVATE
+    taushi_cpu
+    taushi_text_ui
+    taushi_text_coretext
+    ${TAUSHI_COCOA_FRAMEWORK}
+    ${TAUSHI_CORETEXT_FRAMEWORK}
+    ${TAUSHI_COREGRAPHICS_FRAMEWORK})
+  target_compile_options(taushi-headless-text PRIVATE -fobjc-arc -fmodules)
+  taushi_warnings(taushi-headless-text)
+endif()
+
+#-----------------------------------------------------------------------------
+# install
+#-----------------------------------------------------------------------------
+
+set(TAUSHI_INSTALL_TARGETS
+  taushi_core
+  taushi_painter
+  taushi_cpu
+  taushi_text
+  taushi_text_ui)
+
+if(TARGET taushi_metal)
+  list(APPEND TAUSHI_INSTALL_TARGETS taushi_metal)
+endif()
+if(TARGET taushi_text_coretext)
+  list(APPEND TAUSHI_INSTALL_TARGETS taushi_text_coretext)
+endif()
+
+install(TARGETS ${TAUSHI_INSTALL_TARGETS}
+  EXPORT taushiTargets
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+
+install(FILES
+  src/core/taushi.h
+  src/core/taushi_types.h
+  src/core/taushi_display.h
+  src/core/taushi_memory.h
+  src/core/taushi_cache.h
+  src/painter/taushi_gpu.h
+  src/backend/cpu/taushi_cpu.h
+  src/text/taushi_text.h
+  src/text/taushi_text_backend.h
+  src/text/taushi_utf8.h
+  src/text/taushi_glyph_cache.h
+  src/text/taushi_text_ui.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+
+if(TARGET taushi_metal)
+  install(FILES src/backend/metal/taushi_metal.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+endif()
+if(TARGET taushi_text_coretext)
+  install(FILES src/text/coretext/taushi_text_coretext.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+endif()
+
+configure_package_config_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/cmake/taushiConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/taushiConfig.cmake
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/taushi)
+write_basic_package_version_file(
+  ${CMAKE_CURRENT_BINARY_DIR}/taushiConfigVersion.cmake
+  VERSION ${PROJECT_VERSION}
+  COMPATIBILITY SameMajorVersion)
+install(EXPORT taushiTargets
+  FILE taushiTargets.cmake
+  NAMESPACE taushi::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/taushi)
+install(FILES
+  ${CMAKE_CURRENT_BINARY_DIR}/taushiConfig.cmake
+  ${CMAKE_CURRENT_BINARY_DIR}/taushiConfigVersion.cmake
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/taushi)
