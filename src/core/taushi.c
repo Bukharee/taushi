@@ -1068,6 +1068,23 @@ static uint32_t textbox_hit_test(ta_Context *ctx, const char *buf,
 }
 
 
+static int textbox_copy_selection(ta_Context *ctx, const char *buf,
+  uint32_t start, uint32_t end)
+{
+  if (!ctx->clipboard.set_text || end <= start) { return 0; }
+  ctx->clipboard.set_text(ctx->clipboard.user, buf + start,
+    (int) (end - start));
+  return 1;
+}
+
+
+static uint32_t textbox_paste_text(char *buf, int bufsz, uint32_t *len,
+  uint32_t at, const char *input)
+{
+  return textbox_insert(buf, bufsz, len, at, input);
+}
+
+
 int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
   int opt)
 {
@@ -1135,6 +1152,65 @@ int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
     }
 
     has_selection = textbox_selection(&ctx->textbox, &sel_start, &sel_end);
+
+    if (ctx->key_pressed & TA_KEY_SELECT_ALL) {
+      ctx->textbox.anchor = 0;
+      ctx->textbox.cursor = len;
+      has_selection = textbox_selection(&ctx->textbox, &sel_start, &sel_end);
+    }
+    if (ctx->key_pressed & TA_KEY_COPY) {
+      if (has_selection) {
+        textbox_copy_selection(ctx, buf, sel_start, sel_end);
+      }
+    }
+    if (ctx->key_pressed & TA_KEY_CUT) {
+      if (has_selection) {
+        textbox_copy_selection(ctx, buf, sel_start, sel_end);
+        textbox_delete(buf, &len, sel_start, sel_end);
+        ctx->textbox.cursor = sel_start;
+        ctx->textbox.anchor = sel_start;
+        has_selection = 0;
+        res |= TA_RES_CHANGE;
+      }
+    }
+    if (ctx->key_pressed & TA_KEY_PASTE) {
+      int pasted = 0;
+      if (ctx->clipboard.get_text) {
+        pasted = ctx->clipboard.get_text(ctx->clipboard.user,
+          ctx->clipboard_text, (int) sizeof(ctx->clipboard_text));
+        if (pasted < 0) { pasted = 0; }
+        if (pasted >= (int) sizeof(ctx->clipboard_text)) {
+          pasted = (int) sizeof(ctx->clipboard_text) - 1;
+        }
+        ctx->clipboard_text[pasted] = '\0';
+        if (pasted > 0) {
+          int i;
+          for (i = 0; i < pasted; i++) {
+            if (ctx->clipboard_text[i] == '\r' ||
+                ctx->clipboard_text[i] == '\n') {
+              ctx->clipboard_text[i] = ' ';
+            }
+          }
+          if (has_selection) {
+            textbox_delete(buf, &len, sel_start, sel_end);
+            ctx->textbox.cursor = sel_start;
+            ctx->textbox.anchor = sel_start;
+            has_selection = 0;
+            res |= TA_RES_CHANGE;
+          }
+          {
+            uint32_t inserted = textbox_paste_text(buf, bufsz, &len,
+              ctx->textbox.cursor, ctx->clipboard_text);
+            if (inserted > 0) {
+              ctx->textbox.cursor += inserted;
+              ctx->textbox.anchor = ctx->textbox.cursor;
+              res |= TA_RES_CHANGE;
+            }
+          }
+        }
+      }
+    }
+
     if (ctx->input_text[0]) {
       uint32_t inserted;
       if (has_selection) {

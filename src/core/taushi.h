@@ -112,10 +112,15 @@ enum {
   TA_KEY_END          = (1 << 9),
   TA_KEY_DELETE       = (1 << 10),
   TA_KEY_ESCAPE       = (1 << 11),
-  TA_KEY_TAB          = (1 << 12)
+  TA_KEY_TAB          = (1 << 12),
+  TA_KEY_SELECT_ALL   = (1 << 13),
+  TA_KEY_COPY         = (1 << 14),
+  TA_KEY_CUT          = (1 << 15),
+  TA_KEY_PASTE        = (1 << 16)
 };
 
 #define TA_INPUT_TEXT_CAPACITY 256
+#define TA_CLIPBOARD_TEXT_CAPACITY 512
 
 
 typedef struct ta_Context ta_Context;
@@ -179,6 +184,17 @@ typedef struct {
   uint8_t dragging;
 } ta_TextBoxState;
 
+/*
+** Host clipboard. set_text receives UTF-8 bytes. get_text must copy at most
+** capacity bytes, NUL-terminate the result, and return the byte length. The
+** core never frees clipboard data.
+*/
+typedef struct {
+  void *user;
+  void (*set_text)(void *user, const char *text, int len);
+  int (*get_text)(void *user, char *out, int capacity);
+} ta_Clipboard;
+
 typedef struct {
   ta_Font font;
   ta_Vec2 size;
@@ -214,6 +230,8 @@ struct ta_Context {
   char number_edit_buf[TA_MAX_FMT];
   ta_Id number_edit;
   ta_TextBoxState textbox;
+  ta_Clipboard clipboard;
+  char clipboard_text[TA_CLIPBOARD_TEXT_CAPACITY];
 
   /* budgeted display storage, carved from the caller's arena */
   ta_GpuCommand *commands;

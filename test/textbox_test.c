@@ -10,6 +10,8 @@
 #define TEXT_RECT ta_rect(10, 40, 120, 20)
 
 static ta_Context *ctx;
+static char clipboard[128];
+static int clipboard_len;
 static int mouse_x;
 static int mouse_y;
 static int mouse_down;
@@ -24,6 +26,27 @@ static int text_width(ta_Font font, const char *text, int len) {
 static int text_height(ta_Font font) {
   (void) font;
   return 16;
+}
+
+static void clipboard_set(void *user, const char *text, int len) {
+  (void) user;
+  if (len < 0) { len = 0; }
+  if (len > (int) sizeof(clipboard) - 1) {
+    len = (int) sizeof(clipboard) - 1;
+  }
+  memcpy(clipboard, text, (size_t) len);
+  clipboard[len] = '\0';
+  clipboard_len = len;
+}
+
+static int clipboard_get(void *user, char *out, int capacity) {
+  int len = clipboard_len;
+  (void) user;
+  if (capacity <= 0) { return 0; }
+  if (len > capacity - 1) { len = capacity - 1; }
+  memcpy(out, clipboard, (size_t) len);
+  out[len] = '\0';
+  return len;
 }
 
 static int frame(char *buf, int bufsz, const char *input, int keys) {
@@ -55,6 +78,8 @@ int main(void) {
   assert(ctx);
   ctx->text_width = text_width;
   ctx->text_height = text_height;
+  ctx->clipboard.set_text = clipboard_set;
+  ctx->clipboard.get_text = clipboard_get;
   ta_set_focus(ctx, TEXTBOX_ID);
 
   strcpy(buf, "hello");
@@ -167,6 +192,34 @@ int main(void) {
   assert(ctx->focus == 0);
   assert(ctx->textbox.id == 0);
 
-  printf("textbox ok: UTF-8 editing, caret, selection, keys\n");
+  /* Clipboard actions use the host callbacks; the core never owns data. */
+  ta_set_focus(ctx, TEXTBOX_ID);
+  strcpy(buf, "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_HOME);
+  ctx->key_down |= TA_KEY_SHIFT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_COPY);
+  assert(strcmp(buf, "abcdef") == 0);
+  assert(strcmp(clipboard, "abc") == 0);
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
+  assert(strcmp(buf, "abcdefabc") == 0);
+
+  frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+  frame(buf, sizeof(buf), NULL, TA_KEY_CUT);
+  assert(strcmp(buf, "") == 0);
+  assert(strcmp(clipboard, "abcdefabc") == 0);
+  frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
+  assert(strcmp(buf, "abcdefabc") == 0);
+
+  clipboard_set(NULL, "x\ny", 3);
+  frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+  frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
+  assert(strcmp(buf, "x y") == 0);
+
+  printf("textbox ok: UTF-8 editing, caret, selection, clipboard, keys\n");
   return 0;
 }
