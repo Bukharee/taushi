@@ -1038,60 +1038,60 @@ int ta_checkbox(ta_Context *context, const char *label, int *state) {
 }
 
 
-static uint32_t textbox_boundary(const char *buf, uint32_t len,
-  uint32_t pos)
+static uint32_t textbox_boundary(const char *buffer, uint32_t length,
+  uint32_t position)
 {
-  uint32_t p = 0;
-  uint32_t last = 0;
-  if (pos > len) { pos = len; }
-  while (p < pos) {
-    last = p;
-    p = (uint32_t) ta_utf8_next_grapheme(buf, len, p);
-    if (p <= last) { return last; }
+  uint32_t offset = 0;
+  uint32_t last_offset = 0;
+  if (position > length) { position = length; }
+  while (offset < position) {
+    last_offset = offset;
+    offset = (uint32_t) ta_utf8_next_grapheme(buffer, length, offset);
+    if (offset <= last_offset) { return last_offset; }
   }
-  return (p == pos) ? pos : last;
+  return (offset == position) ? position : last_offset;
 }
 
 
-static void textbox_delete(char *buf, uint32_t *len, uint32_t start,
+static void textbox_delete(char *buffer, uint32_t *length, uint32_t start,
   uint32_t end)
 {
   if (start > end) {
-    uint32_t swap = start;
+    uint32_t temporary = start;
     start = end;
-    end = swap;
+    end = temporary;
   }
-  if (end > *len) { end = *len; }
+  if (end > *length) { end = *length; }
   if (start >= end) { return; }
-  memmove(buf + start, buf + end, *len - end + 1);
-  *len -= end - start;
+  memmove(buffer + start, buffer + end, *length - end + 1);
+  *length -= end - start;
 }
 
 
-static uint32_t textbox_insert(char *buf, int bufsz, uint32_t *len,
+static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
   uint32_t at, const char *input)
 {
   uint32_t capacity;
-  size_t input_len;
+  size_t input_length;
   size_t offset = 0;
-  size_t add = 0;
-  if (!buf || bufsz <= 0 || !input || !input[0]) { return 0; }
-  if (at > *len) { at = *len; }
-  capacity = (uint32_t) bufsz - 1;
-  if (*len > capacity) { *len = capacity; }
-  input_len = strlen(input);
-  while (offset < input_len) {
-    ta_Utf8Codepoint cp;
-    if (!ta_utf8_decode(input, input_len, offset, &cp)) { break; }
-    if (cp.size > capacity - *len - add) { break; }
-    add += cp.size;
-    offset += cp.size;
+  size_t added_bytes = 0;
+  if (!buffer || buffer_size <= 0 || !input || !input[0]) { return 0; }
+  if (at > *length) { at = *length; }
+  capacity = (uint32_t) buffer_size - 1;
+  if (*length > capacity) { *length = capacity; }
+  input_length = strlen(input);
+  while (offset < input_length) {
+    ta_Utf8Codepoint decoded;
+    if (!ta_utf8_decode(input, input_length, offset, &decoded)) { break; }
+    if (decoded.size > capacity - *length - added_bytes) { break; }
+    added_bytes += decoded.size;
+    offset += decoded.size;
   }
-  if (add == 0) { return 0; }
-  memmove(buf + at + add, buf + at, *len - at + 1);
-  memcpy(buf + at, input, add);
-  *len += (uint32_t) add;
-  return (uint32_t) add;
+  if (added_bytes == 0) { return 0; }
+  memmove(buffer + at + added_bytes, buffer + at, *length - at + 1);
+  memcpy(buffer + at, input, added_bytes);
+  *length += (uint32_t) added_bytes;
+  return (uint32_t) added_bytes;
 }
 
 
@@ -1110,360 +1110,365 @@ static int textbox_selection(const ta_TextBoxState *state,
 }
 
 
-static uint32_t textbox_hit_test(ta_Context *ctx, const char *buf,
-  uint32_t len, int x)
+static uint32_t textbox_hit_test(ta_Context *context, const char *buffer,
+  uint32_t length, int x)
 {
-  uint32_t pos = 0;
+  uint32_t position = 0;
   int width = 0;
-  ta_Font font = ctx->style->font;
-  while (pos < len) {
-    uint32_t next = (uint32_t) ta_utf8_next_grapheme(buf, len, pos);
-    int w;
-    if (next <= pos) { break; }
-    w = ctx->text_width(font, buf + pos, (int) (next - pos));
-    if (x < width + w / 2) { return pos; }
-    width += w;
-    pos = next;
+  ta_Font font = context->style->font;
+  while (position < length) {
+    uint32_t next_position =
+      (uint32_t) ta_utf8_next_grapheme(buffer, length, position);
+    int character_width;
+    if (next_position <= position) { break; }
+    character_width = context->text_width(font, buffer + position,
+      (int) (next_position - position));
+    if (x < width + character_width / 2) { return position; }
+    width += character_width;
+    position = next_position;
   }
-  return pos;
+  return position;
 }
 
 
-static int textbox_copy_selection(ta_Context *ctx, const char *buf,
+static int textbox_copy_selection(ta_Context *context, const char *buffer,
   uint32_t start, uint32_t end)
 {
-  if (!ctx->clipboard.set_text || end <= start) { return 0; }
-  ctx->clipboard.set_text(ctx->clipboard.user, buf + start,
+  if (!context->clipboard.set_text || end <= start) { return 0; }
+  context->clipboard.set_text(context->clipboard.user, buffer + start,
     (int) (end - start));
   return 1;
 }
 
 
-static uint32_t textbox_paste_text(char *buf, int bufsz, uint32_t *len,
+static uint32_t textbox_paste_text(char *buffer, int buffer_size, uint32_t *length,
   uint32_t at, const char *input)
 {
-  return textbox_insert(buf, bufsz, len, at, input);
+  return textbox_insert(buffer, buffer_size, length, at, input);
 }
 
 
-int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
-  int opt)
+int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect,
+  int options)
 {
-  int res = 0;
-  uint32_t len;
-  uint32_t sel_start = 0;
-  uint32_t sel_end = 0;
+  int result = 0;
+  uint32_t length;
+  uint32_t selection_start = 0;
+  uint32_t selection_end = 0;
   int has_selection = 0;
   int shift;
   int interactive;
   ta_Font font;
   int focused;
 
-  if (!buf || bufsz <= 0) { return 0; }
-  len = (uint32_t) strlen(buf);
-  if (len >= (uint32_t) bufsz) { len = (uint32_t) bufsz - 1; }
-  if (ctx->textbox.id == id && ctx->focus != id) {
-    memset(&ctx->textbox, 0, sizeof(ctx->textbox));
+  if (!buffer || buffer_size <= 0) { return 0; }
+  length = (uint32_t) strlen(buffer);
+  if (length >= (uint32_t) buffer_size) { length = (uint32_t) buffer_size - 1; }
+  if (context->textbox.id == id && context->focus != id) {
+    memset(&context->textbox, 0, sizeof(context->textbox));
   }
-  ta_update_control(ctx, id, r, opt | TA_OPT_HOLDFOCUS);
-  focused = (ctx->focus == id);
-  interactive = !(opt & TA_OPT_NOINTERACT);
-  shift = (ctx->key_down & TA_KEY_SHIFT) != 0;
+  ta_update_control(context, id, rect, options | TA_OPT_HOLDFOCUS);
+  focused = (context->focus == id);
+  interactive = !(options & TA_OPT_NOINTERACT);
+  shift = (context->key_down & TA_KEY_SHIFT) != 0;
 
   if (focused) {
-    if (ctx->textbox.id != id) {
-      ctx->textbox.id = id;
-      ctx->textbox.cursor = len;
-      ctx->textbox.anchor = len;
-      ctx->textbox.scroll_x = 0.0f;
-      ctx->textbox.dragging = 0;
+    if (context->textbox.id != id) {
+      context->textbox.id = id;
+      context->textbox.cursor = length;
+      context->textbox.anchor = length;
+      context->textbox.scroll_x = 0.0f;
+      context->textbox.dragging = 0;
     } else {
-      ctx->textbox.cursor = textbox_boundary(buf, len,
-        ctx->textbox.cursor);
-      ctx->textbox.anchor = textbox_boundary(buf, len,
-        ctx->textbox.anchor);
+      context->textbox.cursor = textbox_boundary(buffer, length,
+        context->textbox.cursor);
+      context->textbox.anchor = textbox_boundary(buffer, length,
+        context->textbox.anchor);
     }
   }
 
   if (focused && interactive) {
-    int padding = ctx->style->padding;
-    int inner_w = r.w - padding * 2;
+    int padding = context->style->padding;
+    int inner_width = rect.w - padding * 2;
     int text_x;
     int mouse_over_text;
-    uint32_t pos;
-    if (inner_w < 1) { inner_w = 1; }
-    text_x = r.x + padding - (int) ctx->textbox.scroll_x;
-    mouse_over_text = ta_mouse_over(ctx,
-      ta_rect(r.x + padding, r.y, inner_w, r.h));
+    uint32_t position;
+    if (inner_width < 1) { inner_width = 1; }
+    text_x = rect.x + padding - (int) context->textbox.scroll_x;
+    mouse_over_text = ta_mouse_over(context,
+      ta_rect(rect.x + padding, rect.y, inner_width, rect.h));
 
-    if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
-      pos = textbox_hit_test(ctx, buf, len,
-        ctx->mouse_pos.x - text_x);
-      ctx->textbox.cursor = pos;
-      if (!shift) { ctx->textbox.anchor = pos; }
-      ctx->textbox.dragging = 1;
-    } else if ((ctx->mouse_down & TA_MOUSE_LEFT) &&
-        ctx->textbox.dragging) {
-      pos = textbox_hit_test(ctx, buf, len,
-        ctx->mouse_pos.x - text_x);
-      ctx->textbox.cursor = pos;
+    if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
+      position = textbox_hit_test(context, buffer, length,
+        context->mouse_pos.x - text_x);
+      context->textbox.cursor = position;
+      if (!shift) { context->textbox.anchor = position; }
+      context->textbox.dragging = 1;
+    } else if ((context->mouse_down & TA_MOUSE_LEFT) &&
+        context->textbox.dragging) {
+      position = textbox_hit_test(context, buffer, length,
+        context->mouse_pos.x - text_x);
+      context->textbox.cursor = position;
     }
-    if (!(ctx->mouse_down & TA_MOUSE_LEFT)) {
-      ctx->textbox.dragging = 0;
+    if (!(context->mouse_down & TA_MOUSE_LEFT)) {
+      context->textbox.dragging = 0;
     }
 
-    has_selection = textbox_selection(&ctx->textbox, &sel_start, &sel_end);
+    has_selection = textbox_selection(&context->textbox, &selection_start, &selection_end);
 
-    if (ctx->key_pressed & TA_KEY_SELECT_ALL) {
-      ctx->textbox.anchor = 0;
-      ctx->textbox.cursor = len;
-      has_selection = textbox_selection(&ctx->textbox, &sel_start, &sel_end);
+    if (context->key_pressed & TA_KEY_SELECT_ALL) {
+      context->textbox.anchor = 0;
+      context->textbox.cursor = length;
+      has_selection = textbox_selection(&context->textbox, &selection_start, &selection_end);
     }
-    if (ctx->key_pressed & TA_KEY_COPY) {
+    if (context->key_pressed & TA_KEY_COPY) {
       if (has_selection) {
-        textbox_copy_selection(ctx, buf, sel_start, sel_end);
+        textbox_copy_selection(context, buffer, selection_start, selection_end);
       }
     }
-    if (ctx->key_pressed & TA_KEY_CUT) {
+    if (context->key_pressed & TA_KEY_CUT) {
       if (has_selection) {
-        textbox_copy_selection(ctx, buf, sel_start, sel_end);
-        textbox_delete(buf, &len, sel_start, sel_end);
-        ctx->textbox.cursor = sel_start;
-        ctx->textbox.anchor = sel_start;
+        textbox_copy_selection(context, buffer, selection_start, selection_end);
+        textbox_delete(buffer, &length, selection_start, selection_end);
+        context->textbox.cursor = selection_start;
+        context->textbox.anchor = selection_start;
         has_selection = 0;
-        res |= TA_RES_CHANGE;
+        result |= TA_RES_CHANGE;
       }
     }
-    if (ctx->key_pressed & TA_KEY_PASTE) {
+    if (context->key_pressed & TA_KEY_PASTE) {
       int pasted = 0;
-      if (ctx->clipboard.get_text) {
-        pasted = ctx->clipboard.get_text(ctx->clipboard.user,
-          ctx->clipboard_text, (int) sizeof(ctx->clipboard_text));
+      if (context->clipboard.get_text) {
+        pasted = context->clipboard.get_text(context->clipboard.user,
+          context->clipboard_text, (int) sizeof(context->clipboard_text));
         if (pasted < 0) { pasted = 0; }
-        if (pasted >= (int) sizeof(ctx->clipboard_text)) {
-          pasted = (int) sizeof(ctx->clipboard_text) - 1;
+        if (pasted >= (int) sizeof(context->clipboard_text)) {
+          pasted = (int) sizeof(context->clipboard_text) - 1;
         }
-        ctx->clipboard_text[pasted] = '\0';
+        context->clipboard_text[pasted] = '\0';
         if (pasted > 0) {
-          int i;
-          for (i = 0; i < pasted; i++) {
-            if (ctx->clipboard_text[i] == '\r' ||
-                ctx->clipboard_text[i] == '\n') {
-              ctx->clipboard_text[i] = ' ';
+          int character_index;
+          for (character_index = 0; character_index < pasted;
+              character_index++) {
+            if (context->clipboard_text[character_index] == '\r' ||
+                context->clipboard_text[character_index] == '\n') {
+              context->clipboard_text[character_index] = ' ';
             }
           }
           if (has_selection) {
-            textbox_delete(buf, &len, sel_start, sel_end);
-            ctx->textbox.cursor = sel_start;
-            ctx->textbox.anchor = sel_start;
+            textbox_delete(buffer, &length, selection_start, selection_end);
+            context->textbox.cursor = selection_start;
+            context->textbox.anchor = selection_start;
             has_selection = 0;
-            res |= TA_RES_CHANGE;
+            result |= TA_RES_CHANGE;
           }
           {
-            uint32_t inserted = textbox_paste_text(buf, bufsz, &len,
-              ctx->textbox.cursor, ctx->clipboard_text);
+            uint32_t inserted = textbox_paste_text(buffer, buffer_size, &length,
+              context->textbox.cursor, context->clipboard_text);
             if (inserted > 0) {
-              ctx->textbox.cursor += inserted;
-              ctx->textbox.anchor = ctx->textbox.cursor;
-              res |= TA_RES_CHANGE;
+              context->textbox.cursor += inserted;
+              context->textbox.anchor = context->textbox.cursor;
+              result |= TA_RES_CHANGE;
             }
           }
         }
       }
     }
 
-    if (ctx->input_text[0]) {
+    if (context->input_text[0]) {
       uint32_t inserted;
       if (has_selection) {
-        textbox_delete(buf, &len, sel_start, sel_end);
-        ctx->textbox.cursor = sel_start;
-        ctx->textbox.anchor = sel_start;
-        res |= TA_RES_CHANGE;
+        textbox_delete(buffer, &length, selection_start, selection_end);
+        context->textbox.cursor = selection_start;
+        context->textbox.anchor = selection_start;
+        result |= TA_RES_CHANGE;
         has_selection = 0;
       }
-      inserted = textbox_insert(buf, bufsz, &len, ctx->textbox.cursor,
-        ctx->input_text);
+      inserted = textbox_insert(buffer, buffer_size, &length, context->textbox.cursor,
+        context->input_text);
       if (inserted > 0) {
-        ctx->textbox.cursor += inserted;
-        ctx->textbox.anchor = ctx->textbox.cursor;
-        res |= TA_RES_CHANGE;
+        context->textbox.cursor += inserted;
+        context->textbox.anchor = context->textbox.cursor;
+        result |= TA_RES_CHANGE;
       }
     }
 
-    if (ctx->key_pressed & TA_KEY_LEFT) {
-      ctx->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buf, len,
-        ctx->textbox.cursor);
-      if (!shift) { ctx->textbox.anchor = ctx->textbox.cursor; }
+    if (context->key_pressed & TA_KEY_LEFT) {
+      context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+        context->textbox.cursor);
+      if (!shift) { context->textbox.anchor = context->textbox.cursor; }
     }
-    if (ctx->key_pressed & TA_KEY_RIGHT) {
-      ctx->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buf, len,
-        ctx->textbox.cursor);
-      if (!shift) { ctx->textbox.anchor = ctx->textbox.cursor; }
+    if (context->key_pressed & TA_KEY_RIGHT) {
+      context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer, length,
+        context->textbox.cursor);
+      if (!shift) { context->textbox.anchor = context->textbox.cursor; }
     }
-    if (ctx->key_pressed & TA_KEY_HOME) {
-      ctx->textbox.cursor = 0;
-      if (!shift) { ctx->textbox.anchor = 0; }
+    if (context->key_pressed & TA_KEY_HOME) {
+      context->textbox.cursor = 0;
+      if (!shift) { context->textbox.anchor = 0; }
     }
-    if (ctx->key_pressed & TA_KEY_END) {
-      ctx->textbox.cursor = len;
-      if (!shift) { ctx->textbox.anchor = len; }
+    if (context->key_pressed & TA_KEY_END) {
+      context->textbox.cursor = length;
+      if (!shift) { context->textbox.anchor = length; }
     }
-    if (ctx->key_pressed & TA_KEY_BACKSPACE) {
-      if (textbox_selection(&ctx->textbox, &sel_start, &sel_end)) {
-        textbox_delete(buf, &len, sel_start, sel_end);
-        ctx->textbox.cursor = sel_start;
-        ctx->textbox.anchor = sel_start;
-        res |= TA_RES_CHANGE;
-      } else if (ctx->textbox.cursor > 0) {
-        uint32_t start = (uint32_t) ta_utf8_prev_grapheme(buf, len,
-          ctx->textbox.cursor);
-        textbox_delete(buf, &len, start, ctx->textbox.cursor);
-        ctx->textbox.cursor = start;
-        ctx->textbox.anchor = start;
-        res |= TA_RES_CHANGE;
+    if (context->key_pressed & TA_KEY_BACKSPACE) {
+      if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
+        textbox_delete(buffer, &length, selection_start, selection_end);
+        context->textbox.cursor = selection_start;
+        context->textbox.anchor = selection_start;
+        result |= TA_RES_CHANGE;
+      } else if (context->textbox.cursor > 0) {
+        uint32_t start = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+          context->textbox.cursor);
+        textbox_delete(buffer, &length, start, context->textbox.cursor);
+        context->textbox.cursor = start;
+        context->textbox.anchor = start;
+        result |= TA_RES_CHANGE;
       }
     }
-    if (ctx->key_pressed & TA_KEY_DELETE) {
-      if (textbox_selection(&ctx->textbox, &sel_start, &sel_end)) {
-        textbox_delete(buf, &len, sel_start, sel_end);
-        ctx->textbox.cursor = sel_start;
-        ctx->textbox.anchor = sel_start;
-        res |= TA_RES_CHANGE;
-      } else if (ctx->textbox.cursor < len) {
-        uint32_t next = (uint32_t) ta_utf8_next_grapheme(buf, len,
-          ctx->textbox.cursor);
-        textbox_delete(buf, &len, ctx->textbox.cursor, next);
-        ctx->textbox.anchor = ctx->textbox.cursor;
-        res |= TA_RES_CHANGE;
+    if (context->key_pressed & TA_KEY_DELETE) {
+      if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
+        textbox_delete(buffer, &length, selection_start, selection_end);
+        context->textbox.cursor = selection_start;
+        context->textbox.anchor = selection_start;
+        result |= TA_RES_CHANGE;
+      } else if (context->textbox.cursor < length) {
+        uint32_t next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
+          context->textbox.cursor);
+        textbox_delete(buffer, &length, context->textbox.cursor, next_position);
+        context->textbox.anchor = context->textbox.cursor;
+        result |= TA_RES_CHANGE;
       }
     }
-    if (ctx->key_pressed & TA_KEY_ESCAPE) {
-      ta_set_focus(ctx, 0);
-      memset(&ctx->textbox, 0, sizeof(ctx->textbox));
+    if (context->key_pressed & TA_KEY_ESCAPE) {
+      ta_set_focus(context, 0);
+      memset(&context->textbox, 0, sizeof(context->textbox));
       focused = 0;
     }
-    if (ctx->key_pressed & TA_KEY_RETURN) {
-      ta_set_focus(ctx, 0);
-      res |= TA_RES_SUBMIT;
-      memset(&ctx->textbox, 0, sizeof(ctx->textbox));
+    if (context->key_pressed & TA_KEY_RETURN) {
+      ta_set_focus(context, 0);
+      result |= TA_RES_SUBMIT;
+      memset(&context->textbox, 0, sizeof(context->textbox));
       focused = 0;
     }
   }
 
   if (focused) {
-    ta_draw_control_frame(ctx, id, r,
-      ctx->textbox.id ? TA_COLOR_BASEFOCUS : TA_COLOR_BASE, opt);
+    ta_draw_control_frame(context, id, rect,
+      context->textbox.id ? TA_COLOR_BASEFOCUS : TA_COLOR_BASE, options);
   } else {
-    ta_draw_control_frame(ctx, id, r,
-      ctx->hover == id ? TA_COLOR_BASEHOVER : TA_COLOR_BASE, opt);
+    ta_draw_control_frame(context, id, rect,
+      context->hover == id ? TA_COLOR_BASEHOVER : TA_COLOR_BASE, options);
   }
 
   if (focused) {
-    ta_Color color = ctx->style->colors[TA_COLOR_TEXT];
-    ta_Color caret_color = ctx->style->colors[TA_COLOR_CARET];
-    ta_Color selection_color = ctx->style->colors[TA_COLOR_SELECTION];
-    int padding = ctx->style->padding;
-    int inner_w = r.w - padding * 2;
-    int texth;
-    int textw;
+    ta_Color color = context->style->colors[TA_COLOR_TEXT];
+    ta_Color caret_color = context->style->colors[TA_COLOR_CARET];
+    ta_Color selection_color = context->style->colors[TA_COLOR_SELECTION];
+    int padding = context->style->padding;
+    int inner_width = rect.w - padding * 2;
+    int text_height_value;
+    int text_width_value;
     int caret_x;
-    int comp_len;
-    int comp_width;
-    int comp_caret;
+    int composition_length;
+    int composition_width;
+    int composition_caret;
     int visual_width;
     int visual_caret;
     int max_scroll;
-    int textx;
-    int texty;
-    uint32_t comp_cursor;
-    if (inner_w < 1) { inner_w = 1; }
-    font = ctx->style->font;
-    texth = ctx->text_height(font);
-    textw = ctx->text_width(font, buf, (int) len);
-    caret_x = ctx->text_width(font, buf, (int) ctx->textbox.cursor);
-    comp_len = (int) strlen(ctx->composition_text);
-    comp_width = comp_len > 0
-      ? ctx->text_width(font, ctx->composition_text, comp_len) : 0;
-    comp_cursor = textbox_boundary(ctx->composition_text,
-      (uint32_t) comp_len, ctx->composition_cursor);
-    comp_caret = comp_len > 0
-      ? ctx->text_width(font, ctx->composition_text, (int) comp_cursor) : 0;
-    visual_width = textw + comp_width;
-    visual_caret = caret_x + comp_caret;
-    texty = r.y + (r.h - texth) / 2;
-    max_scroll = visual_width > inner_w ? visual_width - inner_w : 0;
-    if (visual_width <= inner_w) {
-      ctx->textbox.scroll_x = 0.0f;
+    int text_x;
+    int text_y;
+    uint32_t composition_offset;
+    if (inner_width < 1) { inner_width = 1; }
+    font = context->style->font;
+    text_height_value = context->text_height(font);
+    text_width_value = context->text_width(font, buffer, (int) length);
+    caret_x = context->text_width(font, buffer, (int) context->textbox.cursor);
+    composition_length = (int) strlen(context->composition_text);
+    composition_width = composition_length > 0
+      ? context->text_width(font, context->composition_text, composition_length) : 0;
+    composition_offset = textbox_boundary(context->composition_text,
+      (uint32_t) composition_length, context->composition_cursor);
+    composition_caret = composition_length > 0
+      ? context->text_width(font, context->composition_text, (int) composition_offset) : 0;
+    visual_width = text_width_value + composition_width;
+    visual_caret = caret_x + composition_caret;
+    text_y = rect.y + (rect.h - text_height_value) / 2;
+    max_scroll = visual_width > inner_width ? visual_width - inner_width : 0;
+    if (visual_width <= inner_width) {
+      context->textbox.scroll_x = 0.0f;
     }
-    if ((float) visual_caret - ctx->textbox.scroll_x >
-        (float) (inner_w - 1)) {
-      ctx->textbox.scroll_x = (float) (visual_caret - inner_w + 1);
+    if ((float) visual_caret - context->textbox.scroll_x >
+        (float) (inner_width - 1)) {
+      context->textbox.scroll_x = (float) (visual_caret - inner_width + 1);
     }
-    if ((float) visual_caret < ctx->textbox.scroll_x) {
-      ctx->textbox.scroll_x = (float) visual_caret;
+    if ((float) visual_caret < context->textbox.scroll_x) {
+      context->textbox.scroll_x = (float) visual_caret;
     }
-    if (ctx->textbox.scroll_x < 0.0f) { ctx->textbox.scroll_x = 0.0f; }
-    if (ctx->textbox.scroll_x > (float) max_scroll) {
-      ctx->textbox.scroll_x = (float) max_scroll;
+    if (context->textbox.scroll_x < 0.0f) { context->textbox.scroll_x = 0.0f; }
+    if (context->textbox.scroll_x > (float) max_scroll) {
+      context->textbox.scroll_x = (float) max_scroll;
     }
-    textx = r.x + padding - (int) ctx->textbox.scroll_x;
-    ta_push_clip_rect(ctx, ta_rect(r.x + padding, r.y, inner_w, r.h));
-    if (textbox_selection(&ctx->textbox, &sel_start, &sel_end)) {
-      int sx0 = ctx->text_width(font, buf, (int) sel_start);
-      int sx1 = ctx->text_width(font, buf, (int) sel_end);
-      if (sx1 > sx0) {
-        ta_draw_rect(ctx, ta_rect(textx + sx0, texty, sx1 - sx0, texth),
+    text_x = rect.x + padding - (int) context->textbox.scroll_x;
+    ta_push_clip_rect(context, ta_rect(rect.x + padding, rect.y, inner_width, rect.h));
+    if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
+      int selection_start_x = context->text_width(font, buffer, (int) selection_start);
+      int selection_end_x = context->text_width(font, buffer, (int) selection_end);
+      if (selection_end_x > selection_start_x) {
+        ta_draw_rect(context, ta_rect(text_x + selection_start_x, text_y, selection_end_x - selection_start_x, text_height_value),
           selection_color);
       }
     }
-    if (comp_len > 0) {
-      if (ctx->textbox.cursor > 0) {
-        ta_draw_text(ctx, font, buf, (int) ctx->textbox.cursor,
-          ta_vec2(textx, texty), color);
+    if (composition_length > 0) {
+      if (context->textbox.cursor > 0) {
+        ta_draw_text(context, font, buffer, (int) context->textbox.cursor,
+          ta_vec2(text_x, text_y), color);
       }
-      ta_draw_text(ctx, font, ctx->composition_text, comp_len,
-        ta_vec2(textx + caret_x, texty), color);
-      if (comp_width > 0) {
-        ta_draw_rect(ctx, ta_rect(textx + caret_x, texty + texth - 1,
-          comp_width, 1), caret_color);
+      ta_draw_text(context, font, context->composition_text, composition_length,
+        ta_vec2(text_x + caret_x, text_y), color);
+      if (composition_width > 0) {
+        ta_draw_rect(context, ta_rect(text_x + caret_x, text_y + text_height_value - 1,
+          composition_width, 1), caret_color);
       }
-      if (ctx->textbox.cursor < len) {
-        ta_draw_text(ctx, font, buf + ctx->textbox.cursor,
-          (int) (len - ctx->textbox.cursor),
-          ta_vec2(textx + caret_x + comp_width, texty), color);
+      if (context->textbox.cursor < length) {
+        ta_draw_text(context, font, buffer + context->textbox.cursor,
+          (int) (length - context->textbox.cursor),
+          ta_vec2(text_x + caret_x + composition_width, text_y), color);
       }
     } else {
-      ta_draw_text(ctx, font, buf, -1, ta_vec2(textx, texty), color);
+      ta_draw_text(context, font, buffer, -1, ta_vec2(text_x, text_y), color);
     }
-    if ((float) visual_caret >= ctx->textbox.scroll_x &&
-        (float) visual_caret <= ctx->textbox.scroll_x + (float) inner_w) {
-      ta_draw_rect(ctx, ta_rect(textx + visual_caret, texty, 1, texth),
+    if ((float) visual_caret >= context->textbox.scroll_x &&
+        (float) visual_caret <= context->textbox.scroll_x + (float) inner_width) {
+      ta_draw_rect(context, ta_rect(text_x + visual_caret, text_y, 1, text_height_value),
         caret_color);
     }
-    ctx->textbox_caret_rect = ta_rect(textx + visual_caret, texty, 1, texth);
-    ta_pop_clip_rect(ctx);
+    context->textbox_caret_rect = ta_rect(text_x + visual_caret, text_y, 1, text_height_value);
+    ta_pop_clip_rect(context);
   } else {
-    ta_draw_control_text(ctx, buf, r, TA_COLOR_TEXT, opt);
+    ta_draw_control_text(context, buffer, rect, TA_COLOR_TEXT, options);
   }
 
-  return res;
+  return result;
 }
 
 
-static int number_textbox(ta_Context *ctx, ta_Real *value, ta_Rect r, ta_Id id) {
-  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->key_down & TA_KEY_SHIFT &&
-      ctx->hover == id
+static int number_textbox(ta_Context *context, ta_Real *value, ta_Rect rect,
+  ta_Id id) {
+  if (context->mouse_pressed == TA_MOUSE_LEFT && context->key_down & TA_KEY_SHIFT &&
+      context->hover == id
   ) {
-    ctx->number_edit = id;
-    snprintf(ctx->number_edit_buf, sizeof(ctx->number_edit_buf),
+    context->number_edit = id;
+    snprintf(context->number_edit_buf, sizeof(context->number_edit_buf),
       TA_REAL_FMT, *value);
   }
-  if (ctx->number_edit == id) {
-    int res = ta_textbox_raw(
-      ctx, ctx->number_edit_buf, sizeof(ctx->number_edit_buf), id, r, 0);
-    if (res & TA_RES_SUBMIT || ctx->focus != id) {
-      *value = strtod(ctx->number_edit_buf, NULL);
-      ctx->number_edit = 0;
+  if (context->number_edit == id) {
+    int result = ta_textbox_raw(
+      context, context->number_edit_buf, sizeof(context->number_edit_buf), id,
+      rect, 0);
+    if (result & TA_RES_SUBMIT || context->focus != id) {
+      *value = strtod(context->number_edit_buf, NULL);
+      context->number_edit = 0;
     } else {
       return 1;
     }
@@ -1472,10 +1477,10 @@ static int number_textbox(ta_Context *ctx, ta_Real *value, ta_Rect r, ta_Id id) 
 }
 
 
-int ta_textbox_ex(ta_Context *ctx, char *buf, int bufsz, int opt) {
-  ta_Id id = ta_get_id(ctx, &buf, sizeof(buf));
-  ta_Rect r = ta_layout_next(ctx);
-  return ta_textbox_raw(ctx, buf, bufsz, id, r, opt);
+int ta_textbox_ex(ta_Context *context, char *buffer, int buffer_size, int options) {
+  ta_Id id = ta_get_id(context, &buffer, sizeof(buffer));
+  ta_Rect rect = ta_layout_next(context);
+  return ta_textbox_raw(context, buffer, buffer_size, id, rect, options);
 }
 
 
