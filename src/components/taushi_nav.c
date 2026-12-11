@@ -64,10 +64,10 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         t->focus_width, t->border_strong);
     }
     if (i == *active) {
-      /* areator's PanelTabs: a small content-width pill using the muted
-      ** raised surface; no outer track, border or shadow. */
+      /* areator PanelTabs: active is bg-muted (dark RGB 38), not an accent
+      ** color. That maps to surface_raised in the editor theme. */
       ta_ui_round_rect(ctx, item, (float) t->radius_xs,
-        t->surface_hover);
+        t->surface_raised);
     }
     ta_ui_label(ctx, ui, ui->fonts.label, item, labels[i],
       i == *active || hover ? t->text : t->text_muted,
