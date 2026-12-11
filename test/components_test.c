@@ -1374,6 +1374,28 @@ static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
   assert(chosen == -1);
   assert(ctx->ui_popup_owner == 0);
   assert(ctx->focus == 501);
+
+  /* Clicking the opener while the menu is open closes it as well. */
+  chosen = -1;
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == 501);
+  ta_input_mousemove(ctx, 20, 314);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 20, 314, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 20, 314, TA_MOUSE_LEFT);
+  assert(res == 0);
+  assert(chosen == -1);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 501);
 }
 
 
@@ -1382,6 +1404,7 @@ static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_Id id = 601;
 
   ta_set_focus(ctx, 0);
+  ctx->hover = 0;
   ta_set_time(ctx, 1.0);
   ta_input_mousemove(ctx, 500, 500);
   begin(ctx);
