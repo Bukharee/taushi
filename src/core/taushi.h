@@ -127,6 +127,46 @@ enum {
 #define TA_INPUT_TEXT_CAPACITY 256
 #define TA_CLIPBOARD_TEXT_CAPACITY 512
 #define TA_COMPOSITION_TEXT_CAPACITY 256
+#define TA_EDIT_EVENT_CAPACITY 128
+
+/*
+** Ordered semantic edit commands. Hosts translate platform key bindings into
+** these commands; the text box applies them in arrival order. Do not encode
+** "Option+Delete" as a Backspace bit plus a modifier guess.
+*/
+typedef enum {
+  TA_EDIT_INSERT_TEXT = 1,
+  TA_EDIT_BACKSPACE,
+  TA_EDIT_DELETE,
+  TA_EDIT_DELETE_WORD_BACKWARD,
+  TA_EDIT_DELETE_WORD_FORWARD,
+  TA_EDIT_DELETE_TO_LINE_START,
+  TA_EDIT_DELETE_TO_LINE_END,
+  TA_EDIT_MOVE_LEFT,
+  TA_EDIT_MOVE_RIGHT,
+  TA_EDIT_MOVE_WORD_LEFT,
+  TA_EDIT_MOVE_WORD_RIGHT,
+  TA_EDIT_MOVE_LINE_START,
+  TA_EDIT_MOVE_LINE_END,
+  TA_EDIT_SELECT_ALL,
+  TA_EDIT_COPY,
+  TA_EDIT_CUT,
+  TA_EDIT_PASTE,
+  TA_EDIT_SUBMIT,
+  TA_EDIT_CANCEL,
+  TA_EDIT_TAB
+} ta_EditCommand;
+
+enum {
+  TA_EDIT_FLAG_SHIFT = 1 << 0
+};
+
+typedef struct {
+  int command;
+  int flags;
+  int text_offset;
+  int text_length;
+} ta_EditEvent;
 
 
 typedef struct ta_Context ta_Context;
@@ -296,6 +336,8 @@ struct ta_Context {
   int mouse_click_count;
   int key_down;
   int key_pressed;
+  ta_EditEvent edit_events[TA_EDIT_EVENT_CAPACITY];
+  int edit_event_count;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
@@ -342,6 +384,9 @@ void ta_input_scroll(ta_Context *context, int x, int y);
 void ta_input_keydown(ta_Context *context, int key);
 void ta_input_keyup(ta_Context *context, int key);
 void ta_input_text(ta_Context *context, const char *text);
+/* Queue one semantic edit command. This is the preferred host entry point:
+** platform key bindings and native selectors should map directly here. */
+void ta_input_edit(ta_Context *context, ta_EditCommand command);
 
 /*
 ** IME marked text. The text is displayed at the textbox caret and does not

@@ -60,6 +60,29 @@ int main(void) {
   assert((ctx->key_pressed & TA_KEY_COPY) != 0);
   assert((ctx->key_down & TA_KEY_COPY) == 0);
 
+  /* Text and semantic commands share one ordered event queue. */
+  ctx->input_text[0] = '\0';
+  ctx->edit_event_count = 0;
+  ta_input_text(ctx, "a");
+  ta_input_edit(ctx, TA_EDIT_BACKSPACE);
+  assert(ctx->edit_event_count == 2);
+  assert(ctx->edit_events[0].command == TA_EDIT_INSERT_TEXT);
+  assert(ctx->edit_events[0].text_offset == 0);
+  assert(ctx->edit_events[0].text_length == 1);
+  assert(ctx->edit_events[1].command == TA_EDIT_BACKSPACE);
+
+  /* Last-resort key-map hosts get the same semantic commands at the
+  ** boundary; the text box never sees an "Alt is down" guess. */
+  ctx->key_down = 0;
+  ctx->edit_event_count = 0;
+  ctx->key_down |= TA_KEY_ALT;
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  assert(ctx->edit_event_count == 1);
+  assert(ctx->edit_events[0].command == TA_EDIT_DELETE_WORD_BACKWARD);
+  ta_input_keyup(ctx, TA_KEY_ALT);
+  ctx->key_down = 0;
+  ctx->edit_event_count = 0;
+
   /* A host may draw controls without opening a container first. */
   ta_input_mousemove(ctx, 4, 4);
   assert(ta_mouse_over(ctx, ta_rect(0, 0, 8, 8)));

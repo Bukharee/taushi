@@ -292,6 +292,7 @@ void ta_end(ta_Context *context) {
 
   /* reset input state */
   context->key_pressed = 0;
+  context->edit_event_count = 0;
   context->input_text[0] = '\0';
   if (context->textbox.id && context->focus != context->textbox.id) {
     memset(&context->textbox, 0, sizeof(context->textbox));
@@ -525,11 +526,98 @@ void ta_input_scroll(ta_Context *context, int x, int y) {
 }
 
 
+static void ta_input_push_edit(ta_Context *context, int command, int flags)
+{
+  ta_EditEvent *event;
+  if (context->edit_event_count >= TA_EDIT_EVENT_CAPACITY) { return; }
+  event = &context->edit_events[context->edit_event_count++];
+  event->command = command;
+  event->flags = flags;
+  event->text_offset = 0;
+  event->text_length = 0;
+}
+
+
+void ta_input_edit(ta_Context *context, ta_EditCommand command) {
+  int flags = 0;
+  if (!context || command <= 0) { return; }
+  if (context->key_down & TA_KEY_SHIFT) { flags |= TA_EDIT_FLAG_SHIFT; }
+  ta_input_push_edit(context, command, flags);
+}
+
+
 void ta_input_keydown(ta_Context *context, int key) {
+  int shift;
+  if (!context) { return; }
   context->key_pressed |= key;
   if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
       TA_KEY_PASTE))) {
     context->key_down |= key;
+  }
+  shift = (context->key_down & TA_KEY_SHIFT) ? TA_EDIT_FLAG_SHIFT : 0;
+
+  if (key & TA_KEY_SELECT_ALL) {
+    ta_input_push_edit(context, TA_EDIT_SELECT_ALL, shift);
+  }
+  if (key & TA_KEY_COPY) {
+    ta_input_push_edit(context, TA_EDIT_COPY, shift);
+  }
+  if (key & TA_KEY_CUT) {
+    ta_input_push_edit(context, TA_EDIT_CUT, shift);
+  }
+  if (key & TA_KEY_PASTE) {
+    ta_input_push_edit(context, TA_EDIT_PASTE, shift);
+  }
+  if (key & TA_KEY_BACKSPACE) {
+    if (context->key_down & TA_KEY_SUPER) {
+      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_START, shift);
+    } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_BACKWARD, shift);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_BACKSPACE, shift);
+    }
+  }
+  if (key & TA_KEY_DELETE) {
+    if (context->key_down & TA_KEY_SUPER) {
+      ta_input_push_edit(context, TA_EDIT_DELETE_TO_LINE_END, shift);
+    } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_DELETE_WORD_FORWARD, shift);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_DELETE, shift);
+    }
+  }
+  if (key & TA_KEY_LEFT) {
+    if (context->key_down & TA_KEY_SUPER) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, shift);
+    } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_LEFT, shift);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_MOVE_LEFT, shift);
+    }
+  }
+  if (key & TA_KEY_RIGHT) {
+    if (context->key_down & TA_KEY_SUPER) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, shift);
+    } else if (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_WORD_RIGHT, shift);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_MOVE_RIGHT, shift);
+    }
+  }
+  if (key & TA_KEY_HOME) {
+    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, shift);
+  }
+  if (key & TA_KEY_END) {
+    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, shift);
+  }
+  if (key & TA_KEY_RETURN) {
+    ta_input_push_edit(context, TA_EDIT_SUBMIT, shift);
+  }
+  if (key & TA_KEY_ESCAPE) {
+    ta_input_push_edit(context, TA_EDIT_CANCEL, shift);
+  }
+  if (key & TA_KEY_TAB) {
+    ta_input_push_edit(context, TA_EDIT_TAB, shift);
   }
 }
 
@@ -563,6 +651,27 @@ void ta_input_text(ta_Context *context, const char *text) {
   if (added_bytes == 0) { return; }
   memcpy(context->input_text + current, text, added_bytes);
   context->input_text[current + added_bytes] = '\0';
+
+  /* Consecutive text from one frame coalesces into one ordered event. A
+  ** command between text calls keeps them separate, so insert/delete order is
+  ** preserved instead of silently moving all typing to the start of a frame. */
+  if (context->edit_event_count > 0) {
+    ta_EditEvent *last =
+      &context->edit_events[context->edit_event_count - 1];
+    if (last->command == TA_EDIT_INSERT_TEXT &&
+        last->text_offset + last->text_length == (int) current) {
+      last->text_length += (int) added_bytes;
+      return;
+    }
+  }
+  if (context->edit_event_count < TA_EDIT_EVENT_CAPACITY) {
+    ta_EditEvent *event =
+      &context->edit_events[context->edit_event_count++];
+    event->command = TA_EDIT_INSERT_TEXT;
+    event->flags = 0;
+    event->text_offset = (int) current;
+    event->text_length = (int) added_bytes;
+  }
 }
 
 
@@ -1344,6 +1453,116 @@ static uint32_t textbox_paste_text(char *buffer, int buffer_size,
 }
 
 
+static int textbox_delete_current_selection(ta_Context *context,
+  char *buffer, uint32_t *length)
+{
+  uint32_t start;
+  uint32_t end;
+  if (!textbox_selection(&context->textbox, &start, &end)) { return 0; }
+  textbox_delete(buffer, length, start, end);
+  context->textbox.cursor = start;
+  context->textbox.anchor = start;
+  return 1;
+}
+
+
+static void textbox_move_cursor(ta_Context *context, const char *buffer,
+  uint32_t length, int command, int extend)
+{
+  uint32_t selection_start;
+  uint32_t selection_end;
+  uint32_t cursor = context->textbox.cursor;
+  int has_selection = textbox_selection(&context->textbox, &selection_start,
+    &selection_end);
+  int moving_left = command == TA_EDIT_MOVE_LEFT ||
+    command == TA_EDIT_MOVE_WORD_LEFT || command == TA_EDIT_MOVE_LINE_START;
+  int moving_right = command == TA_EDIT_MOVE_RIGHT ||
+    command == TA_EDIT_MOVE_WORD_RIGHT || command == TA_EDIT_MOVE_LINE_END;
+
+  if (!extend && has_selection && command != TA_EDIT_MOVE_LINE_START &&
+      command != TA_EDIT_MOVE_LINE_END) {
+    if (moving_left) { cursor = selection_start; }
+    else if (moving_right) { cursor = selection_end; }
+    context->textbox.cursor = cursor;
+    context->textbox.anchor = cursor;
+    return;
+  }
+
+  switch (command) {
+    case TA_EDIT_MOVE_LEFT:
+      cursor = (uint32_t) ta_utf8_prev_grapheme(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_RIGHT:
+      cursor = (uint32_t) ta_utf8_next_grapheme(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_WORD_LEFT:
+      cursor = textbox_prev_word(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_WORD_RIGHT:
+      cursor = textbox_next_word(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_LINE_START:
+      cursor = 0;
+      break;
+    case TA_EDIT_MOVE_LINE_END:
+      cursor = length;
+      break;
+    default:
+      break;
+  }
+  context->textbox.cursor = cursor;
+  if (!extend) { context->textbox.anchor = cursor; }
+}
+
+
+static int textbox_delete_command(ta_Context *context, char *buffer,
+  uint32_t *length, int command)
+{
+  uint32_t start;
+  uint32_t end;
+  uint32_t cursor = context->textbox.cursor;
+  if (textbox_delete_current_selection(context, buffer, length)) {
+    return 1;
+  }
+  if (command == TA_EDIT_BACKSPACE ||
+      command == TA_EDIT_DELETE_WORD_BACKWARD ||
+      command == TA_EDIT_DELETE_TO_LINE_START) {
+    if (cursor == 0) { return 0; }
+    if (command == TA_EDIT_BACKSPACE) {
+      start = (uint32_t) ta_utf8_prev_grapheme(buffer, *length, cursor);
+    } else if (command == TA_EDIT_DELETE_WORD_BACKWARD) {
+      start = textbox_prev_word(buffer, *length, cursor);
+    } else {
+      start = 0;
+    }
+    end = cursor;
+  } else {
+    ta_Utf8Codepoint decoded;
+    if (cursor >= *length) { return 0; }
+    start = cursor;
+    if (command == TA_EDIT_DELETE) {
+      end = (uint32_t) ta_utf8_next_grapheme(buffer, *length, cursor);
+    } else if (command == TA_EDIT_DELETE_WORD_FORWARD) {
+      end = textbox_next_word(buffer, *length, cursor);
+      /* Forward word deletion takes the separating whitespace with it;
+      ** backward deletion leaves the space before the caret alone. */
+      while (end < *length &&
+          ta_utf8_decode(buffer, *length, end, &decoded) &&
+          ta_utf8_is_whitespace(decoded.codepoint)) {
+        end = (uint32_t) ta_utf8_next_grapheme(buffer, *length, end);
+      }
+    } else {
+      end = *length;
+    }
+  }
+  if (start == end) { return 0; }
+  textbox_delete(buffer, length, start, end);
+  context->textbox.cursor = start;
+  context->textbox.anchor = start;
+  return 1;
+}
+
+
 int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect,
   int options)
 {
@@ -1351,10 +1570,6 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   uint32_t length;
   uint32_t selection_start = 0;
   uint32_t selection_end = 0;
-  int has_selection = 0;
-  int shift;
-  int word_modifier;
-  int line_modifier;
   int interactive;
   int numeric;
   ta_Font font;
@@ -1370,11 +1585,6 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   focused = (context->focus == id);
   interactive = !(options & TA_OPT_NOINTERACT);
   numeric = (options & TA_OPT_NUMERIC) != 0;
-  shift = (context->key_down & TA_KEY_SHIFT) != 0;
-  /* macOS uses Option for word motion and Command for line ends. Windows and
-  ** Linux use Control for words and Home/End for line ends. */
-  word_modifier = (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) != 0;
-  line_modifier = (context->key_down & TA_KEY_SUPER) != 0;
 
   if (focused) {
     if (context->textbox.id != id) {
@@ -1420,7 +1630,9 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
         context->textbox.dragging = 0;
       } else {
         context->textbox.cursor = position;
-        if (!shift) { context->textbox.anchor = position; }
+        if (!(context->key_down & TA_KEY_SHIFT)) {
+          context->textbox.anchor = position;
+        }
         context->textbox.dragging = 1;
       }
     } else if ((context->mouse_down & TA_MOUSE_LEFT) &&
@@ -1433,213 +1645,141 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
       context->textbox.dragging = 0;
     }
 
-    has_selection = textbox_selection(&context->textbox, &selection_start, &selection_end);
-
-    if (context->key_pressed & TA_KEY_SELECT_ALL) {
-      context->textbox.anchor = 0;
-      context->textbox.cursor = length;
-      has_selection = textbox_selection(&context->textbox, &selection_start, &selection_end);
-    }
-    if (context->key_pressed & TA_KEY_COPY) {
-      if (has_selection) {
-        textbox_copy_selection(context, buffer, selection_start, selection_end);
-      }
-    }
-    if (context->key_pressed & TA_KEY_CUT) {
-      if (has_selection) {
-        textbox_copy_selection(context, buffer, selection_start, selection_end);
-        textbox_delete(buffer, &length, selection_start, selection_end);
-        context->textbox.cursor = selection_start;
-        context->textbox.anchor = selection_start;
-        has_selection = 0;
-        result |= TA_RES_CHANGE;
-      }
-    }
-    if (context->key_pressed & TA_KEY_PASTE) {
-      int pasted = 0;
-      if (context->clipboard.get_text) {
-        pasted = context->clipboard.get_text(context->clipboard.user,
-          context->clipboard_text, (int) sizeof(context->clipboard_text));
-        if (pasted < 0) { pasted = 0; }
-        if (pasted >= (int) sizeof(context->clipboard_text)) {
-          pasted = (int) sizeof(context->clipboard_text) - 1;
-        }
-        context->clipboard_text[pasted] = '\0';
-        if (pasted > 0) {
-          int character_index;
-          for (character_index = 0; character_index < pasted;
-              character_index++) {
-            if (context->clipboard_text[character_index] == '\r' ||
-                context->clipboard_text[character_index] == '\n') {
-              context->clipboard_text[character_index] = ' ';
+    /* Edit commands are consumed in arrival order. This is the only place
+    ** that applies keyboard editing, so text and commands cannot overtake each
+    ** other and auto-repeat is not collapsed by the key bitmask. */
+    {
+      int event_index;
+      for (event_index = 0; event_index < context->edit_event_count && focused;
+          event_index++) {
+        ta_EditEvent *event = &context->edit_events[event_index];
+        int event_shift = (event->flags & TA_EDIT_FLAG_SHIFT) != 0;
+        int event_has_selection = textbox_selection(&context->textbox,
+          &selection_start, &selection_end);
+        switch (event->command) {
+          case TA_EDIT_INSERT_TEXT: {
+            char input[TA_INPUT_TEXT_CAPACITY];
+            int input_length = event->text_length;
+            uint32_t inserted;
+            if (input_length <= 0) { break; }
+            if (input_length > (int) sizeof(input) - 1) {
+              input_length = (int) sizeof(input) - 1;
             }
-          }
-          if (has_selection) {
-            textbox_delete(buffer, &length, selection_start, selection_end);
-            context->textbox.cursor = selection_start;
-            context->textbox.anchor = selection_start;
-            has_selection = 0;
-            result |= TA_RES_CHANGE;
-          }
-          {
-            uint32_t inserted = textbox_paste_text(buffer, buffer_size, &length,
-              context->textbox.cursor, context->clipboard_text, numeric);
+            if (event->text_offset < 0 ||
+                event->text_offset >
+                  (int) sizeof(context->input_text) - input_length) {
+              break;
+            }
+            memcpy(input, context->input_text + event->text_offset,
+              (size_t) input_length);
+            input[input_length] = '\0';
+            if (event_has_selection) {
+              textbox_delete_current_selection(context, buffer, &length);
+              result |= TA_RES_CHANGE;
+            }
+            inserted = textbox_insert_input(buffer, buffer_size, &length,
+              context->textbox.cursor, input, numeric);
             if (inserted > 0) {
               context->textbox.cursor += inserted;
               context->textbox.anchor = context->textbox.cursor;
               result |= TA_RES_CHANGE;
             }
+            break;
           }
-        }
-      }
-    }
-
-    if (context->input_text[0]) {
-      uint32_t inserted;
-      if (has_selection) {
-        textbox_delete(buffer, &length, selection_start, selection_end);
-        context->textbox.cursor = selection_start;
-        context->textbox.anchor = selection_start;
-        result |= TA_RES_CHANGE;
-        has_selection = 0;
-      }
-      inserted = textbox_insert_input(buffer, buffer_size, &length,
-        context->textbox.cursor, context->input_text, numeric);
-      if (inserted > 0) {
-        context->textbox.cursor += inserted;
-        context->textbox.anchor = context->textbox.cursor;
-        result |= TA_RES_CHANGE;
-      }
-    }
-
-    if (context->key_pressed & TA_KEY_LEFT) {
-      if (shift) {
-        if (line_modifier) {
-          context->textbox.cursor = 0;
-        } else if (word_modifier) {
-          context->textbox.cursor = textbox_prev_word(buffer, length,
-            context->textbox.cursor);
-        } else {
-          context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer,
-            length, context->textbox.cursor);
-        }
-      } else if (textbox_selection(&context->textbox, &selection_start,
-          &selection_end)) {
-        context->textbox.cursor = selection_start;
-        context->textbox.anchor = selection_start;
-      } else {
-        if (line_modifier) {
-          context->textbox.cursor = 0;
-        } else if (word_modifier) {
-          context->textbox.cursor = textbox_prev_word(buffer, length,
-            context->textbox.cursor);
-        } else {
-          context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer,
-            length, context->textbox.cursor);
-        }
-        context->textbox.anchor = context->textbox.cursor;
-      }
-    }
-    if (context->key_pressed & TA_KEY_RIGHT) {
-      if (shift) {
-        if (line_modifier) {
-          context->textbox.cursor = length;
-        } else if (word_modifier) {
-          context->textbox.cursor = textbox_next_word(buffer, length,
-            context->textbox.cursor);
-        } else {
-          context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer,
-            length, context->textbox.cursor);
-        }
-      } else if (textbox_selection(&context->textbox, &selection_start,
-          &selection_end)) {
-        context->textbox.cursor = selection_end;
-        context->textbox.anchor = selection_end;
-      } else {
-        if (line_modifier) {
-          context->textbox.cursor = length;
-        } else if (word_modifier) {
-          context->textbox.cursor = textbox_next_word(buffer, length,
-            context->textbox.cursor);
-        } else {
-          context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer,
-            length, context->textbox.cursor);
-        }
-        context->textbox.anchor = context->textbox.cursor;
-      }
-    }
-    if (context->key_pressed & TA_KEY_HOME) {
-      context->textbox.cursor = 0;
-      if (!shift) { context->textbox.anchor = 0; }
-    }
-    if (context->key_pressed & TA_KEY_END) {
-      context->textbox.cursor = length;
-      if (!shift) { context->textbox.anchor = length; }
-    }
-    if (context->key_pressed & TA_KEY_BACKSPACE) {
-      if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
-        textbox_delete(buffer, &length, selection_start, selection_end);
-        context->textbox.cursor = selection_start;
-        context->textbox.anchor = selection_start;
-        result |= TA_RES_CHANGE;
-      } else if (context->textbox.cursor > 0) {
-        uint32_t start;
-        if (line_modifier) {
-          start = 0;
-        } else if (word_modifier) {
-          start = textbox_prev_word(buffer, length, context->textbox.cursor);
-        } else {
-          start = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
-            context->textbox.cursor);
-        }
-        textbox_delete(buffer, &length, start, context->textbox.cursor);
-        context->textbox.cursor = start;
-        context->textbox.anchor = start;
-        result |= TA_RES_CHANGE;
-      }
-    }
-    if (context->key_pressed & TA_KEY_DELETE) {
-      if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
-        textbox_delete(buffer, &length, selection_start, selection_end);
-        context->textbox.cursor = selection_start;
-        context->textbox.anchor = selection_start;
-        result |= TA_RES_CHANGE;
-      } else if (context->textbox.cursor < length) {
-        uint32_t next_position;
-        if (line_modifier) {
-          next_position = length;
-        } else if (word_modifier) {
-          ta_Utf8Codepoint decoded;
-          next_position = textbox_next_word(buffer, length,
-            context->textbox.cursor);
-          /* Forward word deletion takes the separating whitespace with it;
-          ** backward deletion leaves the space before the caret alone. */
-          while (next_position < length &&
-              ta_utf8_decode(buffer, length, next_position, &decoded) &&
-              ta_utf8_is_whitespace(decoded.codepoint)) {
-            next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
-              next_position);
+          case TA_EDIT_BACKSPACE:
+          case TA_EDIT_DELETE:
+          case TA_EDIT_DELETE_WORD_BACKWARD:
+          case TA_EDIT_DELETE_WORD_FORWARD:
+          case TA_EDIT_DELETE_TO_LINE_START:
+          case TA_EDIT_DELETE_TO_LINE_END:
+            if (textbox_delete_command(context, buffer, &length,
+                event->command)) {
+              result |= TA_RES_CHANGE;
+            }
+            break;
+          case TA_EDIT_MOVE_LEFT:
+          case TA_EDIT_MOVE_RIGHT:
+          case TA_EDIT_MOVE_WORD_LEFT:
+          case TA_EDIT_MOVE_WORD_RIGHT:
+          case TA_EDIT_MOVE_LINE_START:
+          case TA_EDIT_MOVE_LINE_END:
+            textbox_move_cursor(context, buffer, length, event->command,
+              event_shift);
+            break;
+          case TA_EDIT_SELECT_ALL:
+            context->textbox.anchor = 0;
+            context->textbox.cursor = length;
+            break;
+          case TA_EDIT_COPY:
+            if (event_has_selection) {
+              textbox_copy_selection(context, buffer, selection_start,
+                selection_end);
+            }
+            break;
+          case TA_EDIT_CUT:
+            if (event_has_selection) {
+              textbox_copy_selection(context, buffer, selection_start,
+                selection_end);
+              textbox_delete_current_selection(context, buffer, &length);
+              result |= TA_RES_CHANGE;
+            }
+            break;
+          case TA_EDIT_PASTE: {
+            int pasted = 0;
+            if (!context->clipboard.get_text) { break; }
+            pasted = context->clipboard.get_text(context->clipboard.user,
+              context->clipboard_text, (int) sizeof(context->clipboard_text));
+            if (pasted < 0) { pasted = 0; }
+            if (pasted >= (int) sizeof(context->clipboard_text)) {
+              pasted = (int) sizeof(context->clipboard_text) - 1;
+            }
+            context->clipboard_text[pasted] = '\0';
+            if (pasted <= 0) { break; }
+            {
+              int character_index;
+              for (character_index = 0; character_index < pasted;
+                  character_index++) {
+                if (context->clipboard_text[character_index] == '\r' ||
+                    context->clipboard_text[character_index] == '\n') {
+                  context->clipboard_text[character_index] = ' ';
+                }
+              }
+            }
+            if (event_has_selection) {
+              textbox_delete_current_selection(context, buffer, &length);
+              result |= TA_RES_CHANGE;
+            }
+            {
+              uint32_t inserted = textbox_paste_text(buffer, buffer_size,
+                &length, context->textbox.cursor, context->clipboard_text,
+                numeric);
+              if (inserted > 0) {
+                context->textbox.cursor += inserted;
+                context->textbox.anchor = context->textbox.cursor;
+                result |= TA_RES_CHANGE;
+              }
+            }
+            break;
           }
-        } else {
-          next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
-            context->textbox.cursor);
+          case TA_EDIT_SUBMIT:
+            ta_set_focus(context, 0);
+            result |= TA_RES_SUBMIT;
+            memset(&context->textbox, 0, sizeof(context->textbox));
+            focused = 0;
+            break;
+          case TA_EDIT_CANCEL:
+            ta_set_focus(context, 0);
+            memset(&context->textbox, 0, sizeof(context->textbox));
+            focused = 0;
+            break;
+          case TA_EDIT_TAB:
+            /* Focus traversal is the next control-system task. Until then a
+            ** single-line field consumes Tab instead of inserting it. */
+            break;
+          default:
+            break;
         }
-        textbox_delete(buffer, &length, context->textbox.cursor,
-          next_position);
-        context->textbox.anchor = context->textbox.cursor;
-        result |= TA_RES_CHANGE;
       }
-    }
-    if (context->key_pressed & TA_KEY_ESCAPE) {
-      ta_set_focus(context, 0);
-      memset(&context->textbox, 0, sizeof(context->textbox));
-      focused = 0;
-    }
-    if (context->key_pressed & TA_KEY_RETURN) {
-      ta_set_focus(context, 0);
-      result |= TA_RES_SUBMIT;
-      memset(&context->textbox, 0, sizeof(context->textbox));
-      focused = 0;
     }
   }
 

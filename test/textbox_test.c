@@ -60,7 +60,7 @@ static int frame_options(char *buf, int bufsz, const char *input, int keys,
   ctx->mouse_click_count = mouse_click_count;
   ta_begin(ctx);
   if (input) { ta_input_text(ctx, input); }
-  ctx->key_pressed |= keys;
+  if (keys) { ta_input_keydown(ctx, keys); }
   res = 0;
   if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 120))) {
     res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, options);
@@ -287,6 +287,38 @@ int main(void) {
   frame(buf, sizeof(buf), NULL, TA_KEY_DELETE);
   ctx->key_down &= ~TA_KEY_SUPER;
   assert(strcmp(buf, "") == 0);
+
+  /* Ordered edit queue: repeats and text/command order survive one frame. */
+  strcpy(buf, "abcd");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "ab") == 0);
+
+  strcpy(buf, "ab");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ta_input_text(ctx, "X");
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "ab") == 0);
+
+  strcpy(buf, "ab");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  ta_input_text(ctx, "Z");
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "aZ") == 0);
+
+  /* Native hosts send semantic commands directly, without modifier guesses. */
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ta_input_edit(ctx, TA_EDIT_DELETE_WORD_BACKWARD);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "alpha ") == 0);
+  ta_input_edit(ctx, TA_EDIT_MOVE_WORD_LEFT);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.cursor == 0);
 
   /* Numeric mode keeps a valid editing string and drops stray characters. */
   strcpy(buf, "12");
