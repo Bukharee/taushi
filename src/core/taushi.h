@@ -213,6 +213,7 @@ struct ta_Context {
   int (*text_width)(ta_Font font, const char *str, int len);
   int (*text_height)(ta_Font font);
   void (*draw_frame)(ta_Context *ctx, ta_Rect rect, int colorid);
+  void *draw_frame_user;
   ta_TextService *text;
 
   /* core state */
