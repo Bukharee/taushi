@@ -106,3 +106,14 @@ if [ -n "$HB_CFLAGS" ]; then
 else
   echo "skip: HarfBuzz/FreeType not installed"
 fi
+
+if [ "`uname`" = "Darwin" ]; then
+  "$CC" -fobjc-arc -fmodules -O1 -g -Wall -Wextra -Werror \
+    -I"$DIR/src/core" -I"$DIR/src/text" -I"$DIR/src/text/coretext" \
+    "$DIR/test/coretext_text_test.m" \
+    "$DIR/src/text/coretext/taushi_text_coretext.m" \
+    "$DIR/src/core/taushi_memory.c" \
+    -framework Cocoa -framework CoreText -framework CoreGraphics \
+    -o "$OUT/coretext_text_test"
+  "$OUT/coretext_text_test"
+fi
