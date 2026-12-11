@@ -50,7 +50,6 @@ static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int y;
   int x = rect.x;
   int i;
-  (void) ctx;
   if (height > rect.h) { height = rect.h; }
   y = rect.y + (rect.h - height) / 2;
   for (i = 0; i <= index; i++) {
@@ -59,6 +58,70 @@ static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     x += width + t->gap / 2;
   }
   return ta_rect(x, y, 0, height);
+}
+
+static ta_TabMotionState *tab_motion_get(ta_Context *ctx, const void *key)
+{
+  int i;
+  for (i = 0; i < ctx->tab_motion_count; i++) {
+    if (ctx->tab_motions[i].key == key) { return &ctx->tab_motions[i]; }
+  }
+  if (ctx->tab_motion_count < TA_TAB_MOTION_CAPACITY) {
+    ta_TabMotionState *state = &ctx->tab_motions[ctx->tab_motion_count++];
+    memset(state, 0, sizeof(*state));
+    state->key = key;
+    return state;
+  }
+  return NULL;
+}
+
+static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, const void *key, int active)
+{
+  ta_TabMotionState *state = tab_motion_get(ctx, key);
+  ta_Rect target = tab_item_rect(ctx, ui, rect, labels, active);
+  ta_Rect previous_target;
+  ta_Rect current;
+  double elapsed;
+  float t;
+  if (!state) { return target; }
+  if (state->count != count) {
+    state->count = count;
+    state->to_index = active;
+    state->from_rect = target;
+    state->current_rect = target;
+    state->start_time = ctx->time;
+    state->duration = 0.14;
+    return target;
+  }
+  previous_target = tab_item_rect(ctx, ui, rect, labels, state->to_index);
+  if (ctx->time <= 0.0 || state->duration <= 0.0) {
+    t = 1.0f;
+  } else {
+    elapsed = ctx->time - state->start_time;
+    t = (float) (elapsed / state->duration);
+    if (t < 0.0f) { t = 0.0f; }
+    if (t > 1.0f) { t = 1.0f; }
+    t = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+  }
+  current = ta_rect(
+    state->from_rect.x + (int) ((previous_target.x - state->from_rect.x) * t),
+    state->from_rect.y + (int) ((previous_target.y - state->from_rect.y) * t),
+    state->from_rect.w + (int) ((previous_target.w - state->from_rect.w) * t),
+    state->from_rect.h + (int) ((previous_target.h - state->from_rect.h) * t));
+  if (active != state->to_index) {
+    state->from_rect = current;
+    state->to_index = active;
+    state->start_time = ctx->time;
+    if (ctx->time <= 0.0) {
+      state->from_rect = target;
+      state->current_rect = target;
+      return target;
+    }
+  } else {
+    state->current_rect = (t >= 1.0f) ? previous_target : current;
+  }
+  return state->current_rect;
 }
 
 int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -75,7 +138,6 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   for (i = 0; i < count; i++) {
     ta_Rect item = tab_item_rect(ctx, ui, rect, labels, i);
     ta_Id id = tab_id(ctx, active, labels[i]);
-    int hover;
     ta_update_control(ctx, id, item, i == *active ? TA_OPT_FOCUSABLE : 0);
     if (ta_accessibility_consume_press(ctx, id)) {
       ta_set_focus(ctx, id);
@@ -85,22 +147,29 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
     if (ctx->focus == id) { focus_index = i; }
-    hover = ctx->hover == id;
+    if (i != *active && ctx->hover == id) {
+      ta_ui_round_rect(ctx, item, (float) t->radius_sm, t->tab_hover);
+    }
+  }
+  {
+    ta_Rect pill = tab_motion_update(ctx, ui, rect, labels, count, active,
+      *active);
+    ta_Color shadow = t->shadow;
+    shadow.a = 22;
+    ta_draw_rect(ctx, ta_rect(pill.x + 5, pill.y + pill.h,
+      pill.w - 10, 1), shadow);
+    shadow.a = 12;
+    ta_draw_rect(ctx, ta_rect(pill.x + 7, pill.y + pill.h + 1,
+      pill.w - 14, 1), shadow);
+    ta_ui_round_rect(ctx, pill, (float) t->radius_sm, t->tab_active);
+  }
+  for (i = 0; i < count; i++) {
+    ta_Rect item = tab_item_rect(ctx, ui, rect, labels, i);
+    ta_Id id = tab_id(ctx, active, labels[i]);
+    int hover = ctx->hover == id;
     if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
       ta_ui_focus_outline(ctx, item, (float) t->radius_sm,
         t->focus_width, t->border_strong);
-    }
-    if (i == *active) {
-      ta_Color shadow = t->shadow;
-      shadow.a = 22;
-      ta_ui_round_rect(ctx, item, (float) t->radius_sm, t->tab_active);
-      ta_draw_rect(ctx, ta_rect(item.x + 5, item.y + item.h,
-        item.w - 10, 1), shadow);
-      shadow.a = 12;
-      ta_draw_rect(ctx, ta_rect(item.x + 7, item.y + item.h + 1,
-        item.w - 14, 1), shadow);
-    } else if (hover) {
-      ta_ui_round_rect(ctx, item, (float) t->radius_sm, t->tab_hover);
     }
     ta_ui_label(ctx, ui, tab_font(ui), item, labels[i],
       i == *active || hover ? t->text : t->text_muted,
