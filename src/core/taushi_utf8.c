@@ -215,74 +215,74 @@ static int ta__utf8_is_extender(uint32_t codepoint) {
 
 
 static size_t ta__utf8_consume_extenders(const char *text, size_t length,
-  size_t pos)
+  size_t position)
 {
-  ta_Utf8Codepoint cp;
-  while (pos < length &&
-         ta_utf8_decode(text, length, pos, &cp) &&
-         ta__utf8_is_extender(cp.codepoint)) {
-    pos += cp.size;
+  ta_Utf8Codepoint decoded;
+  while (position < length &&
+         ta_utf8_decode(text, length, position, &decoded) &&
+         ta__utf8_is_extender(decoded.codepoint)) {
+    position += decoded.size;
   }
-  return pos;
+  return position;
 }
 
 
 static size_t ta__utf8_consume_regional_pair(const char *text,
-  size_t length, size_t pos)
+  size_t length, size_t position)
 {
-  ta_Utf8Codepoint cp;
-  if (pos < length &&
-      ta_utf8_decode(text, length, pos, &cp) &&
-      ta__utf8_is_regional_indicator(cp.codepoint)) {
-    return pos + cp.size;
+  ta_Utf8Codepoint decoded;
+  if (position < length &&
+      ta_utf8_decode(text, length, position, &decoded) &&
+      ta__utf8_is_regional_indicator(decoded.codepoint)) {
+    return position + decoded.size;
   }
-  return pos;
+  return position;
 }
 
 
 size_t ta_utf8_next_grapheme(const char *text, size_t length, size_t offset) {
-  ta_Utf8Codepoint cp;
-  size_t pos = offset;
+  ta_Utf8Codepoint decoded;
+  size_t position = offset;
 
   if (!text || offset >= length) { return length; }
-  if (!ta_utf8_decode(text, length, pos, &cp)) {
-    size_t unit = ta__utf8_unit_start(text, length, pos);
-    if (unit < pos &&
-        ta_utf8_decode(text, length, unit, &cp) &&
-        cp.size > pos - unit) {
-      size_t cluster = ta_utf8_prev_grapheme(text, length, pos);
-      if (cluster < pos) {
-        return ta_utf8_next_grapheme(text, length, cluster);
+  if (!ta_utf8_decode(text, length, position, &decoded)) {
+    size_t unit_start = ta__utf8_unit_start(text, length, position);
+    if (unit_start < position &&
+        ta_utf8_decode(text, length, unit_start, &decoded) &&
+        decoded.size > position - unit_start) {
+      size_t cluster_start = ta_utf8_prev_grapheme(text, length, position);
+      if (cluster_start < position) {
+        return ta_utf8_next_grapheme(text, length, cluster_start);
       }
     }
-    return pos + 1u;
+    return position + 1u;
   }
 
-  pos += cp.size;
-  if (ta__utf8_is_regional_indicator(cp.codepoint)) {
-    pos = ta__utf8_consume_regional_pair(text, length, pos);
+  position += decoded.size;
+  if (ta__utf8_is_regional_indicator(decoded.codepoint)) {
+    position = ta__utf8_consume_regional_pair(text, length, position);
   }
-  pos = ta__utf8_consume_extenders(text, length, pos);
+  position = ta__utf8_consume_extenders(text, length, position);
 
-  while (pos < length) {
-    if (!ta_utf8_decode(text, length, pos, &cp) ||
-        cp.codepoint != TA_UTF8_ZWJ) {
+  while (position < length) {
+    if (!ta_utf8_decode(text, length, position, &decoded) ||
+        decoded.codepoint != TA_UTF8_ZWJ) {
       break;
     }
-    pos += cp.size;
-    if (pos >= length) { break; }
+    position += decoded.size;
+    if (position >= length) { break; }
 
-    if (!ta_utf8_decode(text, length, pos, &cp)) {
-      pos += 1u;
+    if (!ta_utf8_decode(text, length, position, &decoded)) {
+      position += 1u;
       break;
     }
-    pos += cp.size;
-    if (ta__utf8_is_regional_indicator(cp.codepoint)) {
-      pos = ta__utf8_consume_regional_pair(text, length, pos);
+    position += decoded.size;
+    if (ta__utf8_is_regional_indicator(decoded.codepoint)) {
+      position = ta__utf8_consume_regional_pair(text, length, position);
     }
-    pos = ta__utf8_consume_extenders(text, length, pos);
+    position = ta__utf8_consume_extenders(text, length, position);
   }
-  return pos;
+  return position;
 }
 
 
