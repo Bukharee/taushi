@@ -288,6 +288,62 @@ static void test_tab_motion(ta_Context *ctx, const ta_Ui *ui) {
   assert(state->current_rect.w == audio_rect.w);
 }
 
+static ta_SliderMotionState *find_slider_motion(ta_Context *ctx,
+  const void *key)
+{
+  int i;
+  for (i = 0; i < ctx->slider_motion_count; i++) {
+    if (ctx->slider_motions[i].key == key) {
+      return &ctx->slider_motions[i];
+    }
+  }
+  return NULL;
+}
+
+static void test_slider_motion(ta_Context *ctx, const ta_Ui *ui) {
+  static float value;
+  ta_Rect rect = ta_rect(0, 160, 200, 28);
+  ta_SliderMotionState *state;
+
+  value = 25.0f;
+  ta_set_time(ctx, 1.0);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  state = find_slider_motion(ctx, &value);
+  assert(state);
+  assert(fabsf(state->current_pct - 0.25f) < 0.001f);
+
+  value = 75.0f;
+  ta_set_time(ctx, 1.0);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  assert(state->to_pct == 0.75f);
+  assert(state->current_pct == 0.25f);
+
+  ta_set_time(ctx, 1.06);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  assert(state->current_pct > 0.25f);
+  assert(state->current_pct < 0.75f);
+
+  ta_set_time(ctx, 1.2);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  assert(fabsf(state->current_pct - 0.75f) < 0.001f);
+
+  /* No host clock: snap to the target instead of freezing. */
+  value = 10.0f;
+  ta_set_time(ctx, 0.0);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  assert(fabsf(state->current_pct - 0.10f) < 0.001f);
+}
+
 static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect section = ta_rect(0, 80, 200, 28);
   ta_Rect check_rect = ta_rect(0, 120, 200, 28);
@@ -1613,6 +1669,7 @@ int main(void) {
   test_focus_traversal(ctx, &ui);
   test_tabs(ctx, &ui);
   test_tab_motion(ctx, &ui);
+  test_slider_motion(ctx, &ui);
   test_section_and_checkbox(ctx, &ui);
   test_slider_and_input(ctx, &ui);
   test_text_input_selection(ctx, &ui, &theme);
