@@ -312,6 +312,8 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
   slider yet.)
 - Value label follows the theme font and precision; it does not overlap the
   track.
+- Click and keyboard value changes ease the filled portion over 120ms. Direct
+  dragging snaps to the pointer so the control never lags behind it.
 - Focus ring is visible while dragging. Disabled slider is inert.
 
 ## Tabs
