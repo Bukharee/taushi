@@ -1025,6 +1025,21 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_keyup(ctx, TA_KEY_PAGE_DOWN);
   assert(fabsf(number - 20.0f) < 0.001f);
 
+  /* Modifiers compose: Shift+Page Up is 100x the configured step. */
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_PAGE_UP);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_PAGE_UP);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(fabsf(number - 70.0f) < 0.001f);
+  assert(strcmp(buffer, "70.00") == 0);
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_PAGE_DOWN);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_PAGE_DOWN);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(fabsf(number - 20.0f) < 0.001f);
+
   ta_input_keydown(ctx, TA_KEY_SHIFT);
   ta_input_keydown(ctx, TA_KEY_UP);
   frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
