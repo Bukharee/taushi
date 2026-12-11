@@ -317,6 +317,203 @@ static void test_slider_and_input(ta_Context *ctx, const ta_Ui *ui) {
   assert(strcmp(buffer, "h") == 0);
 }
 
+static void test_button_keyboard(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 0, 100, 28);
+  ta_UiButtonDesc desc;
+  int res;
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Keyboard";
+  desc.id = 201;
+  desc.variant = TA_UI_BUTTON_DEFAULT;
+
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_focus(ctx, 201);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(res == 0);
+
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(res & TA_RES_ACTIVE);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(res & TA_RES_ACTIVE);
+}
+
+static void test_focus_traversal(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect first_rect = ta_rect(0, 0, 100, 28);
+  ta_Rect second_rect = ta_rect(0, 40, 100, 28);
+  ta_UiButtonDesc first;
+  ta_UiButtonDesc second;
+  memset(&first, 0, sizeof(first));
+  memset(&second, 0, sizeof(second));
+  first.label = "First";
+  first.id = 210;
+  second.label = "Second";
+  second.id = 211;
+
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_focus(ctx, 0);
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, first_rect, &first);
+  ta_ui_button(ctx, ui, second_rect, &second);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  assert(ctx->focus == 210);
+
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, first_rect, &first);
+  ta_ui_button(ctx, ui, second_rect, &second);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  assert(ctx->focus == 211);
+
+  ctx->key_down |= TA_KEY_SHIFT;
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, first_rect, &first);
+  ta_ui_button(ctx, ui, second_rect, &second);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  assert(ctx->focus == 210);
+}
+
+static void test_slider_keyboard(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 160, 200, 28);
+  float value = 50.0f;
+  int res;
+
+  ta_input_mousemove(ctx, 100, 174);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  ta_input_mousedown(ctx, 100, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  value = 50.0f;
+  assert(ctx->focus != 0);
+
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  res = ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(res & TA_RES_CHANGE);
+  assert(value > 50.0f);
+
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_slider(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f, "%", 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(value == 100.0f);
+}
+
+static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect number_rect = ta_rect(0, 240, 200, 28);
+  ta_Rect radio_rect = ta_rect(0, 280, 200, 28);
+  char number_buffer[32] = "";
+  float number = 5.0f;
+  int selected = 0;
+  int res;
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  assert(strcmp(number_buffer, "5.00") == 0);
+
+  ta_input_mousemove(ctx, 40, 254);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 254, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 254, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  assert(ctx->focus == 301);
+
+  ta_input_text(ctx, "12.5");
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  assert(fabsf(number - 12.5f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_UP);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_UP);
+  assert(fabsf(number - 13.0f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_text(ctx, "999");
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  assert(number == 100.0f);
+
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  res = ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res & TA_RES_SUBMIT);
+  assert(strcmp(number_buffer, "100.00") == 0);
+  assert(ctx->focus == 0);
+
+  ta_input_mousemove(ctx, 40, 294);
+  begin(ctx);
+  ta_ui_radio(ctx, ui, radio_rect, "Radio", &selected, 1);
+  end(ctx);
+  assert(selected == 0);
+  ta_input_mousemove(ctx, 40, 294);
+  begin(ctx);
+  ta_ui_radio(ctx, ui, radio_rect, "Radio", &selected, 1);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 294, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_radio(ctx, ui, radio_rect, "Radio", &selected, 1);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 294, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_radio(ctx, ui, radio_rect, "Radio", &selected, 1);
+  end(ctx);
+  assert(selected == 1);
+}
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -356,12 +553,16 @@ int main(void) {
 
   test_theme_tokens(ctx, &ui, &theme);
   test_button_state(ctx, &ui);
+  test_button_keyboard(ctx, &ui);
+  test_focus_traversal(ctx, &ui);
   test_tabs(ctx, &ui);
   test_section_and_checkbox(ctx, &ui);
   test_slider_and_input(ctx, &ui);
+  test_slider_keyboard(ctx, &ui);
+  test_number_and_radio(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
-  printf("components ok: theme, button, tabs, section, checkbox, slider,"
-    " input, icons\n");
+  printf("components ok: theme, button, focus, tabs, section, checkbox,"
+    " slider, number, radio, input, icons\n");
   return 0;
 }
