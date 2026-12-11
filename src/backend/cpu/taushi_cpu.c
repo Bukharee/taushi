@@ -327,9 +327,9 @@ static void replay(ta_CpuBackend *backend, const ta_Frame *frame,
   }
 }
 
-static int cpu_init(ta_Backend *backend, const ta_SurfaceDesc *desc) {
+static int cpu_init(ta_Backend *backend, const ta_SurfaceDesc *description) {
   (void) backend;
-  (void) desc;
+  (void) description;
   return 1;
 }
 
@@ -338,87 +338,95 @@ static void cpu_shutdown(ta_Backend *backend) {
 }
 
 static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
-  ta_CpuBackend *cpu = backend->user;
+  ta_CpuBackend *cpu_backend = backend->user;
   (void) scale;
-  if (!ta_cache_resize(&cpu->cache, width, height)) { return 0; }
-  cpu->width = width;
-  cpu->height = height;
+  if (!ta_cache_resize(&cpu_backend->cache, width, height)) { return 0; }
+  cpu_backend->width = width;
+  cpu_backend->height = height;
   return 1;
 }
 
 static int cpu_create_texture(ta_Backend *backend,
-  const ta_TextureDesc *desc, ta_TextureId *texture)
+  const ta_TextureDesc *description, ta_TextureId *out_texture)
 {
-  ta_CpuBackend *cpu = backend->user;
-  int i;
-  for (i = 0; i < cpu->texture_count; i++) {
-    if (cpu->textures[i].width == 0) { break; }
+  ta_CpuBackend *cpu_backend = backend->user;
+  int texture_index;
+  for (texture_index = 0; texture_index < cpu_backend->texture_count;
+      texture_index++) {
+    if (cpu_backend->textures[texture_index].width == 0) { break; }
   }
-  if (i == cpu->texture_count) {
-    if (i >= TA_CPU_MAX_TEXTURES) { return 0; }
-    cpu->texture_count++;
+  if (texture_index == cpu_backend->texture_count) {
+    if (texture_index >= TA_CPU_MAX_TEXTURES) { return 0; }
+    cpu_backend->texture_count++;
   }
-  cpu->textures[i].width = desc->width;
-  cpu->textures[i].height = desc->height;
-  cpu->textures[i].format = desc->format;
-  cpu->textures[i].pixels = desc->native;
-  *texture = (ta_TextureId) ((cpu->texture_generations[i] << 16) |
-    (uint32_t) (i + 1));
+  cpu_backend->textures[texture_index].width = description->width;
+  cpu_backend->textures[texture_index].height = description->height;
+  cpu_backend->textures[texture_index].format = description->format;
+  cpu_backend->textures[texture_index].pixels = description->native;
+  *out_texture = (ta_TextureId) (
+    (cpu_backend->texture_generations[texture_index] << 16) |
+    (uint32_t) (texture_index + 1));
   return 1;
 }
 
-static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
-  ta_CpuBackend *cpu = backend->user;
+static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture_id) {
+  ta_CpuBackend *cpu_backend = backend->user;
   {
-    uint32_t index = texture & 0xffffu;
-    uint32_t generation = texture >> 16;
-    if (index > 0 && index <= (uint32_t) cpu->texture_count &&
-        cpu->texture_generations[index - 1] == generation) {
-      memset(&cpu->textures[index - 1], 0, sizeof(ta_CpuTexture));
-      cpu->texture_generations[index - 1]++;
+    uint32_t index = texture_id & 0xffffu;
+    uint32_t generation = texture_id >> 16;
+    if (index > 0 && index <= (uint32_t) cpu_backend->texture_count &&
+        cpu_backend->texture_generations[index - 1] == generation) {
+      memset(&cpu_backend->textures[index - 1], 0, sizeof(ta_CpuTexture));
+      cpu_backend->texture_generations[index - 1]++;
     }
   }
 }
 
-static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture,
-  const ta_TextureUpdate *update)
+static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture_id,
+  const ta_TextureUpdate *texture_update)
 {
   (void) backend;
-  (void) texture;
-  (void) update;
+  (void) texture_id;
+  (void) texture_update;
   return 0;
 }
 
-static int is_draw_command(const ta_GpuCommand *cmd) {
-  return cmd->type >= TA_GPU_RECT && cmd->type <= TA_GPU_TRIANGLES;
+static int is_draw_command(const ta_GpuCommand *command) {
+  return command->type >= TA_GPU_RECT && command->type <= TA_GPU_TRIANGLES;
 }
 
 static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   ta_PaintStats *stats)
 {
-  ta_CpuBackend *cpu = backend->user;
-  int cursor = 0;
-  int dirty;
-  ta_Rect rect;
-  uint32_t i;
+  ta_CpuBackend *cpu_backend = backend->user;
+  int dirty_cursor = 0;
+  int dirty_tile_count;
+  ta_Rect dirty_rect;
+  uint32_t command_index;
 
   memset(stats, 0, sizeof(*stats));
-  stats->tiles_total = (uint32_t) (cpu->cache.cols * cpu->cache.rows);
+  stats->tiles_total = (uint32_t) (cpu_backend->cache.cols *
+    cpu_backend->cache.rows);
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
-    ta_cache_invalidate(&cpu->cache);
+    ta_cache_invalidate(&cpu_backend->cache);
   }
-  dirty = ta_cache_update(&cpu->cache, frame);
-  if (dirty == 0) {
+  dirty_tile_count = ta_cache_update(&cpu_backend->cache, frame);
+  if (dirty_tile_count == 0) {
     stats->tiles_skipped = stats->tiles_total;
     return 0;
   }
-  stats->tiles_painted = (uint32_t) dirty;
-  stats->tiles_skipped = stats->tiles_total - (uint32_t) dirty;
-  while (ta_cache_next_dirty(&cpu->cache, &cursor, &rect)) {
-    replay(cpu, frame, rect);
+  stats->tiles_painted = (uint32_t) dirty_tile_count;
+  stats->tiles_skipped =
+    stats->tiles_total - (uint32_t) dirty_tile_count;
+  while (ta_cache_next_dirty(&cpu_backend->cache, &dirty_cursor,
+      &dirty_rect)) {
+    replay(cpu_backend, frame, dirty_rect);
   }
-  for (i = 0; i < frame->command_count; i++) {
-    if (is_draw_command(&frame->commands[i])) { stats->draw_calls++; }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    if (is_draw_command(&frame->commands[command_index])) {
+      stats->draw_calls++;
+    }
   }
   stats->frame_id = frame->frame_id;
   stats->painted = 1;
@@ -431,11 +439,11 @@ static int cpu_present(ta_Backend *backend) {
 }
 
 static void cpu_invalidate(ta_Backend *backend, ta_Rect rect) {
-  ta_CpuBackend *cpu = backend->user;
-  ta_cache_invalidate_rect(&cpu->cache, rect);
+  ta_CpuBackend *cpu_backend = backend->user;
+  ta_cache_invalidate_rect(&cpu_backend->cache, rect);
 }
 
-static ta_BackendVTable cpu_vtable = {
+static ta_BackendVTable cpu_backend_functions = {
   TA_GPU_ABI_VERSION,
   "cpu",
   cpu_init,
@@ -450,27 +458,27 @@ static ta_BackendVTable cpu_vtable = {
 };
 
 
-int ta_cpu_backend_init(ta_CpuBackend *cpu, unsigned *pixels,
+int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity)
 {
-  memset(cpu, 0, sizeof(*cpu));
-  cpu->pixels = pixels;
-  cpu->width = width;
-  cpu->height = height;
-  cpu->tiles = tiles;
-  cpu->tile_capacity = tile_capacity;
-  cpu->tile_size = tile_size > 0 ? tile_size : TA_CACHE_TILE_SIZE;
-  if (!ta_cache_init(&cpu->cache, width, height, cpu->tile_size,
-      tiles, tile_capacity)) {
+  memset(cpu_backend, 0, sizeof(*cpu_backend));
+  cpu_backend->pixels = pixels;
+  cpu_backend->width = width;
+  cpu_backend->height = height;
+  cpu_backend->tiles = tiles;
+  cpu_backend->tile_capacity = tile_capacity;
+  cpu_backend->tile_size = tile_size > 0 ? tile_size : TA_CACHE_TILE_SIZE;
+  if (!ta_cache_init(&cpu_backend->cache, width, height,
+      cpu_backend->tile_size, tiles, tile_capacity)) {
     return 0;
   }
-  cpu->backend.vt = &cpu_vtable;
-  cpu->backend.user = cpu;
+  cpu_backend->backend.vt = &cpu_backend_functions;
+  cpu_backend->backend.user = cpu_backend;
   return 1;
 }
 
 
-ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu) {
-  return &cpu->backend;
+ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu_backend) {
+  return &cpu_backend->backend;
 }

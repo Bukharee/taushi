@@ -41,10 +41,10 @@ typedef struct {
   int texture_count;
 } ta_CpuBackend;
 
-int ta_cpu_backend_init(ta_CpuBackend *cpu, unsigned *pixels,
+int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity);
 
-ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu);
+ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu_backend);
 
 #endif
