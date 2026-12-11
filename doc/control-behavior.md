@@ -412,7 +412,6 @@ Still a gap for menus:
 | Accessibility tree | gap |
 | Native text-field context menu | implemented |
 | Undo/redo | gap |
-| Spellcheck underlines through a host service | implemented |
 
 ## Acceptance tests
 
