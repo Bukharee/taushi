@@ -326,15 +326,48 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
 - The selected option is visually distinct from hover and from the active
   option's focus ring.
 
-Still a gap:
+Still a gap for select:
 
 - nested submenus and keyboard-only menu traversal.
 
+`ta_ui_menu` is implemented as a labelled menu button with a fixed row list.
+Each row carries a caller-owned option value:
+
+- Click, Enter or Space opens the popup. It is a core root, so panels cannot
+  clip it.
+- While open, Up/Down move the active row (wrapping), Home/End jump to the
+  first/last row, Enter commits the active row, and Escape or a click outside
+  closes without committing.
+- The active row is distinct from pointer hover. Moving the pointer over a row
+  makes it active so a following Enter commits the row under the pointer.
+- Committing returns the row's value and restores focus to the opener. Cancel
+  and click-outside also restore focus to the opener.
+- While open, `popup_modal` and `TA_OPT_POPUP_CHILD` block input underneath.
+  Only the popup rows and the opener can interact.
+
+Still a gap for menus:
+
+- type-ahead,
+- nested submenus and a menu-bar traversal model,
+- a separate checked/radio menu-row state,
+- separators and section headings inside menus.
+
 ## Tooltip
 
-- Hover delay before showing; hide on pointer leave or any input.
-- Tooltips never receive focus and never block pointer input.
-- Text is bounded; do not create a tooltip larger than the screen.
+`ta_ui_tooltip` is implemented as a themed, non-interactive overlay:
+
+- The tooltip becomes visible after the pointer rests over its target for the
+  caller's delay in seconds.
+- Time is explicit: hosts and tests call `ta_set_time`; there is no hidden
+  static clock.
+- The overlay is a core root, so it draws above panels and other roots.
+- It uses `TA_OPT_NOINPUT`, so it never becomes the hover root and pointer
+  input passes through to the UI underneath.
+- It never calls `ta_update_control`, so it never takes focus.
+- Pointer leave, a click, a key press/release, scrolling, or an open modal
+  popup hides it and restarts the delay.
+- Tooltip width is bounded; long text clips instead of growing the popup past
+  the configured maximum.
 
 ## Scrollbar
 
@@ -368,7 +401,9 @@ Still a gap:
 | Radio button (click/Space) | implemented |
 | Radio group arrow navigation | implemented |
 | Select/dropdown with modal popup, active option and type-ahead | implemented |
-| Nested menus and keyboard-only menu traversal | gap |
+| Menu: modal popup, arrows/Home/End, Enter commit, Escape/outside cancel | implemented |
+| Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip` |
+| Nested submenus, menu-bar traversal and menu type-ahead | gap |
 | Accessibility tree | gap |
 | Native text-field context menu | implemented |
 | Undo/redo and spellcheck | gap; platform-service work |
@@ -389,6 +424,10 @@ public input API. At minimum:
 - select popups keep the active and committed values separate, wrap with
   Up/Down, jump with Home/End, type ahead, commit on Enter, cancel on Escape
   and restore focus to the opener on an outside click,
+- menu open, keyboard navigation, Enter commit, Escape cancel and click-outside
+  dismiss all keep focus on the opener,
+- tooltip waits for the hover delay, stays non-interactive, and hides on leave
+  or input,
 - every keyboard shortcut has a mouse equivalent (and vice versa) where the
   platform defines one,
 - a normal frame performs zero general-purpose allocations,

@@ -95,19 +95,23 @@ The CPU reference demo and the Metal demo both settle to
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
-  selects and badges. Number fields step with Up/Down, Page Up/Page Down (10x)
-  and an Alt/Option fine step, and can format with a locale decimal separator
-  through `ta_ui_number_input_ex`. Tab order is explicit through
+  selects, menus and badges. Number fields step with Up/Down, Page Up/Page Down
+  (10x) and an Alt/Option fine step, and can format with a locale decimal
+  separator through `ta_ui_number_input_ex`. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
   with arrow-key selection over its caller-laid-out rows.
-  Select popups use core popup roots, so they draw above panel clips and block
-  input underneath while open. An active option is separate from the committed
-  value: Up/Down wrap, Home/End jump, printable input types ahead, Enter
-  commits and Escape cancels. Clicking outside dismisses and restores focus to
-  the opener. Radius, borders, focus rings and shadows are tokens; setting them
-  to zero removes them. A headless test covers widget state, focus order,
-  keyboard control, popup selection and token removal.
+  Select popups and menus use core popup roots, so they draw above panel clips
+  and block input underneath while open. An active select option is separate
+  from the committed value: Up/Down wrap, Home/End jump, printable input types
+  ahead, Enter commits and Escape cancels. Menus track an active row, support
+  Up/Down/Home/End, commit with Enter, cancel with Escape or an outside click,
+  and return focus to the opener. Tooltips use a non-interactive overlay root
+  (`TA_OPT_NOINPUT`) and a caller-provided `ta_set_time` clock: they never take
+  focus or pointer input and hide on leave or input. Radius, borders, focus
+  rings and shadows are tokens; setting them to zero removes them. A headless
+  test covers widget state, focus order, keyboard control, popup selection,
+  menu commit/cancel and tooltip show/hide.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.
@@ -124,7 +128,9 @@ The CPU reference demo and the Metal demo both settle to
   chain and no second CPU command model.
 - `ta_Context` is created from a caller-owned `ta_MemoryArena` with an explicit
   command/glyph/vertex/texture budget. Budget overflow sets `failed` and
-  `ta_failed(ctx)`; it does not abort mid-frame.
+  `ta_failed(ctx)`; it does not abort mid-frame. `ta_set_time` supplies the
+  explicit frame clock used by delayed components; there is no hidden static
+  clock.
 - `ta_MetalConfig` sizes the Metal frame rings; backend textures use fixed slot
   tables with generation-encoded handles. Taushi-owned allocations are counted,
   and `ta_PaintStats.frame_allocs` is exposed for the zero-allocation frame rule.
