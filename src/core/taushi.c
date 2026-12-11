@@ -1189,11 +1189,20 @@ int ta_button_ex(ta_Context *context, const char *label, int icon, int options) 
   ta_Id id = label ? ta_get_id(context, label, strlen(label))
                    : ta_get_id(context, &icon, sizeof(icon));
   ta_Rect rect = ta_layout_next(context);
-  ta_update_control(context, id, rect, options);
-  /* handle click */
-  if (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id) {
-    result |= TA_RES_SUBMIT;
+  int interactive = !(options & TA_OPT_NOINTERACT);
+  int activated = 0;
+  ta_update_control(context, id, rect,
+    options | (interactive ? TA_OPT_FOCUSABLE : 0));
+  /* A click activates only when press and release land on the same control.
+  ** Keyboard activation uses Enter or the Space release. */
+  if (interactive) {
+    activated = ((context->mouse_released & TA_MOUSE_LEFT) &&
+      context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      (context->focus == id &&
+        ((context->key_released & TA_KEY_SPACE) ||
+         (context->key_pressed & TA_KEY_RETURN)));
   }
+  if (activated) { result |= TA_RES_SUBMIT; }
   /* draw */
   ta_draw_control_frame(context, id, rect, TA_COLOR_BUTTON, options);
   if (label) { ta_draw_control_text(context, label, rect, TA_COLOR_TEXT, options); }
@@ -1207,9 +1216,11 @@ int ta_checkbox(ta_Context *context, const char *label, int *state) {
   ta_Id id = ta_get_id(context, &state, sizeof(state));
   ta_Rect rect = ta_layout_next(context);
   ta_Rect box = ta_rect(rect.x, rect.y, rect.h, rect.h);
-  ta_update_control(context, id, rect, 0);
-  /* handle click */
-  if (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id) {
+  ta_update_control(context, id, rect, TA_OPT_FOCUSABLE);
+  /* Toggle on a completed click or Space release, not on mouse down. */
+  if (((context->mouse_released & TA_MOUSE_LEFT) &&
+        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      (context->focus == id && (context->key_released & TA_KEY_SPACE))) {
     result |= TA_RES_CHANGE;
     *state = !*state;
   }
@@ -1640,7 +1651,8 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   if (context->textbox.id == id && context->focus != id) {
     memset(&context->textbox, 0, sizeof(context->textbox));
   }
-  ta_update_control(context, id, rect, options | TA_OPT_HOLDFOCUS);
+  ta_update_control(context, id, rect,
+    options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
   focused = (context->focus == id);
   interactive = !(options & TA_OPT_NOINTERACT);
   numeric = (options & TA_OPT_NUMERIC) != 0;
@@ -1832,8 +1844,13 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
             focused = 0;
             break;
           case TA_EDIT_TAB:
-            /* Focus traversal is the next control-system task. Until then a
-            ** single-line field consumes Tab instead of inserting it. */
+            /* Focus movement is applied at ta_end, after the frame has
+            ** registered its Tab order. */
+            focused = 0;
+            break;
+          case TA_EDIT_INCREMENT:
+          case TA_EDIT_DECREMENT:
+            /* Number fields consume these; a plain text box ignores them. */
             break;
           default:
             break;
@@ -1990,7 +2007,7 @@ int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
   }
 
   /* handle normal mode */
-  ta_update_control(context, id, base_rect, options);
+  ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
 
   /* handle input */
   if (context->focus == id &&
@@ -2002,6 +2019,18 @@ int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
       current_value =
         ((long long)((current_value + step / 2) / step)) * step;
     }
+  }
+  if (context->focus == id) {
+    ta_Real keyboard_step = step ? step : (high - low) / 100;
+    if (context->key_down & TA_KEY_SHIFT) { keyboard_step /= 10; }
+    if (context->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
+      current_value -= keyboard_step;
+    }
+    if (context->key_pressed & (TA_KEY_RIGHT | TA_KEY_UP)) {
+      current_value += keyboard_step;
+    }
+    if (context->key_pressed & TA_KEY_HOME) { current_value = low; }
+    if (context->key_pressed & TA_KEY_END) { current_value = high; }
   }
   /* clamp and store value, update result */
   *value = current_value = ta_clamp(current_value, low, high);
@@ -2037,11 +2066,17 @@ int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
   if (number_textbox(context, value, base_rect, id)) { return result; }
 
   /* handle normal mode */
-  ta_update_control(context, id, base_rect, options);
+  ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
 
   /* handle input */
   if (context->focus == id && context->mouse_down == TA_MOUSE_LEFT) {
     *value += context->mouse_delta.x * step;
+  }
+  if (context->focus == id) {
+    ta_Real keyboard_step = step ? step : 1;
+    if (context->key_down & TA_KEY_SHIFT) { keyboard_step *= 10; }
+    if (context->key_pressed & TA_KEY_UP) { *value += keyboard_step; }
+    if (context->key_pressed & TA_KEY_DOWN) { *value -= keyboard_step; }
   }
   /* set flag if value changed */
   if (*value != previous_value) { result |= TA_RES_CHANGE; }
@@ -2068,10 +2103,16 @@ static int header(ta_Context *context, const char *label, int is_tree_node, int 
   active = (pool_index >= 0);
   expanded = (options & TA_OPT_EXPANDED) ? !active : active;
   rect = ta_layout_next(context);
-  ta_update_control(context, id, rect, 0);
+  ta_update_control(context, id, rect, TA_OPT_FOCUSABLE);
 
-  /* handle click */
-  active ^= (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id);
+  /* Toggle on a completed click or Space/Enter, matching other buttons. */
+  if (((context->mouse_released & TA_MOUSE_LEFT) &&
+        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      (context->focus == id &&
+        ((context->key_released & TA_KEY_SPACE) ||
+         (context->key_pressed & TA_KEY_RETURN)))) {
+    active = !active;
+  }
 
   /* update pool ref */
   if (pool_index >= 0) {
