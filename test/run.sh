@@ -103,6 +103,16 @@ if [ -n "$HB_CFLAGS" ]; then
     "$DIR/src/core/taushi_memory.c" \
     $HB_LIBS -o "$OUT/text_engine_harfbuzz_test"
   "$OUT/text_engine_harfbuzz_test"
+
+  "$CC" "${CFLAGS[@]}" -I"$DIR/src/text/harfbuzz" $HB_CFLAGS \
+    "$DIR/test/text_ui_test.c" \
+    "$DIR/src/text/taushi_text.c" "$DIR/src/text/taushi_utf8.c" \
+    "$DIR/src/text/taushi_glyph_cache.c" "$DIR/src/text/taushi_text_ui.c" \
+    "$DIR/src/text/harfbuzz/taushi_text_harfbuzz.c" \
+    "$DIR/src/core/taushi.c" "$DIR/src/core/taushi_memory.c" \
+    "$DIR/src/core/taushi_cache.c" "$DIR/src/backend/cpu/taushi_cpu.c" \
+    $HB_LIBS -o "$OUT/text_ui_test"
+  "$OUT/text_ui_test"
 else
   echo "skip: HarfBuzz/FreeType not installed"
 fi
@@ -116,4 +126,17 @@ if [ "`uname`" = "Darwin" ]; then
     -framework Cocoa -framework CoreText -framework CoreGraphics \
     -o "$OUT/coretext_text_test"
   "$OUT/coretext_text_test"
+
+  "$CC" -fobjc-arc -fmodules -O1 -g -Wall -Wextra -Werror \
+    -I"$DIR/src/core" -I"$DIR/src/painter" -I"$DIR/src/backend/cpu" \
+    -I"$DIR/src/text" -I"$DIR/src/text/coretext" \
+    "$DIR/test/text_ui_coretext_test.m" \
+    "$DIR/src/text/taushi_text.c" "$DIR/src/text/taushi_utf8.c" \
+    "$DIR/src/text/taushi_glyph_cache.c" "$DIR/src/text/taushi_text_ui.c" \
+    "$DIR/src/text/coretext/taushi_text_coretext.m" \
+    "$DIR/src/core/taushi.c" "$DIR/src/core/taushi_memory.c" \
+    "$DIR/src/core/taushi_cache.c" "$DIR/src/backend/cpu/taushi_cpu.c" \
+    -framework Cocoa -framework CoreText -framework CoreGraphics \
+    -o "$OUT/text_ui_coretext_test"
+  "$OUT/text_ui_coretext_test"
 fi
