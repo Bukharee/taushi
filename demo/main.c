@@ -54,7 +54,7 @@ static const char button_map[256] = {
   [ SDL_BUTTON_MIDDLE & 0xff ] =  TA_MOUSE_MIDDLE,
 };
 
-static const char key_map[256] = {
+static const int key_map[256] = {
   [ SDLK_LSHIFT       & 0xff ] = TA_KEY_SHIFT,
   [ SDLK_RSHIFT       & 0xff ] = TA_KEY_SHIFT,
   [ SDLK_LCTRL        & 0xff ] = TA_KEY_CTRL,
@@ -63,6 +63,16 @@ static const char key_map[256] = {
   [ SDLK_RALT         & 0xff ] = TA_KEY_ALT,
   [ SDLK_RETURN       & 0xff ] = TA_KEY_RETURN,
   [ SDLK_BACKSPACE    & 0xff ] = TA_KEY_BACKSPACE,
+  [ SDLK_ESCAPE       & 0xff ] = TA_KEY_ESCAPE,
+  [ SDLK_TAB          & 0xff ] = TA_KEY_TAB,
+  [ SDLK_SPACE        & 0xff ] = TA_KEY_SPACE,
+  [ SDLK_LEFT         & 0xff ] = TA_KEY_LEFT,
+  [ SDLK_RIGHT        & 0xff ] = TA_KEY_RIGHT,
+  [ SDLK_UP           & 0xff ] = TA_KEY_UP,
+  [ SDLK_DOWN         & 0xff ] = TA_KEY_DOWN,
+  [ SDLK_HOME         & 0xff ] = TA_KEY_HOME,
+  [ SDLK_END          & 0xff ] = TA_KEY_END,
+  [ SDLK_DELETE       & 0xff ] = TA_KEY_DELETE,
 };
 
 static void handle_event(SDL_Event *event) {
