@@ -94,7 +94,8 @@ enum {
   TA_OPT_EXPANDED     = (1 << 12),
   /* Single-line text boxes accept only an optional sign, digits and one
   ** decimal point. Intermediate values such as "", "-", or "1." stay valid
-  ** while editing; callers parse the buffer when they need a number. */
+  ** while editing; callers parse the buffer when they need a number. Use
+  ** ta_textbox_raw_ex to accept a locale decimal separator as well. */
   TA_OPT_NUMERIC      = (1 << 13),
   /* Register this control as a Tab stop. Widgets set this explicitly so
   ** scrollbars, resize handles and custom hit regions are not tab stops. */
@@ -489,6 +490,11 @@ void ta_label(ta_Context *context, const char *text);
 int ta_button_ex(ta_Context *context, const char *label, int icon, int options);
 int ta_checkbox(ta_Context *context, const char *label, int *state);
 int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect, int options);
+/* Numeric text boxes accept both '.' and `decimal_separator` while editing,
+** so hosts can present a locale-specific field without losing the editing
+** grammar. Pass '.' or 0 for the C locale. */
+int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
+  ta_Id id, ta_Rect rect, int options, char decimal_separator);
 int ta_textbox_ex(ta_Context *context, char *buffer, int buffer_size, int options);
 int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high, ta_Real step, const char *format, int options);
 int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step, const char *format, int options);

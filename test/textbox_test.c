@@ -50,8 +50,8 @@ static int clipboard_get(void *user, char *out, int capacity) {
   return len;
 }
 
-static int frame_options(char *buf, int bufsz, const char *input, int keys,
-  int options)
+static int frame_options_ex(char *buf, int bufsz, const char *input,
+  int keys, int options, char decimal_separator)
 {
   int res;
   ctx->mouse_pos = ta_vec2(mouse_x, mouse_y);
@@ -63,13 +63,20 @@ static int frame_options(char *buf, int bufsz, const char *input, int keys,
   if (keys) { ta_input_keydown(ctx, keys); }
   res = 0;
   if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 120))) {
-    res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, options);
+    res = ta_textbox_raw_ex(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, options,
+      decimal_separator);
     ta_end_window(ctx);
   }
   ta_end(ctx);
   mouse_pressed = 0;
   mouse_click_count = 1;
   return res;
+}
+
+static int frame_options(char *buf, int bufsz, const char *input, int keys,
+  int options)
+{
+  return frame_options_ex(buf, bufsz, input, keys, options, '.');
 }
 
 static int frame(char *buf, int bufsz, const char *input, int keys) {
@@ -336,6 +343,29 @@ int main(void) {
   frame_options(buf, sizeof(buf), "6", 0, TA_OPT_NUMERIC);
   frame_options(buf, sizeof(buf), ".", 0, TA_OPT_NUMERIC);
   assert(strcmp(buf, "-123.456") == 0);
+
+  /* A configured locale separator is accepted alongside '.', and paste
+  ** sanitization keeps only the first decimal marker. */
+  ta_set_focus(ctx, TEXTBOX_ID);
+  strcpy(buf, "1,5");
+  frame_options_ex(buf, sizeof(buf), NULL, TA_KEY_END, TA_OPT_NUMERIC, ',');
+  frame_options_ex(buf, sizeof(buf), "2", 0, TA_OPT_NUMERIC, ',');
+  assert(strcmp(buf, "1,52") == 0);
+  frame_options_ex(buf, sizeof(buf), ".", 0, TA_OPT_NUMERIC, ',');
+  assert(strcmp(buf, "1,52") == 0);
+  frame_options_ex(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL,
+    TA_OPT_NUMERIC, ',');
+  frame_options_ex(buf, sizeof(buf), "2.5", 0, TA_OPT_NUMERIC, ',');
+  assert(strcmp(buf, "2.5") == 0);
+  clipboard_set(NULL, "3,4x5,6", 7);
+  frame_options_ex(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL,
+    TA_OPT_NUMERIC, ',');
+  frame_options_ex(buf, sizeof(buf), NULL, TA_KEY_PASTE, TA_OPT_NUMERIC, ',');
+  assert(strcmp(buf, "3,456") == 0);
+  clipboard_set(NULL, "1,234.50", 8);
+  frame_options(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL, TA_OPT_NUMERIC);
+  frame_options(buf, sizeof(buf), NULL, TA_KEY_PASTE, TA_OPT_NUMERIC);
+  assert(strcmp(buf, "1234.50") == 0);
 
   /* Double-click selects a word; triple-click selects all. */
   strcpy(buf, "alpha beta");

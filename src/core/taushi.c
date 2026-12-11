@@ -1431,7 +1431,8 @@ static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
 }
 
 
-static int textbox_numeric_valid(const char *buffer, uint32_t length)
+static int textbox_numeric_valid(const char *buffer, uint32_t length,
+  char decimal_separator)
 {
   uint32_t offset = 0;
   int has_decimal_point = 0;
@@ -1439,7 +1440,7 @@ static int textbox_numeric_valid(const char *buffer, uint32_t length)
   if (buffer[0] == '-' || buffer[0] == '+') { offset = 1; }
   while (offset < length) {
     unsigned char byte = (unsigned char) buffer[offset];
-    if (byte == '.') {
+    if (byte == '.' || byte == (unsigned char) decimal_separator) {
       if (has_decimal_point) { return 0; }
       has_decimal_point = 1;
     } else if (byte < '0' || byte > '9') {
@@ -1453,11 +1454,13 @@ static int textbox_numeric_valid(const char *buffer, uint32_t length)
 
 /*
 ** Numeric fields keep intermediate strings such as "", "-", "." and "1."
-** valid. Insert one code point at a time so a pasted "1,234.50" becomes
-** "1234.50" instead of rejecting the whole paste.
+** valid. Insert one code point at a time so a pasted "1,234.50" with the
+** default '.' separator becomes "1234.50" instead of rejecting the whole
+** paste.
 */
 static uint32_t textbox_insert_input(char *buffer, int buffer_size,
-  uint32_t *length, uint32_t position, const char *input, int numeric)
+  uint32_t *length, uint32_t position, const char *input, int numeric,
+  char decimal_separator)
 {
   size_t input_length;
   size_t offset = 0;
@@ -1479,7 +1482,7 @@ static uint32_t textbox_insert_input(char *buffer, int buffer_size,
     one[decoded.size] = '\0';
     inserted = textbox_insert(buffer, buffer_size, length, position, one);
     if (inserted > 0) {
-      if (textbox_numeric_valid(buffer, *length)) {
+      if (textbox_numeric_valid(buffer, *length, decimal_separator)) {
         position += inserted;
         inserted_total += inserted;
       } else {
@@ -1539,10 +1542,11 @@ static int textbox_copy_selection(ta_Context *context, const char *buffer,
 
 
 static uint32_t textbox_paste_text(char *buffer, int buffer_size,
-  uint32_t *length, uint32_t position, const char *input, int numeric)
+  uint32_t *length, uint32_t position, const char *input, int numeric,
+  char decimal_separator)
 {
   return textbox_insert_input(buffer, buffer_size, length, position, input,
-    numeric);
+    numeric, decimal_separator);
 }
 
 
@@ -1656,8 +1660,27 @@ static int textbox_delete_command(ta_Context *context, char *buffer,
 }
 
 
+static char textbox_numeric_separator(char decimal_separator)
+{
+  if (decimal_separator == '\0') { return '.'; }
+  if (decimal_separator == '+' || decimal_separator == '-' ||
+      (decimal_separator >= '0' && decimal_separator <= '9')) {
+    return '.';
+  }
+  return decimal_separator;
+}
+
+
 int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect,
   int options)
+{
+  return ta_textbox_raw_ex(context, buffer, buffer_size, id, rect, options,
+    '.');
+}
+
+
+int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
+  ta_Id id, ta_Rect rect, int options, char decimal_separator)
 {
   int result = 0;
   uint32_t length;
@@ -1669,6 +1692,7 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   int focused;
 
   if (!buffer || buffer_size <= 0) { return 0; }
+  decimal_separator = textbox_numeric_separator(decimal_separator);
   length = (uint32_t) strlen(buffer);
   if (length >= (uint32_t) buffer_size) { length = (uint32_t) buffer_size - 1; }
   if (context->textbox.id == id && context->focus != id) {
@@ -1772,7 +1796,7 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
               result |= TA_RES_CHANGE;
             }
             inserted = textbox_insert_input(buffer, buffer_size, &length,
-              context->textbox.cursor, input, numeric);
+              context->textbox.cursor, input, numeric, decimal_separator);
             if (inserted > 0) {
               context->textbox.cursor += inserted;
               context->textbox.anchor = context->textbox.cursor;
@@ -1846,7 +1870,7 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
             {
               uint32_t inserted = textbox_paste_text(buffer, buffer_size,
                 &length, context->textbox.cursor, context->clipboard_text,
-                numeric);
+                numeric, decimal_separator);
               if (inserted > 0) {
                 context->textbox.cursor += inserted;
                 context->textbox.anchor = context->textbox.cursor;
