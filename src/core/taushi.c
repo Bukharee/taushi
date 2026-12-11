@@ -1835,8 +1835,9 @@ static void textbox_history_record_insert(ta_TextBoxHistory *history,
   uint32_t cursor_after, uint32_t anchor_after, int coalesce)
 {
   ta_TextBoxHistoryEntry *entry;
-  if (inserted_length == 0 ||
-      inserted_length > TA_TEXTBOX_HISTORY_TEXT_CAPACITY) {
+  if (inserted_length == 0) { return; }
+  if (inserted_length > TA_TEXTBOX_HISTORY_TEXT_CAPACITY) {
+    textbox_history_clear(history);
     return;
   }
   textbox_history_truncate_redo(history);
