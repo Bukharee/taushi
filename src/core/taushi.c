@@ -2271,7 +2271,8 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
       if (numeric) {
         buffer[0] = '\0';
         length = 0;
-        textbox_insert_input(buffer, buffer_size, &length, 0, requested, 1);
+        textbox_insert_input(buffer, buffer_size, &length, 0, requested, 1,
+          decimal_separator);
       } else {
         size_t requested_length = strlen(requested);
         size_t capacity = (size_t) buffer_size - 1;
