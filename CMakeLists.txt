@@ -280,6 +280,18 @@ if(TAUSHI_BUILD_TESTS)
     add_test(NAME text_ui_test COMMAND text_ui_test)
   endif()
 
+  if(APPLE)
+    taushi_test(sf_icons_test test/sf_icons_test.m demo/macos/sf_icons.m)
+    target_include_directories(sf_icons_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo/macos)
+    target_compile_options(sf_icons_test PRIVATE -fobjc-arc -fmodules)
+    target_link_libraries(sf_icons_test PRIVATE
+      taushi_core taushi_cpu
+      ${TAUSHI_COCOA_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK})
+    add_test(NAME sf_icons_test COMMAND sf_icons_test)
+  endif()
+
   if(TARGET taushi_text_coretext)
     taushi_test(coretext_text_test test/coretext_text_test.m)
     target_compile_options(coretext_text_test PRIVATE -fobjc-arc -fmodules)
