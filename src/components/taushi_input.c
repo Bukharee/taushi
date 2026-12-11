@@ -396,6 +396,62 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
 }
 
 
+static ta_SliderMotionState *slider_motion_get(ta_Context *ctx,
+  const void *key)
+{
+  int i;
+  for (i = 0; i < ctx->slider_motion_count; i++) {
+    if (ctx->slider_motions[i].key == key) {
+      return &ctx->slider_motions[i];
+    }
+  }
+  if (ctx->slider_motion_count < TA_SLIDER_MOTION_CAPACITY) {
+    ta_SliderMotionState *state =
+      &ctx->slider_motions[ctx->slider_motion_count++];
+    memset(state, 0, sizeof(*state));
+    state->key = key;
+    return state;
+  }
+  return NULL;
+}
+
+static float slider_motion_pct(ta_Context *ctx, const void *key,
+  float target, int snap)
+{
+  ta_SliderMotionState *state = slider_motion_get(ctx, key);
+  double elapsed;
+  float t;
+  if (!state) { return target; }
+  if (state->duration <= 0.0) {
+    state->duration = 0.12;
+    state->from_pct = target;
+    state->to_pct = target;
+    state->current_pct = target;
+    state->start_time = ctx->time;
+    return target;
+  }
+  if (snap || ctx->time <= 0.0) {
+    state->from_pct = target;
+    state->to_pct = target;
+    state->current_pct = target;
+    state->start_time = ctx->time;
+    return target;
+  }
+  if (state->to_pct != target) {
+    state->from_pct = state->current_pct;
+    state->to_pct = target;
+    state->start_time = ctx->time;
+  }
+  elapsed = ctx->time - state->start_time;
+  t = (float) (elapsed / state->duration);
+  if (t < 0.0f) { t = 0.0f; }
+  if (t > 1.0f) { t = 1.0f; }
+  t = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+  state->current_pct = state->from_pct +
+    (state->to_pct - state->from_pct) * t;
+  return state->current_pct;
+}
+
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
   int precision)
@@ -455,6 +511,9 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   pct = max > min ? (*value - min) / (max - min) : 0.0f;
   pct = tui_clampf(pct, 0.0f, 1.0f);
+  pct = slider_motion_pct(ctx, value, pct,
+    focus && (ctx->mouse_down & TA_MOUSE_LEFT) &&
+    !(ctx->mouse_pressed & TA_MOUSE_LEFT));
   if (focus && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
       t->border_strong);
