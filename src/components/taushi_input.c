@@ -57,10 +57,75 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return res;
 }
 
+static char number_decimal_separator(char separator)
+{
+  if (separator == '\0') { return '.'; }
+  if (separator == '+' || separator == '-' ||
+      (separator >= '0' && separator <= '9')) {
+    return '.';
+  }
+  return separator;
+}
+
+
+static void number_format_value(char *buffer, int capacity, double value,
+  int precision, char decimal_separator)
+{
+  char *separator_position;
+  if (!buffer || capacity <= 0) { return; }
+  snprintf(buffer, (size_t) capacity, "%.*f", precision, value);
+  if (decimal_separator == '.') { return; }
+  separator_position = strchr(buffer, '.');
+  if (separator_position) { *separator_position = decimal_separator; }
+}
+
+
+/* Parse without allocation: swap the configured separator to '.' in the
+** caller's buffer, run strtod, then restore it. */
+static int number_parse_value(char *buffer, char decimal_separator,
+  double *parsed)
+{
+  char *separator_position = NULL;
+  char *end;
+  double result;
+  if (decimal_separator != '.') {
+    separator_position = strchr(buffer, decimal_separator);
+    if (separator_position) { *separator_position = '.'; }
+  }
+  result = strtod(buffer, &end);
+  if (separator_position) { *separator_position = decimal_separator; }
+  if (end == buffer || *end != '\0') { return 0; }
+  *parsed = result;
+  return 1;
+}
+
+
 int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, float minimum, float maximum, float step, int precision,
   char *buffer, int capacity, ta_Id id, int flags)
 {
+  ta_UiNumberInputConfig config;
+  config.minimum = minimum;
+  config.maximum = maximum;
+  config.step = step;
+  config.precision = precision;
+  config.flags = flags;
+  config.decimal_separator = '.';
+  return ta_ui_number_input_ex(ctx, ui, rect, value, &config, buffer, capacity,
+    id);
+}
+
+
+int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, const ta_UiNumberInputConfig *config,
+  char *buffer, int capacity, ta_Id id)
+{
+  float minimum;
+  float maximum;
+  float step;
+  int precision;
+  int flags;
+  char decimal_separator;
   int interactive;
   int focus_before;
   int focus;
@@ -70,11 +135,17 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int res = 0;
   int textbox_options;
   int event_index;
-  char *end;
   double parsed;
-  if (!ctx || !ui || !ui->theme || !value || !buffer || capacity <= 0) {
+  if (!ctx || !ui || !ui->theme || !value || !buffer || capacity <= 0 ||
+      !config) {
     return 0;
   }
+  minimum = config->minimum;
+  maximum = config->maximum;
+  step = config->step;
+  precision = config->precision;
+  flags = config->flags;
+  decimal_separator = number_decimal_separator(config->decimal_separator);
   interactive = !(flags & TA_UI_DISABLED);
   focus_before = ctx->focus == id;
   textbox_was_active = ctx->textbox.id == id;
@@ -85,7 +156,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 
   /* Format the model value when this field is not the active editor. */
   if (!focus || gained_focus) {
-    snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+    number_format_value(buffer, capacity, (double) *value, precision,
+      decimal_separator);
   }
 
   if (focus && interactive) {
@@ -105,7 +177,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (increment_changed) {
       if (*value < minimum) { *value = minimum; }
       if (*value > maximum) { *value = maximum; }
-      snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+      number_format_value(buffer, capacity, (double) *value, precision,
+        decimal_separator);
       if (ctx->textbox.id == id) {
         ctx->textbox.cursor = (uint32_t) strlen(buffer);
         ctx->textbox.anchor = ctx->textbox.cursor;
@@ -117,7 +190,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   text_input_frame(ctx, ui, rect, id, flags);
   textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC |
     (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
-  res |= ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
+  res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect, textbox_options,
+    decimal_separator);
 
   if (gained_focus && ctx->focus == id) {
     ctx->textbox.anchor = 0;
@@ -125,8 +199,7 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
 
   if (focus && interactive) {
-    parsed = strtod(buffer, &end);
-    if (end != buffer && *end == '\0') {
+    if (number_parse_value(buffer, decimal_separator, &parsed)) {
       float clamped = (float) parsed;
       if (clamped < minimum) { clamped = minimum; }
       if (clamped > maximum) { clamped = maximum; }
@@ -141,7 +214,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if ((focus_before || gained_focus) && ctx->focus != id) {
     if (*value < minimum) { *value = minimum; }
     if (*value > maximum) { *value = maximum; }
-    snprintf(buffer, (size_t) capacity, "%.*f", precision, (double) *value);
+    number_format_value(buffer, capacity, (double) *value, precision,
+      decimal_separator);
   }
   return res;
 }

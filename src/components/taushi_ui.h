@@ -84,6 +84,17 @@ typedef struct {
   ta_Id id;
 } ta_UiButtonDesc;
 
+/* Number-field configuration. A zero `decimal_separator` means '.', the C
+** locale. Set it to ',' for locales that format decimals with a comma. */
+typedef struct {
+  float minimum;
+  float maximum;
+  float step;
+  int precision;
+  int flags;
+  char decimal_separator;
+} ta_UiNumberInputConfig;
+
 void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
   ta_UiIconFn draw_icon, void *icon_user);
 
@@ -117,6 +128,12 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, float minimum, float maximum, float step, int precision,
   char *buffer, int capacity, ta_Id id, int flags);
+/* Locale-aware number field. Both '.' and the configured separator are
+** accepted while editing; the committed display uses the configured
+** separator. */
+int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, const ta_UiNumberInputConfig *config,
+  char *buffer, int capacity, ta_Id id);
 int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *selected, int value);
 /* One row of a radio group. The whole `rect` is the hit target. Values may be
