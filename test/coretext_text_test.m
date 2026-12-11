@@ -89,8 +89,8 @@ static int check_raster_overflow(const ta_TextBackendVTable *vt, void *user,
 
 int main(void) {
   @autoreleasepool {
-    static unsigned char arena_memory[4 * 1024 * 1024];
-    static unsigned char pixels[128 * 128];
+    static _Alignas(16) unsigned char arena_memory[4 * 1024 * 1024];
+    static _Alignas(16) unsigned char pixels[128 * 128];
     ta_MemoryArena arena;
     ta_TextBackend *backend;
     ta_FontDesc desc;
@@ -121,7 +121,7 @@ int main(void) {
     assert(ta_arena_init(&arena, arena_memory, sizeof(arena_memory)));
     assert(ta_text_coretext_backend_create(NULL) == NULL);
     {
-      unsigned char tiny_memory[16];
+      _Alignas(16) unsigned char tiny_memory[16];
       ta_MemoryArena tiny;
       assert(ta_arena_init(&tiny, tiny_memory, sizeof(tiny_memory)));
       assert(ta_text_coretext_backend_create(&tiny) == NULL);

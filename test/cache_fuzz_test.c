@@ -64,7 +64,7 @@ static const ta_Rect LOG_PANEL_REL    = {   8,   8, 180, 80 };
 ** test text service (kept local to this file, like cache_render_test.c)
 **============================================================================*/
 
-static unsigned char atlas_data[ATLAS_SIZE * ATLAS_SIZE];
+static _Alignas(16) unsigned char atlas_data[ATLAS_SIZE * ATLAS_SIZE];
 static ta_TextureId atlas_id;
 
 static int text_width(ta_Font font, const char *str, int len) {
@@ -266,7 +266,7 @@ typedef struct {
 static FuzzState st;
 
 /* global UI / backend state */
-static unsigned char context_memory[4 * 1024 * 1024];
+static _Alignas(16) unsigned char context_memory[4 * 1024 * 1024];
 static ta_MemoryArena context_arena;
 static ta_Context *ctx;
 static ta_CpuBackend cached_cpu;
@@ -924,8 +924,8 @@ static void compare_pixels(void) {
           "MISMATCH seed=%lu frame=%d (frame_id=%llu) at x=%d y=%d: "
           "cached=%08x reference=%08x\n",
           test_seed, current_test_frame,
-          (unsigned long long) current_frame.frame_id, i % WIDTH, i / WIDTH,
-          cached_pixels[i], reference_pixels[i]);
+          (unsigned long long) current_frame.frame_id,
+          i % WIDTH, i / WIDTH, cached_pixels[i], reference_pixels[i]);
       }
       bad++;
     }

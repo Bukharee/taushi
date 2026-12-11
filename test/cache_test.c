@@ -9,7 +9,7 @@
 #define HEIGHT 240
 #define MAX_TILES 512
 
-static unsigned char context_memory[4 * 1024 * 1024];
+static _Alignas(16) unsigned char context_memory[4 * 1024 * 1024];
 static ta_MemoryArena context_arena;
 static ta_Context *ctx;
 static ta_Cache cache;

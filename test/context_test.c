@@ -16,8 +16,8 @@ static int text_height(ta_Font font) {
 }
 
 int main(void) {
-  unsigned char memory[1024 * 1024];
-  unsigned char small_memory[4096];
+  _Alignas(16) unsigned char memory[1024 * 1024];
+  _Alignas(16) unsigned char small_memory[4096];
   ta_MemoryArena arena;
   ta_MemoryArena small;
   ta_ContextConfig cfg = { 8, 4, 4, 2 };

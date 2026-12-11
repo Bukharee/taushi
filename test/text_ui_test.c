@@ -44,8 +44,8 @@ static int text_height(ta_Font font) {
 }
 
 int main(void) {
-  static unsigned char arena_memory[8 * 1024 * 1024];
-  static unsigned char context_memory[2 * 1024 * 1024];
+  static _Alignas(16) unsigned char arena_memory[8 * 1024 * 1024];
+  static _Alignas(16) unsigned char context_memory[2 * 1024 * 1024];
   static unsigned pixels[320 * 96];
   static ta_CacheTile tiles[64];
   ta_MemoryArena arena;

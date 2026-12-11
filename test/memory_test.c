@@ -6,7 +6,7 @@
 #include "taushi_memory.h"
 
 int main(void) {
-  unsigned char memory[256];
+  _Alignas(16) unsigned char memory[256];
   ta_MemoryArena arena;
   ta_TempMemory temp;
   unsigned char *a, *b, *c;
@@ -74,6 +74,15 @@ int main(void) {
     assert(ta_memory_frame_frees() == 1);
     ta_memory_frame_begin();
     assert(ta_memory_frame_allocs() == 0);
+    {
+      unsigned char unaligned[32];
+      size_t off;
+      for (off = 0; off < 16; off++) {
+        if (((uintptr_t) (unaligned + off) % 16) != 0) { break; }
+      }
+      assert(off < 16);
+      assert(!ta_arena_init(&arena, unaligned + off, 16));
+    }
     assert(!ta_arena_init(&arena, NULL, 16));
     assert(!ta_arena_init(&arena, memory, 0));
     printf("memory arena ok: %zu-byte block, peak=%zu, depth=%u\n",

@@ -122,7 +122,7 @@ static ta_TextLayoutDesc desc_for(const char *text, ta_TextStyle style) {
 }
 
 int main(void) {
-  static unsigned char memory[4 * 1024 * 1024];
+  static _Alignas(16) unsigned char memory[4 * 1024 * 1024];
   ta_MemoryArena arena;
   ta_TextBackend backend;
   ta_TextBackendVTable vt;

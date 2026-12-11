@@ -97,7 +97,7 @@ static int mock_rasterize(void *user, void *face,
 }
 
 int main(void) {
-  static unsigned char memory[2 * 1024 * 1024];
+  static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
   ta_TextBackend backend;
   ta_TextBackendVTable vt;

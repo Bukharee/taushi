@@ -13,7 +13,7 @@
 #define MAX_TILES 512
 #define ATLAS_SIZE 64
 
-static unsigned char context_memory[4 * 1024 * 1024];
+static _Alignas(16) unsigned char context_memory[4 * 1024 * 1024];
 static ta_MemoryArena context_arena;
 static ta_Context *ctx;
 static ta_CpuBackend cached;
@@ -22,7 +22,7 @@ static unsigned cached_pixels[WIDTH * HEIGHT];
 static unsigned full_pixels[WIDTH * HEIGHT];
 static ta_CacheTile cached_tiles[MAX_TILES];
 static ta_CacheTile full_tiles[MAX_TILES];
-static unsigned char atlas_data[ATLAS_SIZE * ATLAS_SIZE];
+static _Alignas(16) unsigned char atlas_data[ATLAS_SIZE * ATLAS_SIZE];
 static ta_TextureId atlas_id;
 static ta_Frame frame;
 

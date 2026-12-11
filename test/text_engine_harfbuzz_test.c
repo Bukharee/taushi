@@ -28,7 +28,7 @@ static unsigned char *read_file(const char *path, size_t *out_size) {
 }
 
 int main(void) {
-  static unsigned char arena_memory[8 * 1024 * 1024];
+  static _Alignas(16) unsigned char arena_memory[8 * 1024 * 1024];
   ta_MemoryArena arena;
   ta_TextBackend *backend;
   ta_TextEngineConfig engine_config;

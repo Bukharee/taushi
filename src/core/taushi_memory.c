@@ -19,6 +19,9 @@ int ta_arena_init(ta_MemoryArena *arena, void *memory, size_t size) {
   if (!arena) { return 0; }
   memset(arena, 0, sizeof(*arena));
   if (!memory || size == 0) { return 0; }
+  if (((uintptr_t) memory & (TA_ARENA_DEFAULT_ALIGN - 1)) != 0) {
+    return 0;
+  }
   /* Do not touch the whole block here. The platform is expected to provide
   ** zeroed pages, and push_zero() handles per-allocation zeroing. Touching
   ** every page would defeat reserve/commit. */
