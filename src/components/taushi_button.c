@@ -1,0 +1,134 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#include "taushi_ui_internal.h"
+
+int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const ta_UiButtonDesc *desc)
+{
+  const ta_UiTheme *t;
+  ta_Id id;
+  int hover, focus, pressed, disabled;
+  int res = 0;
+  ta_Color fill, border, text;
+  ta_Rect content;
+  ta_Font font;
+  int icon_size;
+  int text_w = 0;
+  int total;
+  int x;
+  int label_len = 0;
+  if (!ctx || !ui || !ui->theme || !desc) { return 0; }
+  t = ui->theme;
+  id = tui_button_id(ctx, desc);
+  disabled = (desc->flags & TA_UI_DISABLED) != 0;
+  ta_update_control(ctx, id, rect, disabled ? TA_OPT_NOINTERACT : 0);
+  hover = !disabled && ctx->hover == id;
+  focus = !disabled && ctx->focus == id;
+  pressed = hover && (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
+  fill = t->surface_raised;
+  border = tui_with_alpha(t->border, 0);
+  text = t->text;
+  switch (desc->variant) {
+    case TA_UI_BUTTON_DEFAULT:
+      fill = t->primary;
+      text = t->primary_text;
+      if (pressed) { fill = tui_scale_rgb(fill, 0.90f); }
+      else if (hover) { fill = tui_with_alpha(fill, 235); }
+      break;
+    case TA_UI_BUTTON_SECONDARY:
+      fill = t->surface_raised;
+      text = t->text;
+      if (pressed) { fill = tui_scale_rgb(fill, 0.90f); }
+      else if (hover) { fill = tui_scale_rgb(fill, 1.10f); }
+      break;
+    case TA_UI_BUTTON_OUTLINE:
+      fill = pressed ? t->surface_pressed : hover ? t->surface_hover
+        : tui_with_alpha(t->surface, 0);
+      border = t->border_strong;
+      text = t->text;
+      break;
+    case TA_UI_BUTTON_GHOST:
+      fill = pressed ? t->surface_pressed : hover ? t->surface_hover
+        : tui_with_alpha(t->surface, 0);
+      text = hover || pressed ? t->text : t->text_muted;
+      break;
+    case TA_UI_BUTTON_DANGER:
+      fill = t->danger;
+      text = t->danger_text;
+      if (pressed) { fill = tui_scale_rgb(fill, 0.90f); }
+      else if (hover) { fill = tui_scale_rgb(fill, 1.06f); }
+      break;
+    default:
+      break;
+  }
+  if (disabled) {
+    fill = tui_with_alpha(t->surface_raised, 70);
+    border = tui_with_alpha(t->border, 0);
+    text = t->text_disabled;
+  }
+  if (desc->flags & TA_UI_PLAIN) {
+    border = tui_with_alpha(border, 0);
+  }
+  if (!disabled && focus) {
+    ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
+      (float) (t->radius_md + t->focus_width), t->focus_ring);
+  }
+  if (!disabled && t->shadow_size > 0) {
+    ta_ui_shadow(ctx, ui, rect, (float) t->radius_md);
+  }
+  ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
+    (border.a > 0) ? t->border_width : 0);
+
+  font = tui_font_for_size(ui, desc->size);
+  if (desc->label) { label_len = (int) strlen(desc->label); }
+  if (label_len > 0) { text_w = ctx->text_width(font, desc->label, label_len); }
+  icon_size = t->icon_size;
+  if (desc->size == TA_UI_CONTROL_LG) { icon_size = 16; }
+  if (rect.h - 8 < icon_size) { icon_size = rect.h - 8; }
+  if (icon_size < 8) { icon_size = 8; }
+  total = text_w;
+  if (desc->icon) {
+    total += icon_size;
+    if (text_w > 0) { total += (int) (t->gap * 0.75f); }
+  }
+  content = tui_inset(rect, (int) (t->pad_x * 0.75f));
+  if (desc->flags & TA_UI_ALIGN_LEFT) {
+    x = content.x;
+  } else {
+    x = content.x + (content.w - total) / 2;
+  }
+  ta_push_clip_rect(ctx, rect);
+  if (desc->icon) {
+    ta_Rect ir = ta_rect(x, rect.y + (rect.h - icon_size) / 2,
+      icon_size, icon_size);
+    ta_ui_icon(ctx, ui, desc->icon, ir, text);
+    x += icon_size + (int) (t->gap * 0.75f);
+  }
+  if (label_len > 0) {
+    ta_Rect tr = ta_rect(x, content.y, text_w + 2, content.h);
+    ta_ui_label(ctx, ui, font, tr, desc->label, text, TA_UI_TEXT_LEFT);
+  }
+  ta_pop_clip_rect(ctx);
+  if (!disabled && (ctx->mouse_pressed & TA_MOUSE_LEFT) && hover) {
+    res |= TA_RES_ACTIVE;
+  }
+  return res;
+}
+
+int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  int icon, int variant, int flags, ta_Id id)
+{
+  ta_UiButtonDesc desc;
+  memset(&desc, 0, sizeof(desc));
+  desc.icon = icon;
+  desc.variant = (uint16_t) variant;
+  desc.size = TA_UI_CONTROL_ICON;
+  desc.flags = (uint16_t) flags;
+  desc.id = id;
+  return ta_ui_button(ctx, ui, rect, &desc);
+}
