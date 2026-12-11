@@ -43,6 +43,18 @@ static void end(ta_Context *ctx) {
   ta_end(ctx);
 }
 
+static int frame_number(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, const ta_UiNumberInputConfig *config, char *buffer,
+  int capacity, ta_Id id)
+{
+  int res;
+  begin(ctx);
+  res = ta_ui_number_input_ex(ctx, ui, rect, value, config, buffer, capacity,
+    id);
+  end(ctx);
+  return res;
+}
+
 static int click_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Id id)
 {
@@ -977,6 +989,165 @@ static void test_select_outside_click(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->focus == 77);
 }
 
+static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 240, 200, 28);
+  ta_UiNumberInputConfig config;
+  char buffer[32] = "";
+  float number = 20.0f;
+  int res;
+
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.step = 0.5f;
+  config.precision = 2;
+  config.flags = 0;
+  config.decimal_separator = '.';
+
+  ta_input_mousemove(ctx, 500, 500);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  assert(strcmp(buffer, "20.00") == 0);
+
+  ta_set_focus(ctx, 302);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  assert(ctx->focus == 302);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 5);
+
+  /* Page Up/Down step by 10x; Shift is 10x and Alt is 0.1x. */
+  ta_input_keydown(ctx, TA_KEY_PAGE_UP);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_PAGE_UP);
+  assert(fabsf(number - 25.0f) < 0.001f);
+  assert(strcmp(buffer, "25.00") == 0);
+
+  ta_input_keydown(ctx, TA_KEY_PAGE_DOWN);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_PAGE_DOWN);
+  assert(fabsf(number - 20.0f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_UP);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_UP);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(fabsf(number - 25.0f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_ALT);
+  ta_input_keydown(ctx, TA_KEY_UP);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_UP);
+  ta_input_keyup(ctx, TA_KEY_ALT);
+  assert(fabsf(number - 25.05f) < 0.001f);
+  assert(strcmp(buffer, "25.05") == 0);
+
+  /* Typing updates the model; invalid text reverts on blur. */
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "12.5");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  assert(fabsf(number - 12.5f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "999");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  assert(number == 100.0f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(ctx->focus == 0);
+  assert(strcmp(buffer, "100.00") == 0);
+
+  ta_set_focus(ctx, 302);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_text(ctx, "-");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  assert(number == 100.0f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "100.00") == 0);
+  assert(number == 100.0f);
+
+  /* Paste sanitizes grouping separators and clamps on the live update. */
+  ta_set_focus(ctx, 302);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  set_clipboard(NULL, "1,234.50", 8);
+  ta_input_keydown(ctx, TA_KEY_PASTE);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_PASTE);
+  assert(strcmp(buffer, "1234.50") == 0);
+  assert(number == 100.0f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "100.00") == 0);
+
+  /* A comma configured as the decimal separator formats the display and
+  ** accepts both ',' and '.' while editing. */
+  config.decimal_separator = ',';
+  number = 5.0f;
+  ta_set_focus(ctx, 303);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(strcmp(buffer, "5,00") == 0);
+  ta_input_text(ctx, "12,5");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(strcmp(buffer, "12,5") == 0);
+  assert(fabsf(number - 12.5f) < 0.001f);
+  ta_input_text(ctx, "0");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(strcmp(buffer, "12,50") == 0);
+  assert(fabsf(number - 12.5f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "7.25");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(strcmp(buffer, "7.25") == 0);
+  assert(fabsf(number - 7.25f) < 0.001f);
+
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  res = frame_number(ctx, ui, rect, &number, &config, buffer,
+    sizeof(buffer), 303);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res & TA_RES_SUBMIT);
+  assert(number == 7.25f);
+  assert(strcmp(buffer, "7,25") == 0);
+
+  set_clipboard(NULL, "1,2x5,6", 7);
+  ta_set_focus(ctx, 303);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_keydown(ctx, TA_KEY_PASTE);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_keyup(ctx, TA_KEY_PASTE);
+  assert(strcmp(buffer, "1,256") == 0);
+  assert(fabsf(number - 1.256f) < 0.001f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "1,26") == 0);
+
+  /* Commit-on-blur clamps and formats with the configured separator. */
+  ta_set_focus(ctx, 303);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_text(ctx, "999,9");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(number == 100.0f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "100,00") == 0);
+  assert(number == 100.0f);
+}
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -1029,6 +1200,7 @@ int main(void) {
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
   test_select_outside_click(ctx, &ui);
+  test_number_steps_and_locale(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
