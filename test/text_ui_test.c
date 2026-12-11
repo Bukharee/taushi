@@ -140,6 +140,24 @@ int main(void) {
   assert(ta_text_ui_last_error(ui) == TA_TEXT_OK);
   assert(ta_glyph_cache_stats(cache)->hits > 0);
 
+  /* A glyph that was not prewarmed forces a page revision and a retired
+  ** texture, exercising the mid-frame atlas update path. */
+  ta_text_ui_begin_frame(ui);
+  ta_begin(ctx);
+  ta_draw_rect(ctx, ta_rect(0, 0, 320, 96), ta_color(0, 0, 0, 255));
+  ta_draw_text(ctx, NULL, "\xc3\xa9", -1, ta_vec2(4, 4),
+    ta_color(255, 255, 255, 255));
+  ta_end(ctx);
+  ta_get_frame(ctx, &frame);
+  assert(frame.glyph_count > 0);
+  assert(backend->vt->submit(backend, &frame, &stats) >= 0);
+  assert(ta_text_ui_last_error(ui) == TA_TEXT_OK);
+  lit = 0;
+  for (i = 0; i < 320 * 96; i++) {
+    if ((pixels[i] & 0x00ffffffu) != 0) { lit++; }
+  }
+  assert(lit > 10);
+
   printf("text ui ok: width=%d height=%d glyphs=%u lit=%d pages=%u\n",
     w2, ta_text_ui_height(ui), frame.glyph_count, lit,
     ta_glyph_cache_page_count(cache));

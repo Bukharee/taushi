@@ -16,6 +16,7 @@
 #include "taushi.h"
 
 #define TA_METAL_FRAME_SLOTS 3
+#define TA_METAL_UPLOAD_SCRATCH (8u * 1024u * 1024u)
 
 typedef struct {
   float x, y;
@@ -241,6 +242,7 @@ static const char *cache_shader =
   TaMetalDraw *_draws;
   uint32_t *_textureGens;
   unsigned char *_textureLinear;
+  unsigned char *_uploadScratch;
   unsigned char *_seen;
   ta_Rect *_runs;
   NSUInteger _scratchTiles;
@@ -361,9 +363,11 @@ static const char *cache_shader =
   _textureGens = ta_memory_calloc((size_t) _maxTextures,
     sizeof(uint32_t));
   _textureLinear = ta_memory_calloc((size_t) _maxTextures, 1);
+  _uploadScratch = ta_memory_alloc(TA_METAL_UPLOAD_SCRATCH);
   self.textureGens = _textureGens;
   self.textureLinear = _textureLinear;
-  if (!_drawVerts || !_draws || !_textureGens || !_textureLinear) {
+  if (!_drawVerts || !_draws || !_textureGens || !_textureLinear ||
+      !_uploadScratch) {
     return nil;
   }
   for (NSUInteger slot = 0; slot < TA_METAL_FRAME_SLOTS; slot++) {
@@ -401,6 +405,7 @@ static const char *cache_shader =
   ta_memory_free(_runs);
   ta_memory_free(_textureGens);
   ta_memory_free(_textureLinear);
+  ta_memory_free(_uploadScratch);
 }
 
 
@@ -483,8 +488,12 @@ static const char *cache_shader =
 
   if (desc->native && desc->format == TA_TEXTURE_R8) {
     const unsigned char *src = (const unsigned char*) desc->native;
-    unsigned char *dst = ta_memory_alloc(desc->width * desc->height * 4);
+    unsigned char *dst = _uploadScratch;
+    size_t bytes = (size_t) desc->width * (size_t) desc->height * 4u;
     int i, n = desc->width * desc->height;
+    if (bytes > TA_METAL_UPLOAD_SCRATCH) {
+      return 0;
+    }
     for (i = 0; i < n; i++) {
       dst[i * 4 + 0] = 255;
       dst[i * 4 + 1] = 255;
@@ -493,7 +502,6 @@ static const char *cache_shader =
     }
     [texture replaceRegion:MTLRegionMake2D(0, 0, desc->width, desc->height)
       mipmapLevel:0 withBytes:dst bytesPerRow:desc->width * 4];
-    ta_memory_free(dst);
   } else if (desc->native) {
     [texture replaceRegion:MTLRegionMake2D(0, 0, desc->width, desc->height)
       mipmapLevel:0 withBytes:desc->native
