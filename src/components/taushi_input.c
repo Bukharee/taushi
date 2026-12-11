@@ -100,6 +100,22 @@ static int number_parse_value(char *buffer, char decimal_separator,
 }
 
 
+/* Shift is a 10x multiplier, Alt/Option a 0.1x multiplier, and Page Up/Down
+** a 10x multiplier. The multipliers compose, so Shift+Page Up is 100x and
+** Alt+Page Up is 1x the configured step. */
+static float number_step_for_event(const ta_EditEvent *event, float base_step)
+{
+  float multiplier = 1.0f;
+  if (event->command == TA_EDIT_PAGE_INCREMENT ||
+      event->command == TA_EDIT_PAGE_DECREMENT) {
+    multiplier *= 10.0f;
+  }
+  if (event->flags & TA_EDIT_FLAG_SHIFT) { multiplier *= 10.0f; }
+  if (event->flags & TA_EDIT_FLAG_ALT) { multiplier *= 0.1f; }
+  return base_step * multiplier;
+}
+
+
 int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, float minimum, float maximum, float step, int precision,
   char *buffer, int capacity, ta_Id id, int flags)
@@ -164,12 +180,14 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     float delta = step != 0.0f ? step : 1.0f;
     for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
       ta_EditEvent *event = &ctx->edit_events[event_index];
-      if (event->command == TA_EDIT_INCREMENT) {
-        *value += (event->flags & TA_EDIT_FLAG_SHIFT) ? delta * 10.0f : delta;
+      if (event->command == TA_EDIT_INCREMENT ||
+          event->command == TA_EDIT_PAGE_INCREMENT) {
+        *value += number_step_for_event(event, delta);
         event->command = 0;
         increment_changed = 1;
-      } else if (event->command == TA_EDIT_DECREMENT) {
-        *value -= (event->flags & TA_EDIT_FLAG_SHIFT) ? delta * 10.0f : delta;
+      } else if (event->command == TA_EDIT_DECREMENT ||
+          event->command == TA_EDIT_PAGE_DECREMENT) {
+        *value -= number_step_for_event(event, delta);
         event->command = 0;
         increment_changed = 1;
       }
