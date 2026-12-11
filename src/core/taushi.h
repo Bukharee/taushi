@@ -161,6 +161,17 @@ enum {
 #define TA_ACCESSIBILITY_LABEL_CAPACITY 128
 #define TA_ACCESSIBILITY_VALUE_CAPACITY 128
 #define TA_ACCESSIBILITY_ACTION_CAPACITY 8
+#define TA_TAB_MOTION_CAPACITY 8
+
+typedef struct {
+  const void *key;
+  int to_index;
+  int count;
+  ta_Rect from_rect;
+  ta_Rect current_rect;
+  double start_time;
+  double duration;
+} ta_TabMotionState;
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -521,6 +532,8 @@ struct ta_Context {
   ta_Id ui_popup_owner;
   int ui_popup_frame;
   int popup_modal;
+  ta_TabMotionState tab_motions[TA_TAB_MOTION_CAPACITY];
+  int tab_motion_count;
   /* Themed select popup: keyboard-active option, distinct from the committed
   ** caller value, plus fixed type-ahead text. */
   int ui_select_active;
