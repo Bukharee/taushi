@@ -86,6 +86,11 @@ The CPU reference demo and the Metal demo both settle to
 
 - Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
   text controls.
+- Single-line UTF-8 text boxes now have caret editing, grapheme-aware
+  backspace/delete, arrow/home/end movement, shift and mouse-drag selection,
+  selection rendering, horizontal scrolling, host clipboard copy/cut/paste and
+  macOS IME marked text through `NSTextInputClient`. Multi-line rich text and
+  the title/caption editor are still separate work.
 - One linear, fixed-size 64-byte display list emitted directly by the core.
   Per-root command lists make nested windows/popups correct; there is no jump
   chain and no second CPU command model.
