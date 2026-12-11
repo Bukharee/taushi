@@ -280,12 +280,16 @@ static void render_frame(void) {
   if (font_title.ui) { ta_text_ui_begin_frame(font_title.ui); }
   if (font_mono.ui) { ta_text_ui_begin_frame(font_mono.ui); }
 
-  ta_begin(ctx);
-  editor_ui_frame(ctx, &ui, view_width, view_height);
-  ta_end(ctx);
-  ta_macos_accessibility_update(mac_accessibility);
-  ta_get_frame(ctx, &frame);
-  frame.time = [NSDate timeIntervalSinceReferenceDate];
+  {
+    double now = [NSDate timeIntervalSinceReferenceDate];
+    ta_set_time(ctx, now);
+    ta_begin(ctx);
+    editor_ui_frame(ctx, &ui, view_width, view_height);
+    ta_end(ctx);
+    ta_macos_accessibility_update(mac_accessibility);
+    ta_get_frame(ctx, &frame);
+    frame.time = now;
+  }
   frame.flags = TA_FRAME_ALLOW_SKIP;
   painted = backend->vt->submit(backend, &frame, &stats);
   if (painted) { needs_present = 1; }
