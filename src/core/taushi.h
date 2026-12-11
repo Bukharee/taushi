@@ -33,10 +33,11 @@
 #define TA_SLIDER_FMT          "%.2f"
 #define TA_MAX_FMT             127
 
-#define ta_stack(T, n)          struct { int idx; T items[n]; }
-#define ta_min(a, b)            ((a) < (b) ? (a) : (b))
-#define ta_max(a, b)            ((a) > (b) ? (a) : (b))
-#define ta_clamp(x, a, b)       ta_min(b, ta_max(a, x))
+#define ta_stack(element_type, capacity) \
+  struct { int idx; element_type items[capacity]; }
+#define ta_min(first, second)  ((first) < (second) ? (first) : (second))
+#define ta_max(first, second)  ((first) > (second) ? (first) : (second))
+#define ta_clamp(value, low, high) ta_min(high, ta_max(low, value))
 
 enum {
   TA_CLIP_PART = 1,
@@ -146,9 +147,9 @@ typedef struct { ta_Id id; int last_update; } ta_PoolItem;
 */
 typedef struct {
   void *user;
-  int (*draw_text)(void *user, ta_Context *ctx, ta_Font font,
-    const char *text, int len, ta_Vec2 pos, ta_Color color, ta_Rect bounds);
-  int (*draw_icon)(void *user, ta_Context *ctx, int id,
+  int (*draw_text)(void *user, ta_Context *context, ta_Font font,
+    const char *text, int length, ta_Vec2 position, ta_Color color, ta_Rect bounds);
+  int (*draw_icon)(void *user, ta_Context *context, int id,
     ta_Rect rect, ta_Color color);
 } ta_TextService;
 
@@ -192,8 +193,8 @@ typedef struct {
 */
 typedef struct {
   void *user;
-  void (*set_text)(void *user, const char *text, int len);
-  int (*get_text)(void *user, char *out, int capacity);
+  void (*set_text)(void *user, const char *text, int length);
+  int (*get_text)(void *user, char *output, int capacity);
 } ta_Clipboard;
 
 typedef struct {
@@ -210,9 +211,9 @@ typedef struct {
 
 struct ta_Context {
   /* callbacks and platform services */
-  int (*text_width)(ta_Font font, const char *str, int len);
+  int (*text_width)(ta_Font font, const char *string, int length);
   int (*text_height)(ta_Font font);
-  void (*draw_frame)(ta_Context *ctx, ta_Rect rect, int colorid);
+  void (*draw_frame)(ta_Context *context, ta_Rect rect, int color_index);
   ta_TextService *text;
 
   /* core state */
@@ -294,8 +295,8 @@ struct ta_Context {
 
 
 ta_Vec2 ta_vec2(int x, int y);
-ta_Rect ta_rect(int x, int y, int w, int h);
-ta_Color ta_color(int r, int g, int b, int a);
+ta_Rect ta_rect(int x, int y, int width, int height);
+ta_Color ta_color(int red, int green, int blue, int alpha);
 
 /* Create a context in caller-owned arena memory. A NULL config uses the
 ** default capacities below. Returns NULL if the arena cannot provide the
@@ -303,33 +304,33 @@ ta_Color ta_color(int r, int g, int b, int a);
 size_t ta_context_memory_required(const ta_ContextConfig *config);
 ta_Context* ta_context_create(ta_MemoryArena *arena,
   const ta_ContextConfig *config);
-int ta_failed(const ta_Context *ctx);
+int ta_failed(const ta_Context *context);
 
-void ta_begin(ta_Context *ctx);
-void ta_end(ta_Context *ctx);
-void ta_set_focus(ta_Context *ctx, ta_Id id);
-ta_Id ta_get_id(ta_Context *ctx, const void *data, int size);
-void ta_push_id(ta_Context *ctx, const void *data, int size);
-void ta_pop_id(ta_Context *ctx);
-void ta_push_clip_rect(ta_Context *ctx, ta_Rect rect);
-void ta_pop_clip_rect(ta_Context *ctx);
-ta_Rect ta_get_clip_rect(ta_Context *ctx);
-int ta_check_clip(ta_Context *ctx, ta_Rect r);
-ta_Container* ta_get_current_container(ta_Context *ctx);
-ta_Container* ta_get_container(ta_Context *ctx, const char *name);
-void ta_bring_to_front(ta_Context *ctx, ta_Container *cnt);
+void ta_begin(ta_Context *context);
+void ta_end(ta_Context *context);
+void ta_set_focus(ta_Context *context, ta_Id id);
+ta_Id ta_get_id(ta_Context *context, const void *data, int size);
+void ta_push_id(ta_Context *context, const void *data, int size);
+void ta_pop_id(ta_Context *context);
+void ta_push_clip_rect(ta_Context *context, ta_Rect rect);
+void ta_pop_clip_rect(ta_Context *context);
+ta_Rect ta_get_clip_rect(ta_Context *context);
+int ta_check_clip(ta_Context *context, ta_Rect rect);
+ta_Container* ta_get_current_container(ta_Context *context);
+ta_Container* ta_get_container(ta_Context *context, const char *name);
+void ta_bring_to_front(ta_Context *context, ta_Container *container);
 
-int ta_pool_init(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id);
-int ta_pool_get(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id);
-void ta_pool_update(ta_Context *ctx, ta_PoolItem *items, int idx);
+int ta_pool_init(ta_Context *context, ta_PoolItem *items, int length, ta_Id id);
+int ta_pool_get(ta_Context *context, ta_PoolItem *items, int length, ta_Id id);
+void ta_pool_update(ta_Context *context, ta_PoolItem *items, int index);
 
-void ta_input_mousemove(ta_Context *ctx, int x, int y);
-void ta_input_mousedown(ta_Context *ctx, int x, int y, int btn);
-void ta_input_mouseup(ta_Context *ctx, int x, int y, int btn);
-void ta_input_scroll(ta_Context *ctx, int x, int y);
-void ta_input_keydown(ta_Context *ctx, int key);
-void ta_input_keyup(ta_Context *ctx, int key);
-void ta_input_text(ta_Context *ctx, const char *text);
+void ta_input_mousemove(ta_Context *context, int x, int y);
+void ta_input_mousedown(ta_Context *context, int x, int y, int button);
+void ta_input_mouseup(ta_Context *context, int x, int y, int button);
+void ta_input_scroll(ta_Context *context, int x, int y);
+void ta_input_keydown(ta_Context *context, int key);
+void ta_input_keyup(ta_Context *context, int key);
+void ta_input_text(ta_Context *context, const char *text);
 
 /*
 ** IME marked text. The text is displayed at the textbox caret and does not
@@ -337,71 +338,71 @@ void ta_input_text(ta_Context *ctx, const char *text);
 ** `cursor` is a UTF-8 byte offset within the marked text. An empty text clears
 ** the composition.
 */
-void ta_input_composition(ta_Context *ctx, const char *text, int cursor);
+void ta_input_composition(ta_Context *context, const char *text, int cursor);
 
 /* Last focused textbox caret rect in layout coordinates; zero if none. */
-int ta_textbox_caret_rect(const ta_Context *ctx, ta_Rect *out);
+int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output);
 
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */
-ta_GpuCommand* ta_push_command(ta_Context *ctx, ta_GpuCommandType type);
-ta_GpuCommand* ta_push_glyphs(ta_Context *ctx, ta_Rect bounds,
+ta_GpuCommand* ta_push_command(ta_Context *context, ta_GpuCommandType type);
+ta_GpuCommand* ta_push_glyphs(ta_Context *context, ta_Rect bounds,
   ta_TextureId texture, ta_Color color, const ta_Glyph *glyphs, int count);
-ta_GpuCommand* ta_push_texture(ta_Context *ctx, ta_Rect rect,
+ta_GpuCommand* ta_push_texture(ta_Context *context, ta_Rect rect,
   ta_TextureId texture, ta_Color tint,
   float u0, float v0, float u1, float v1);
-void ta_texture_used(ta_Context *ctx, ta_TextureId texture, uint64_t revision);
+void ta_texture_used(ta_Context *context, ta_TextureId texture, uint64_t revision);
 
-/* Iterate the final linear display list. `*cmd` must be NULL initially. */
-int ta_next_command(ta_Context *ctx, ta_GpuCommand **cmd);
+/* Iterate the final linear display list. `*command` must be NULL initially. */
+int ta_next_command(ta_Context *context, ta_GpuCommand **command);
 /* Fill a frame description; the caller sets frame_id, time and flags. */
-void ta_get_frame(ta_Context *ctx, ta_Frame *frame);
+void ta_get_frame(ta_Context *context, ta_Frame *frame);
 
-void ta_set_clip(ta_Context *ctx, ta_Rect rect);
-void ta_draw_rect(ta_Context *ctx, ta_Rect rect, ta_Color color);
-void ta_draw_box(ta_Context *ctx, ta_Rect rect, ta_Color color);
-void ta_draw_text(ta_Context *ctx, ta_Font font, const char *str, int len, ta_Vec2 pos, ta_Color color);
-void ta_draw_icon(ta_Context *ctx, int id, ta_Rect rect, ta_Color color);
+void ta_set_clip(ta_Context *context, ta_Rect rect);
+void ta_draw_rect(ta_Context *context, ta_Rect rect, ta_Color color);
+void ta_draw_box(ta_Context *context, ta_Rect rect, ta_Color color);
+void ta_draw_text(ta_Context *context, ta_Font font, const char *string, int length, ta_Vec2 position, ta_Color color);
+void ta_draw_icon(ta_Context *context, int id, ta_Rect rect, ta_Color color);
 
-void ta_layout_row(ta_Context *ctx, int items, const int *widths, int height);
-void ta_layout_width(ta_Context *ctx, int width);
-void ta_layout_height(ta_Context *ctx, int height);
-void ta_layout_begin_column(ta_Context *ctx);
-void ta_layout_end_column(ta_Context *ctx);
-void ta_layout_set_next(ta_Context *ctx, ta_Rect r, int relative);
-ta_Rect ta_layout_next(ta_Context *ctx);
+void ta_layout_row(ta_Context *context, int items, const int *widths, int height);
+void ta_layout_width(ta_Context *context, int width);
+void ta_layout_height(ta_Context *context, int height);
+void ta_layout_begin_column(ta_Context *context);
+void ta_layout_end_column(ta_Context *context);
+void ta_layout_set_next(ta_Context *context, ta_Rect r, int relative);
+ta_Rect ta_layout_next(ta_Context *context);
 
-void ta_draw_control_frame(ta_Context *ctx, ta_Id id, ta_Rect rect, int colorid, int opt);
-void ta_draw_control_text(ta_Context *ctx, const char *str, ta_Rect rect, int colorid, int opt);
-int ta_mouse_over(ta_Context *ctx, ta_Rect rect);
-void ta_update_control(ta_Context *ctx, ta_Id id, ta_Rect rect, int opt);
+void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
+void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
+int ta_mouse_over(ta_Context *context, ta_Rect rect);
+void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options);
 
-#define ta_button(ctx, label)             ta_button_ex(ctx, label, 0, TA_OPT_ALIGNCENTER)
-#define ta_textbox(ctx, buf, bufsz)       ta_textbox_ex(ctx, buf, bufsz, 0)
-#define ta_slider(ctx, value, lo, hi)     ta_slider_ex(ctx, value, lo, hi, 0, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
-#define ta_number(ctx, value, step)       ta_number_ex(ctx, value, step, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
-#define ta_header(ctx, label)             ta_header_ex(ctx, label, 0)
-#define ta_begin_treenode(ctx, label)     ta_begin_treenode_ex(ctx, label, 0)
-#define ta_begin_window(ctx, title, rect) ta_begin_window_ex(ctx, title, rect, 0)
-#define ta_begin_panel(ctx, name)         ta_begin_panel_ex(ctx, name, 0)
+#define ta_button(context, label)             ta_button_ex(context, label, 0, TA_OPT_ALIGNCENTER)
+#define ta_textbox(context, buffer, buffer_size)       ta_textbox_ex(context, buffer, buffer_size, 0)
+#define ta_slider(context, value, lo, hi)     ta_slider_ex(context, value, lo, hi, 0, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
+#define ta_number(context, value, step)       ta_number_ex(context, value, step, TA_SLIDER_FMT, TA_OPT_ALIGNCENTER)
+#define ta_header(context, label)             ta_header_ex(context, label, 0)
+#define ta_begin_treenode(context, label)     ta_begin_treenode_ex(context, label, 0)
+#define ta_begin_window(context, title, rect) ta_begin_window_ex(context, title, rect, 0)
+#define ta_begin_panel(context, name)         ta_begin_panel_ex(context, name, 0)
 
-void ta_text(ta_Context *ctx, const char *text);
-void ta_label(ta_Context *ctx, const char *text);
-int ta_button_ex(ta_Context *ctx, const char *label, int icon, int opt);
-int ta_checkbox(ta_Context *ctx, const char *label, int *state);
-int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r, int opt);
-int ta_textbox_ex(ta_Context *ctx, char *buf, int bufsz, int opt);
-int ta_slider_ex(ta_Context *ctx, ta_Real *value, ta_Real low, ta_Real high, ta_Real step, const char *fmt, int opt);
-int ta_number_ex(ta_Context *ctx, ta_Real *value, ta_Real step, const char *fmt, int opt);
-int ta_header_ex(ta_Context *ctx, const char *label, int opt);
-int ta_begin_treenode_ex(ta_Context *ctx, const char *label, int opt);
-void ta_end_treenode(ta_Context *ctx);
-int ta_begin_window_ex(ta_Context *ctx, const char *title, ta_Rect rect, int opt);
-void ta_end_window(ta_Context *ctx);
-void ta_open_popup(ta_Context *ctx, const char *name);
-int ta_begin_popup(ta_Context *ctx, const char *name);
-void ta_end_popup(ta_Context *ctx);
-void ta_begin_panel_ex(ta_Context *ctx, const char *name, int opt);
-void ta_end_panel(ta_Context *ctx);
+void ta_text(ta_Context *context, const char *text);
+void ta_label(ta_Context *context, const char *text);
+int ta_button_ex(ta_Context *context, const char *label, int icon, int options);
+int ta_checkbox(ta_Context *context, const char *label, int *state);
+int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect, int options);
+int ta_textbox_ex(ta_Context *context, char *buffer, int buffer_size, int options);
+int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high, ta_Real step, const char *format, int options);
+int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step, const char *format, int options);
+int ta_header_ex(ta_Context *context, const char *label, int options);
+int ta_begin_treenode_ex(ta_Context *context, const char *label, int options);
+void ta_end_treenode(ta_Context *context);
+int ta_begin_window_ex(ta_Context *context, const char *title, ta_Rect rect, int options);
+void ta_end_window(ta_Context *context);
+void ta_open_popup(ta_Context *context, const char *name);
+int ta_begin_popup(ta_Context *context, const char *name);
+void ta_end_popup(ta_Context *context);
+void ta_begin_panel_ex(ta_Context *context, const char *name, int options);
+void ta_end_panel(ta_Context *context);
 
 #endif
