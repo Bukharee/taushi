@@ -107,10 +107,11 @@ The CPU reference demo and the Metal demo both settle to
 - Single-line UTF-8 text boxes now have caret editing, grapheme and word
   movement/deletion, double/triple-click selection, numeric filtering,
   selection rendering, horizontal scrolling, host clipboard copy/cut/paste and
-  macOS IME marked text through `NSTextInputClient`. Edit input is an ordered
-  queue of semantic commands (`ta_input_edit`), so native selectors and
-  key-map hosts share one behavior path. Multi-line rich text and the
-  title/caption editor are still separate work.
+  macOS IME marked text through `NSTextInputClient` and a native Cut/Copy/
+  Paste/Select All context menu. Edit input is an ordered queue of semantic
+  commands (`ta_input_edit`), so native selectors and key-map hosts share one
+  behavior path. Multi-line rich text and the title/caption editor are still
+  separate work.
 - One linear, fixed-size 64-byte display list emitted directly by the core.
   Per-root command lists make nested windows/popups correct; there is no jump
   chain and no second CPU command model.

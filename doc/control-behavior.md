@@ -44,7 +44,8 @@ Native platform owns:
 - the system clipboard,
 - platform word/line deletion and movement conventions,
 - accessibility exposure (future),
-- native context menus and spell/grammar services (future).
+- native context menus (implemented for focused text fields) and
+  spell/grammar services (future).
 
 Taushi core owns:
 
@@ -340,7 +341,8 @@ Still a gap:
 | Select/dropdown with modal popup | implemented |
 | Nested menus and type-ahead | gap |
 | Accessibility tree | gap |
-| Undo/redo, spellcheck, native context menu | gap; platform-service work |
+| Native text-field context menu | implemented |
+| Undo/redo and spellcheck | gap; platform-service work |
 
 ## Acceptance tests
 
