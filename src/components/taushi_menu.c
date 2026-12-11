@@ -130,9 +130,13 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int was_open;
   int result = 0;
   int opened = 0;
+  int i;
   ta_Rect popup_rect;
   if (!ctx || !ui || !ui->theme || !items || count <= 0 || !id) {
     return 0;
+  }
+  for (i = 0; i < count; i++) {
+    if (!items[i].label) { return 0; }
   }
   if (!label) { label = ""; }
   was_open = ctx->ui_popup_owner == id;
