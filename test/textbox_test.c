@@ -7,7 +7,9 @@
 #include "taushi_utf8.h"
 
 #define TEXTBOX_ID 0x12345678u
+#define SECOND_TEXTBOX_ID 0x12345679u
 #define TEXT_RECT ta_rect(10, 40, 120, 20)
+#define SECOND_TEXT_RECT ta_rect(10, 70, 120, 20)
 
 static ta_Context *ctx;
 static char clipboard[128];
@@ -83,10 +85,61 @@ static int frame(char *buf, int bufsz, const char *input, int keys) {
   return frame_options(buf, bufsz, input, keys, 0);
 }
 
+static int frame_pair(char *first, int first_size, char *second,
+  int second_size, const char *input, int keys)
+{
+  int res = 0;
+  ctx->mouse_pos = ta_vec2(mouse_x, mouse_y);
+  ctx->mouse_down = mouse_down;
+  ctx->mouse_pressed = mouse_pressed;
+  ctx->mouse_click_count = mouse_click_count;
+  ta_begin(ctx);
+  if (input) { ta_input_text(ctx, input); }
+  if (keys) { ta_input_keydown(ctx, keys); }
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 120))) {
+    res = ta_textbox_raw(ctx, first, first_size, TEXTBOX_ID, TEXT_RECT, 0);
+    res |= ta_textbox_raw(ctx, second, second_size, SECOND_TEXTBOX_ID,
+      SECOND_TEXT_RECT, 0);
+    ta_end_window(ctx);
+  }
+  ta_end(ctx);
+  mouse_pressed = 0;
+  mouse_click_count = 1;
+  return res;
+}
+
+static int edit_frame(char *buf, int bufsz, ta_EditCommand command) {
+  ta_input_edit(ctx, command);
+  return frame(buf, bufsz, NULL, 0);
+}
+
+static int pair_edit_frame(char *first, int first_size, char *second,
+  int second_size, ta_EditCommand command)
+{
+  ta_input_edit(ctx, command);
+  return frame_pair(first, first_size, second, second_size, NULL, 0);
+}
+
+static void reset_field(char *buf, int bufsz, const char *text) {
+  ta_set_focus(ctx, 0);
+  frame(buf, bufsz, NULL, 0);
+  assert(ctx->textbox.id == 0);
+  snprintf(buf, (size_t) bufsz, "%s", text);
+  ta_set_focus(ctx, TEXTBOX_ID);
+  frame(buf, bufsz, NULL, 0);
+  assert(ctx->textbox.id == TEXTBOX_ID);
+  assert(ctx->textbox.history.entry_count == 0);
+  assert(ctx->textbox.history.entry_index == 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
   char buf[32];
+  char big[2048];
+  char first[32];
+  char second[32];
+  size_t arena_position;
   int res;
 
   assert(ta_arena_init(&arena, memory, sizeof(memory)));
@@ -97,6 +150,7 @@ int main(void) {
   ctx->clipboard.set_text = clipboard_set;
   ctx->clipboard.get_text = clipboard_get;
   ta_set_focus(ctx, TEXTBOX_ID);
+  arena_position = ta_arena_pos(&arena);
 
   strcpy(buf, "hello");
   res = frame(buf, sizeof(buf), NULL, 0);
@@ -409,6 +463,234 @@ int main(void) {
   ta_input_composition(ctx, "", 0);
   assert(ctx->composition_text[0] == '\0');
 
-  printf("textbox ok: UTF-8 editing, caret, selection, clipboard, IME, keys\n");
+  /* Empty history: undo and redo are no-ops, not errors. */
+  reset_field(buf, sizeof(buf), "seed");
+  res = edit_frame(buf, sizeof(buf), TA_EDIT_UNDO);
+  assert(res == 0);
+  assert(strcmp(buf, "seed") == 0);
+  res = edit_frame(buf, sizeof(buf), TA_EDIT_REDO);
+  assert(res == 0);
+  assert(strcmp(buf, "seed") == 0);
+
+  /* Typing at the caret coalesces into one bounded undo step. */
+  reset_field(buf, sizeof(buf), "");
+  frame(buf, sizeof(buf), "a", 0);
+  frame(buf, sizeof(buf), "b", 0);
+  frame(buf, sizeof(buf), "c", 0);
+  assert(strcmp(buf, "abc") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  assert(ctx->textbox.history.entry_index == 1);
+  res = edit_frame(buf, sizeof(buf), TA_EDIT_UNDO);
+  assert((res & TA_RES_CHANGE) != 0);
+  assert(strcmp(buf, "") == 0);
+  assert(ctx->textbox.cursor == 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.history.entry_index == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) == 0);
+  res = edit_frame(buf, sizeof(buf), TA_EDIT_REDO);
+  assert((res & TA_RES_CHANGE) != 0);
+  assert(strcmp(buf, "abc") == 0);
+  assert(ctx->textbox.cursor == 3);
+  assert(ctx->textbox.history.entry_index == 1);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) == 0);
+
+  /* Backspace is its own step, separate from the typing run. */
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  assert(strcmp(buf, "ab") == 0);
+  assert(ctx->textbox.history.entry_count == 2);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abc") == 0);
+  assert(ctx->textbox.cursor == 3);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abc") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "ab") == 0);
+
+  /* Word and line deletion are undoable. */
+  reset_field(buf, sizeof(buf), "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_ALT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  ctx->key_down &= ~TA_KEY_ALT;
+  assert(strcmp(buf, "alpha ") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "alpha beta") == 0);
+  assert(ctx->textbox.cursor == 10);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "alpha ") == 0);
+
+  reset_field(buf, sizeof(buf), "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_SUPER;
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  ctx->key_down &= ~TA_KEY_SUPER;
+  assert(strcmp(buf, "") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "alpha beta") == 0);
+
+  reset_field(buf, sizeof(buf), "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_HOME);
+  ctx->key_down |= TA_KEY_ALT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_DELETE);
+  ctx->key_down &= ~TA_KEY_ALT;
+  assert(strcmp(buf, "beta") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "alpha beta") == 0);
+
+  /* Replacing a selection is one undo step that restores the selection. */
+  reset_field(buf, sizeof(buf), "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_SHIFT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_LEFT);
+  frame(buf, sizeof(buf), NULL, TA_KEY_LEFT);
+  frame(buf, sizeof(buf), NULL, TA_KEY_LEFT);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  assert(ctx->textbox.anchor == 6);
+  assert(ctx->textbox.cursor == 3);
+  frame(buf, sizeof(buf), "X", 0);
+  assert(strcmp(buf, "abcX") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abcdef") == 0);
+  assert(ctx->textbox.cursor == 3);
+  assert(ctx->textbox.anchor == 6);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abcX") == 0);
+  assert(ctx->textbox.cursor == 4);
+  assert(ctx->textbox.anchor == 4);
+
+  /* Cut and paste each form one undo step. */
+  reset_field(buf, sizeof(buf), "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+  frame(buf, sizeof(buf), NULL, TA_KEY_CUT);
+  assert(strcmp(buf, "") == 0);
+  assert(strcmp(clipboard, "abcdef") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abcdef") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "") == 0);
+  frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
+  assert(strcmp(buf, "abcdef") == 0);
+  assert(ctx->textbox.history.entry_count == 2);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abcdef") == 0);
+  /* Typing after a paste starts a new step; paste does not absorb it. */
+  frame(buf, sizeof(buf), "g", 0);
+  assert(strcmp(buf, "abcdefg") == 0);
+  assert(ctx->textbox.history.entry_count == 3);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "abcdef") == 0);
+
+  /* Switching the focused field clears history and cannot leak edits. */
+  ta_set_focus(ctx, 0);
+  frame(first, sizeof(first), NULL, 0);
+  assert(ctx->textbox.id == 0);
+  strcpy(first, "abcd");
+  strcpy(second, "");
+  ta_set_focus(ctx, TEXTBOX_ID);
+  frame(first, sizeof(first), NULL, 0);
+  assert(ctx->textbox.id == TEXTBOX_ID);
+  assert(ctx->textbox.history.entry_count == 0);
+  frame(first, sizeof(first), "e", 0);
+  assert(strcmp(first, "abcde") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  ta_set_focus(ctx, SECOND_TEXTBOX_ID);
+  frame_pair(first, sizeof(first), second, sizeof(second), NULL, 0);
+  assert(ctx->textbox.id == SECOND_TEXTBOX_ID);
+  assert(ctx->textbox.history.entry_count == 0);
+  ta_input_text(ctx, "xy");
+  frame_pair(first, sizeof(first), second, sizeof(second), NULL, 0);
+  assert(strcmp(second, "xy") == 0);
+  assert(strcmp(first, "abcde") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  assert(pair_edit_frame(first, sizeof(first), second, sizeof(second),
+    TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(second, "") == 0);
+  assert(strcmp(first, "abcde") == 0);
+  ta_set_focus(ctx, TEXTBOX_ID);
+  frame_pair(first, sizeof(first), second, sizeof(second), NULL, 0);
+  assert(ctx->textbox.id == TEXTBOX_ID);
+  assert(ctx->textbox.history.entry_count == 0);
+  assert(pair_edit_frame(first, sizeof(first), second, sizeof(second),
+    TA_EDIT_UNDO) == 0);
+  assert(strcmp(first, "abcde") == 0);
+
+  /* Entry and text budgets stay bounded under many replacements. */
+  reset_field(buf, sizeof(buf), "12345678");
+  clipboard_set(NULL, "12345678", 8);
+  {
+    int cycle;
+    for (cycle = 0; cycle < TA_TEXTBOX_HISTORY_CAPACITY + 8; cycle++) {
+      frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+      frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
+      assert(strcmp(buf, "12345678") == 0);
+      assert(ctx->textbox.history.entry_count <= TA_TEXTBOX_HISTORY_CAPACITY);
+      assert(ctx->textbox.history.text_used <=
+        TA_TEXTBOX_HISTORY_TEXT_CAPACITY);
+    }
+  }
+  assert(ctx->textbox.history.entry_count == TA_TEXTBOX_HISTORY_CAPACITY);
+  {
+    int retained = ctx->textbox.history.entry_index;
+    int undo_count = 0;
+    while (edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE) {
+      undo_count++;
+      assert(undo_count <= retained);
+    }
+    assert(undo_count == retained);
+    assert(ta_utf8_validate(buf, strlen(buf)));
+    while (edit_frame(buf, sizeof(buf), TA_EDIT_REDO) & TA_RES_CHANGE) {
+      undo_count--;
+      assert(undo_count >= 0);
+    }
+    assert(undo_count == 0);
+    assert(strcmp(buf, "12345678") == 0);
+  }
+
+  /* An edit larger than the whole history budget clears history safely. */
+  ta_set_focus(ctx, 0);
+  frame(big, sizeof(big), NULL, 0);
+  memset(big, 'a', sizeof(big) - 1);
+  big[sizeof(big) - 1] = '\0';
+  ta_set_focus(ctx, TEXTBOX_ID);
+  frame(big, sizeof(big), NULL, 0);
+  assert(ctx->textbox.history.entry_count == 0);
+  frame(big, sizeof(big), NULL, TA_KEY_SELECT_ALL);
+  frame(big, sizeof(big), NULL, TA_KEY_BACKSPACE);
+  assert(big[0] == '\0');
+  assert(ctx->textbox.history.entry_count == 0);
+  assert(edit_frame(big, sizeof(big), TA_EDIT_UNDO) == 0);
+  assert(big[0] == '\0');
+
+  /* An externally changed buffer invalidates history instead of corrupting. */
+  reset_field(buf, sizeof(buf), "abc");
+  frame(buf, sizeof(buf), "d", 0);
+  assert(strcmp(buf, "abcd") == 0);
+  assert(ctx->textbox.history.entry_count == 1);
+  strcpy(buf, "wxyz");
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) == 0);
+  assert(strcmp(buf, "wxyz") == 0);
+  assert(ctx->textbox.history.entry_count == 0);
+
+  /* Grapheme edits round-trip through the byte history. */
+  reset_field(buf, sizeof(buf), "a\xc3\xa9");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  assert(strcmp(buf, "a") == 0);
+  assert(edit_frame(buf, sizeof(buf), TA_EDIT_UNDO) & TA_RES_CHANGE);
+  assert(strcmp(buf, "a\xc3\xa9") == 0);
+  assert(ctx->textbox.cursor == 3);
+  assert(ta_utf8_validate(buf, strlen(buf)));
+
+  /* The history lives inside ta_Context; frames and undo never move the
+  ** caller's arena. */
+  assert(ta_arena_pos(&arena) == arena_position);
+
+  printf("textbox ok: UTF-8 editing, caret, selection, clipboard, IME, undo\n");
   return 0;
 }
