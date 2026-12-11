@@ -2302,7 +2302,8 @@ static void begin_root_container(ta_Context *context, ta_Container *container) {
   container->is_root = 1;
   /* set as hover root if the mouse is overlapping this container and it has a
   ** higher zindex than the current hover root */
-  if (rect_overlaps_vec2(container->rect, context->mouse_pos) &&
+  if (!container->no_input &&
+      rect_overlaps_vec2(container->rect, context->mouse_pos) &&
       (!context->next_hover_root ||
        container->zindex > context->next_hover_root->zindex)
   ) {
@@ -2332,6 +2333,7 @@ int ta_begin_window_ex(ta_Context *context, const char *title, ta_Rect rect,
   ta_Id id = ta_get_id(context, title, strlen(title));
   ta_Container *container = get_container(context, id, options);
   if (!container || !container->open) { return 0; }
+  container->no_input = (options & TA_OPT_NOINPUT) != 0;
   push(context->id_stack, id);
 
   if (container->rect.w == 0) { container->rect = rect; }
@@ -2444,6 +2446,22 @@ int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
   return ta_begin_window_ex(context, name, rect,
     TA_OPT_POPUP | TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
     TA_OPT_CLOSED);
+}
+
+
+int ta_begin_overlay_at(ta_Context *context, const char *name, ta_Rect rect) {
+  const int options = TA_OPT_NOINPUT | TA_OPT_NOFRAME | TA_OPT_NOTITLE |
+    TA_OPT_NORESIZE | TA_OPT_NOSCROLL;
+  ta_Id id;
+  ta_Container *container;
+  if (!context || !name) { return 0; }
+  id = ta_get_id(context, name, strlen(name));
+  container = get_container(context, id, options);
+  if (!container) { return 0; }
+  container->rect = rect;
+  container->open = 1;
+  ta_bring_to_front(context, container);
+  return ta_begin_window_ex(context, name, rect, options);
 }
 
 

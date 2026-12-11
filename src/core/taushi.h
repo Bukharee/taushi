@@ -102,7 +102,11 @@ enum {
   TA_OPT_FOCUSABLE    = (1 << 14),
   /* Allow interaction while a modal popup is open. Only the popup contents
   ** and its opener should use this. */
-  TA_OPT_POPUP_CHILD  = (1 << 15)
+  TA_OPT_POPUP_CHILD  = (1 << 15),
+  /* A root that draws above other roots but never becomes the hover root.
+  ** Tooltips and other decorative overlays use this so they cannot steal
+  ** pointer input from the UI underneath. */
+  TA_OPT_NOINPUT      = (1 << 16)
 };
 
 enum {
@@ -241,6 +245,7 @@ typedef struct {
   int zindex;
   int open;
   int is_root;
+  int no_input;
 } ta_Container;
 
 typedef struct {
@@ -403,6 +408,10 @@ void ta_set_time(ta_Context *context, double seconds);
 ** it stays open. Popups are roots, so z-order is handled by the core. */
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);
 int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect);
+/* Begin a decorative root at an explicit rect. It is brought to the front,
+** does not clip to panels and never becomes the hover root, so pointer input
+** passes through to the UI underneath. */
+int ta_begin_overlay_at(ta_Context *context, const char *name, ta_Rect rect);
 void ta_set_focus(ta_Context *context, ta_Id id);
 ta_Id ta_get_id(ta_Context *context, const void *data, int size);
 void ta_push_id(ta_Context *context, const void *data, int size);
