@@ -46,7 +46,7 @@ static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 {
   const ta_UiTheme *t = ui->theme;
   ta_Font font = tab_font(ui);
-  int height = t->control_sm;
+  int height = t->control_sm - 4;
   int y;
   int x = rect.x;
   int i;
@@ -87,20 +87,20 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
     if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
-      ta_ui_focus_outline(ctx, item, (float) t->radius_md,
+      ta_ui_focus_outline(ctx, item, (float) t->radius_sm,
         t->focus_width, t->border_strong);
     }
     if (i == *active) {
       ta_Color shadow = t->shadow;
       shadow.a = 22;
-      ta_ui_round_rect(ctx, item, (float) t->radius_md, t->tab_active);
+      ta_ui_round_rect(ctx, item, (float) t->radius_sm, t->tab_active);
       ta_draw_rect(ctx, ta_rect(item.x + 5, item.y + item.h,
         item.w - 10, 1), shadow);
       shadow.a = 12;
       ta_draw_rect(ctx, ta_rect(item.x + 7, item.y + item.h + 1,
         item.w - 14, 1), shadow);
     } else if (hover) {
-      ta_ui_round_rect(ctx, item, (float) t->radius_md, t->tab_hover);
+      ta_ui_round_rect(ctx, item, (float) t->radius_sm, t->tab_hover);
     }
     ta_ui_label(ctx, ui, tab_font(ui), item, labels[i],
       i == *active || hover ? t->text : t->text_muted,

@@ -186,7 +186,7 @@ static int create_text_ui(void) {
       !create_editor_font(&font_small, text_face_ui, 10.0f, scale) ||
       !create_editor_font(&font_label, text_face_ui, 10.0f, scale) ||
       !create_editor_font(&font_caption, text_face_ui, 8.0f, scale) ||
-      !create_editor_font(&font_tab, text_face_ui, 12.0f, scale) ||
+      !create_editor_font(&font_tab, text_face_ui, 10.0f, scale) ||
       !create_editor_font(&font_title, text_face_ui, 28.0f, scale) ||
       !create_editor_font(&font_mono, text_face_mono, 10.0f, scale)) {
     return 0;
