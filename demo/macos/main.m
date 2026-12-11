@@ -415,8 +415,10 @@ static int key_for_event(NSEvent *event) {
     case 51: return TA_KEY_BACKSPACE;
     case 53: return TA_KEY_ESCAPE;
     case 115: return TA_KEY_HOME;
+    case 116: return TA_KEY_PAGE_UP;
     case 117: return TA_KEY_DELETE;
     case 119: return TA_KEY_END;
+    case 121: return TA_KEY_PAGE_DOWN;
     case 123: return TA_KEY_LEFT;
     case 124: return TA_KEY_RIGHT;
     case 125: return TA_KEY_DOWN;
@@ -433,6 +435,8 @@ static int key_for_event(NSEvent *event) {
     case NSHomeFunctionKey: return TA_KEY_HOME;
     case NSEndFunctionKey: return TA_KEY_END;
     case NSDeleteFunctionKey: return TA_KEY_DELETE;
+    case NSPageUpFunctionKey: return TA_KEY_PAGE_UP;
+    case NSPageDownFunctionKey: return TA_KEY_PAGE_DOWN;
     default: return 0;
   }
 }
@@ -484,6 +488,7 @@ static ta_EditCommand edit_command_for_modified_key(int key,
         key == TA_KEY_LEFT || key == TA_KEY_RIGHT ||
         key == TA_KEY_HOME || key == TA_KEY_END ||
         key == TA_KEY_UP || key == TA_KEY_DOWN ||
+        key == TA_KEY_PAGE_UP || key == TA_KEY_PAGE_DOWN ||
         key == TA_KEY_RETURN || key == TA_KEY_TAB ||
         key == TA_KEY_ESCAPE) {
       ta_input_keydown(ctx, key);
@@ -659,6 +664,10 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     command = TA_EDIT_INCREMENT;
   } else if (selector == @selector(moveDown:)) {
     command = TA_EDIT_DECREMENT;
+  } else if (selector == @selector(pageUp:)) {
+    command = TA_EDIT_PAGE_INCREMENT;
+  } else if (selector == @selector(pageDown:)) {
+    command = TA_EDIT_PAGE_DECREMENT;
   } else if (selector == @selector(selectAll:)) {
     command = TA_EDIT_SELECT_ALL;
   } else if (selector == @selector(copy:)) {

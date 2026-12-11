@@ -679,6 +679,12 @@ void ta_input_keydown(ta_Context *context, int key) {
   if (key & TA_KEY_DOWN) {
     ta_input_push_edit(context, TA_EDIT_DECREMENT, shift);
   }
+  if (key & TA_KEY_PAGE_UP) {
+    ta_input_push_edit(context, TA_EDIT_PAGE_INCREMENT, shift);
+  }
+  if (key & TA_KEY_PAGE_DOWN) {
+    ta_input_push_edit(context, TA_EDIT_PAGE_DECREMENT, shift);
+  }
 }
 
 
@@ -1864,6 +1870,8 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
             break;
           case TA_EDIT_INCREMENT:
           case TA_EDIT_DECREMENT:
+          case TA_EDIT_PAGE_INCREMENT:
+          case TA_EDIT_PAGE_DECREMENT:
             /* Number fields consume these; a plain text box ignores them. */
             break;
           default:
