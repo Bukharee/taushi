@@ -220,6 +220,26 @@ int main(void) {
   frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
   assert(strcmp(buf, "x y") == 0);
 
-  printf("textbox ok: UTF-8 editing, caret, selection, clipboard, keys\n");
+  /* Marked text stays out of the caller buffer until committed. */
+  strcpy(buf, "ab");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ta_input_composition(ctx, "\xe3\x81\xab", 3);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "ab") == 0);
+  assert(strcmp(ctx->composition_text, "\xe3\x81\xab") == 0);
+  {
+    ta_Rect caret;
+    assert(ta_textbox_caret_rect(ctx, &caret));
+    assert(caret.w == 1 && caret.h > 0);
+  }
+  ta_input_text(ctx, "\xe6\x97\xa5");
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(strcmp(buf, "ab\xe6\x97\xa5") == 0);
+  assert(ctx->composition_text[0] == '\0');
+  ta_input_composition(ctx, "\xe6\x9c\xac", 3);
+  ta_input_composition(ctx, "", 0);
+  assert(ctx->composition_text[0] == '\0');
+
+  printf("textbox ok: UTF-8 editing, caret, selection, clipboard, IME, keys\n");
   return 0;
 }

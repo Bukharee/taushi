@@ -121,6 +121,7 @@ enum {
 
 #define TA_INPUT_TEXT_CAPACITY 256
 #define TA_CLIPBOARD_TEXT_CAPACITY 512
+#define TA_COMPOSITION_TEXT_CAPACITY 256
 
 
 typedef struct ta_Context ta_Context;
@@ -232,6 +233,9 @@ struct ta_Context {
   ta_TextBoxState textbox;
   ta_Clipboard clipboard;
   char clipboard_text[TA_CLIPBOARD_TEXT_CAPACITY];
+  char composition_text[TA_COMPOSITION_TEXT_CAPACITY];
+  uint32_t composition_cursor;
+  ta_Rect textbox_caret_rect;
 
   /* budgeted display storage, carved from the caller's arena */
   ta_GpuCommand *commands;
@@ -326,6 +330,17 @@ void ta_input_scroll(ta_Context *ctx, int x, int y);
 void ta_input_keydown(ta_Context *ctx, int key);
 void ta_input_keyup(ta_Context *ctx, int key);
 void ta_input_text(ta_Context *ctx, const char *text);
+
+/*
+** IME marked text. The text is displayed at the textbox caret and does not
+** modify the caller's buffer until the host commits it with ta_input_text().
+** `cursor` is a UTF-8 byte offset within the marked text. An empty text clears
+** the composition.
+*/
+void ta_input_composition(ta_Context *ctx, const char *text, int cursor);
+
+/* Last focused textbox caret rect in layout coordinates; zero if none. */
+int ta_textbox_caret_rect(const ta_Context *ctx, ta_Rect *out);
 
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */

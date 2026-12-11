@@ -232,6 +232,7 @@ void ta_begin(ta_Context *ctx) {
   ctx->root_stack.idx = 0;
   ctx->root_list.idx = 0;
   ctx->scroll_target = NULL;
+  ctx->textbox_caret_rect = ta_rect(0, 0, 0, 0);
   ctx->hover_root = ctx->next_hover_root;
   ctx->next_hover_root = NULL;
   ctx->mouse_delta.x = ctx->mouse_pos.x - ctx->last_mouse_pos.x;
@@ -289,6 +290,8 @@ void ta_end(ta_Context *ctx) {
   ctx->input_text[0] = '\0';
   if (ctx->textbox.id && ctx->focus != ctx->textbox.id) {
     memset(&ctx->textbox, 0, sizeof(ctx->textbox));
+    ctx->composition_text[0] = '\0';
+    ctx->composition_cursor = 0;
   }
   ctx->mouse_pressed = 0;
   ctx->scroll_delta = ta_vec2(0, 0);
@@ -520,7 +523,10 @@ void ta_input_text(ta_Context *ctx, const char *text) {
   size_t offset = 0;
   size_t add = 0;
   size_t capacity;
-  if (!ctx || !text || !text[0]) { return; }
+  if (!ctx) { return; }
+  ctx->composition_text[0] = '\0';
+  ctx->composition_cursor = 0;
+  if (!text || !text[0]) { return; }
   current = strlen(ctx->input_text);
   length = strlen(text);
   capacity = sizeof(ctx->input_text) - 1;
@@ -536,6 +542,42 @@ void ta_input_text(ta_Context *ctx, const char *text) {
   memcpy(ctx->input_text + current, text, add);
   ctx->input_text[current + add] = '\0';
 }
+
+
+void ta_input_composition(ta_Context *ctx, const char *text, int cursor) {
+  size_t length;
+  size_t offset = 0;
+  size_t add = 0;
+  size_t capacity;
+  if (!ctx) { return; }
+  if (!text || !text[0]) {
+    ctx->composition_text[0] = '\0';
+    ctx->composition_cursor = 0;
+    return;
+  }
+  length = strlen(text);
+  capacity = sizeof(ctx->composition_text) - 1;
+  while (offset < length) {
+    ta_Utf8Codepoint cp;
+    if (!ta_utf8_decode(text, length, offset, &cp)) { break; }
+    if (cp.size > capacity - add) { break; }
+    add += cp.size;
+    offset += cp.size;
+  }
+  memcpy(ctx->composition_text, text, add);
+  ctx->composition_text[add] = '\0';
+  if (cursor < 0) { cursor = 0; }
+  if ((size_t) cursor > add) { cursor = (int) add; }
+  ctx->composition_cursor = (uint32_t) cursor;
+}
+
+
+int ta_textbox_caret_rect(const ta_Context *ctx, ta_Rect *out) {
+  if (!ctx || !out) { return 0; }
+  *out = ctx->textbox_caret_rect;
+  return out->w > 0 && out->h > 0;
+}
+
 
 
 /*============================================================================
@@ -1306,24 +1348,40 @@ int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
     int texth;
     int textw;
     int caret_x;
+    int comp_len;
+    int comp_width;
+    int comp_caret;
+    int visual_width;
+    int visual_caret;
     int max_scroll;
     int textx;
     int texty;
+    uint32_t comp_cursor;
     if (inner_w < 1) { inner_w = 1; }
     font = ctx->style->font;
     texth = ctx->text_height(font);
     textw = ctx->text_width(font, buf, (int) len);
     caret_x = ctx->text_width(font, buf, (int) ctx->textbox.cursor);
+    comp_len = (int) strlen(ctx->composition_text);
+    comp_width = comp_len > 0
+      ? ctx->text_width(font, ctx->composition_text, comp_len) : 0;
+    comp_cursor = textbox_boundary(ctx->composition_text,
+      (uint32_t) comp_len, ctx->composition_cursor);
+    comp_caret = comp_len > 0
+      ? ctx->text_width(font, ctx->composition_text, (int) comp_cursor) : 0;
+    visual_width = textw + comp_width;
+    visual_caret = caret_x + comp_caret;
     texty = r.y + (r.h - texth) / 2;
-    max_scroll = textw > inner_w ? textw - inner_w : 0;
-    if (textw <= inner_w) {
+    max_scroll = visual_width > inner_w ? visual_width - inner_w : 0;
+    if (visual_width <= inner_w) {
       ctx->textbox.scroll_x = 0.0f;
     }
-    if ((float) caret_x - ctx->textbox.scroll_x > (float) (inner_w - 1)) {
-      ctx->textbox.scroll_x = (float) (caret_x - inner_w + 1);
+    if ((float) visual_caret - ctx->textbox.scroll_x >
+        (float) (inner_w - 1)) {
+      ctx->textbox.scroll_x = (float) (visual_caret - inner_w + 1);
     }
-    if ((float) caret_x < ctx->textbox.scroll_x) {
-      ctx->textbox.scroll_x = (float) caret_x;
+    if ((float) visual_caret < ctx->textbox.scroll_x) {
+      ctx->textbox.scroll_x = (float) visual_caret;
     }
     if (ctx->textbox.scroll_x < 0.0f) { ctx->textbox.scroll_x = 0.0f; }
     if (ctx->textbox.scroll_x > (float) max_scroll) {
@@ -1339,12 +1397,31 @@ int ta_textbox_raw(ta_Context *ctx, char *buf, int bufsz, ta_Id id, ta_Rect r,
           selection_color);
       }
     }
-    ta_draw_text(ctx, font, buf, -1, ta_vec2(textx, texty), color);
-    if ((float) caret_x >= ctx->textbox.scroll_x &&
-        (float) caret_x <= ctx->textbox.scroll_x + (float) inner_w) {
-      ta_draw_rect(ctx, ta_rect(textx + caret_x, texty, 1, texth),
+    if (comp_len > 0) {
+      if (ctx->textbox.cursor > 0) {
+        ta_draw_text(ctx, font, buf, (int) ctx->textbox.cursor,
+          ta_vec2(textx, texty), color);
+      }
+      ta_draw_text(ctx, font, ctx->composition_text, comp_len,
+        ta_vec2(textx + caret_x, texty), color);
+      if (comp_width > 0) {
+        ta_draw_rect(ctx, ta_rect(textx + caret_x, texty + texth - 1,
+          comp_width, 1), caret_color);
+      }
+      if (ctx->textbox.cursor < len) {
+        ta_draw_text(ctx, font, buf + ctx->textbox.cursor,
+          (int) (len - ctx->textbox.cursor),
+          ta_vec2(textx + caret_x + comp_width, texty), color);
+      }
+    } else {
+      ta_draw_text(ctx, font, buf, -1, ta_vec2(textx, texty), color);
+    }
+    if ((float) visual_caret >= ctx->textbox.scroll_x &&
+        (float) visual_caret <= ctx->textbox.scroll_x + (float) inner_w) {
+      ta_draw_rect(ctx, ta_rect(textx + visual_caret, texty, 1, texth),
         caret_color);
     }
+    ctx->textbox_caret_rect = ta_rect(textx + visual_caret, texty, 1, texth);
     ta_pop_clip_rect(ctx);
   } else {
     ta_draw_control_text(ctx, buf, r, TA_COLOR_TEXT, opt);
