@@ -5,5 +5,5 @@ demo/macos/*.dSYM/
 *.o
 doc/
 .DS_Store
-build/
+build*/
 *.ppm
