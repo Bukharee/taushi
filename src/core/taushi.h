@@ -138,6 +138,9 @@ enum {
 #define TA_COMPOSITION_TEXT_CAPACITY 256
 #define TA_EDIT_EVENT_CAPACITY 128
 #define TA_FOCUS_ORDER_CAPACITY 128
+#define TA_SELECT_TYPE_AHEAD_CAPACITY 32
+/* Consecutive keystrokes reset after this many idle frames. */
+#define TA_SELECT_TYPE_AHEAD_FRAMES 30
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -361,6 +364,11 @@ struct ta_Context {
   ta_Id ui_popup_owner;
   int ui_popup_frame;
   int popup_modal;
+  /* Themed select popup: keyboard-active option, distinct from the committed
+  ** caller value, plus fixed type-ahead text. */
+  int ui_select_active;
+  int ui_select_type_ahead_frame;
+  char ui_select_type_ahead[TA_SELECT_TYPE_AHEAD_CAPACITY];
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
