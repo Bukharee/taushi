@@ -94,12 +94,13 @@ The CPU reference demo and the Metal demo both settle to
   text controls.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
-  sliders, checkboxes, radio buttons, tabs, section headers and badges. Tab
-  order is explicit through `TA_OPT_FOCUSABLE`; buttons, checkboxes, tabs,
-  sliders and sections have keyboard activation/navigation. Radius, borders,
-  focus rings and shadows are tokens; setting them to zero removes them. A
-  headless test covers widget state, focus order, keyboard control and token
-  removal.
+  sliders, checkboxes, radio buttons, tabs, section headers, selects and
+  badges. Tab order is explicit through `TA_OPT_FOCUSABLE`; buttons,
+  checkboxes, tabs, sliders and sections have keyboard activation/navigation.
+  Select popups use core popup roots, so they draw above panel clips and block
+  input underneath while open. Radius, borders, focus rings and shadows are
+  tokens; setting them to zero removes them. A headless test covers widget
+  state, focus order, keyboard control, popup selection and token removal.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.

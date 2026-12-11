@@ -285,15 +285,22 @@ first byte.
 
 ## Select, dropdown, menu and combobox
 
-Not implemented in the themed kit yet. Contract to follow when added:
+`ta_ui_select` is implemented for a fixed option list:
 
-- Collapsed control shows the current value.
-- Click/Enter/Space opens; Escape closes; click outside closes.
-- Up/Down moves the active option; Enter commits; Home/End jump.
-- The active option is visually distinct from the selected option.
-- Type-ahead selects by label.
-- Menus are not focus traps; focus returns to the opener on close.
-- Popup clipping and z-order use the existing root/popup model.
+- Collapsed control shows the current value and a chevron.
+- Click/Enter/Space opens; Escape closes; clicking outside closes.
+- Up/Down wraps the selected option while open.
+- The popup is a core root, so it draws above panels and outside their clip.
+- While open, the popup is modal: pointer input underneath is blocked by
+  `TA_OPT_POPUP_CHILD` and `popup_modal`.
+- The selected option is visually distinct from hover.
+
+Still a gap:
+
+- Home/End in the option list,
+- type-ahead,
+- a separate active vs. selected option,
+- nested submenus and keyboard-only menu traversal.
 
 ## Tooltip
 
@@ -330,7 +337,8 @@ Not implemented in the themed kit yet. Contract to follow when added:
 | Checkbox/Space and section keyboard toggle | implemented |
 | Radio button (click/Space) | implemented |
 | Radio group arrow navigation | gap |
-| Select/dropdown/menu | gap |
+| Select/dropdown with modal popup | implemented |
+| Nested menus and type-ahead | gap |
 | Accessibility tree | gap |
 | Undo/redo, spellcheck, native context menu | gap; platform-service work |
 
