@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #define TOP_H 40
 #define RAIL_W 52
@@ -37,7 +38,9 @@ enum {
   ID_MUTED,
   ID_EYE,
   ID_LOCK,
-  ID_VOLUME
+  ID_VOLUME,
+  ID_RULER,
+  ID_CLIP_BASE = 0x5000
 };
 
 typedef struct {
@@ -56,6 +59,25 @@ static const MockAsset assets[] = {
 };
 #define ASSET_COUNT ((int) (sizeof(assets) / sizeof(assets[0])))
 
+typedef struct {
+  int track;
+  float start;
+  float duration;
+  const char *label;
+  int kind;
+  ta_Color fill;
+  ta_Color border;
+} MockClip;
+
+static const MockClip clips[] = {
+  { 0, 1.0f, 6.0f, "Interview A", 0, { 18, 64, 53, 255 }, { 0, 163, 85, 160 } },
+  { 0, 8.5f, 4.0f, "City B-roll", 0, { 28, 44, 61, 255 }, { 82, 139, 190, 160 } },
+  { 0, 13.5f, 3.0f, "Title", 2, { 57, 48, 64, 255 }, { 149, 112, 180, 160 } },
+  { 1, 1.0f, 10.0f, "Music bed", 1, { 31, 55, 43, 255 }, { 0, 163, 85, 130 } },
+  { 1, 12.0f, 5.0f, "Voice over", 1, { 30, 47, 66, 255 }, { 82, 139, 190, 130 } }
+};
+#define CLIP_COUNT ((int) (sizeof(clips) / sizeof(clips[0])))
+
 static int active_tool;
 static int media_tab;
 static int selected_asset;
@@ -63,6 +85,9 @@ static int inspector_tab;
 static int align_tab = 1;
 static int playing;
 static int muted;
+static int selected_clip;
+static float timeline_zoom = 1.0f;
+static float playhead_seconds = 5.0f;
 static int visible = 1;
 static int show_transform = 1;
 static int show_appearance = 1;
@@ -132,6 +157,8 @@ static void panel_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect r,
     label, t->text_muted, TA_UI_TEXT_LEFT);
 }
 
+static void timeline_time(float seconds, char *buf, int cap, int frames);
+
 static void draw_preview(ta_Context *ctx, const ta_Ui *ui, ta_Rect area) {
   const ta_UiTheme *t = ui->theme;
   int avail_w = area.w - 48;
@@ -187,27 +214,31 @@ static void draw_preview(ta_Context *ctx, const ta_Ui *ui, ta_Rect area) {
     int cx = transport.x + transport.w / 2;
     int cy = transport.y + 23;
     ta_Rect play_rect = ta_rect(cx - 16, cy - 16, 32, 32);
+    ta_Id play_id = ID_TOOL_BASE + 20;
     ta_ui_round_rect(ctx, play_rect, 16.0f, t->brand);
-    icon_btn(ctx, ui, ta_rect(cx - 8, cy - 8, 16, 16),
-      playing ? SF_ICON_PAUSE : SF_ICON_PLAY, TA_UI_BUTTON_GHOST,
-      ID_TOOL_BASE + 20);
+    ta_ui_icon(ctx, ui, playing ? SF_ICON_PAUSE : SF_ICON_PLAY,
+      ta_rect(cx - 8, cy - 8, 16, 16), t->brand_text);
+    ta_update_control(ctx, play_id, play_rect, 0);
+    if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->focus == play_id) {
+      playing = !playing;
+    }
     icon_btn(ctx, ui, ta_rect(cx - 58, cy - 12, 24, 24),
       SF_ICON_SKIP_BACK, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 21);
     icon_btn(ctx, ui, ta_rect(cx + 34, cy - 12, 24, 24),
       SF_ICON_SKIP_FORWARD, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 22);
-    text(ctx, ui, ui->fonts.mono, ta_rect(transport.x + 16, transport.y + 14,
-      100, 18), "00:00:05:12", t->text, TA_UI_TEXT_LEFT);
+    {
+      char cur[32];
+      timeline_time(playhead_seconds, cur, sizeof(cur), 1);
+      text(ctx, ui, ui->fonts.mono,
+        ta_rect(transport.x + 16, transport.y + 14, 100, 18), cur,
+        t->text, TA_UI_TEXT_LEFT);
+    }
     text(ctx, ui, ui->fonts.mono, ta_rect(transport.x + 112, transport.y + 14,
       100, 18), "/ 00:00:30:00", t->text_faint, TA_UI_TEXT_LEFT);
     icon_btn(ctx, ui, ta_rect(transport.x + transport.w - 76, cy - 12, 24, 24),
       muted ? SF_ICON_MUTE : SF_ICON_VOLUME, TA_UI_BUTTON_GHOST, ID_VOLUME);
     icon_btn(ctx, ui, ta_rect(transport.x + transport.w - 44, cy - 12, 24, 24),
       SF_ICON_FULLSCREEN, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 23);
-  }
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) &&
-      ta_mouse_over(ctx, ta_rect(transport.x + transport.w / 2 - 16,
-        transport.y + 7, 32, 32))) {
-    playing = !playing;
   }
 }
 
@@ -392,6 +423,198 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
   ta_pop_clip_rect(ctx);
 }
 
+
+static void clamp_playhead(float duration) {
+  if (playhead_seconds < 0.0f) { playhead_seconds = 0.0f; }
+  if (playhead_seconds > duration) { playhead_seconds = duration; }
+}
+
+static void timeline_time(float seconds, char *buf, int cap, int frames) {
+  int total = (int) seconds;
+  int h = total / 3600;
+  int m = (total / 60) % 60;
+  int s = total % 60;
+  int f = frames ? (int) ((seconds - (float) total) * 24.0f) : 0;
+  if (frames) {
+    snprintf(buf, cap, "%02d:%02d:%02d:%02d", h, m, s, f);
+  } else {
+    snprintf(buf, cap, "%02d:%02d", m, s);
+  }
+}
+
+static void draw_timeline_clip(ta_Context *ctx, const ta_Ui *ui,
+  ta_Rect r, const MockClip *clip, int i)
+{
+  const ta_UiTheme *t = ui->theme;
+  ta_Id id = ID_CLIP_BASE + (ta_Id) i;
+  int selected = selected_clip == i;
+  int hover;
+  int bars;
+  int n;
+  ta_update_control(ctx, id, r, 0);
+  hover = ctx->hover == id;
+  ta_ui_frame(ctx, ui, r, clip->fill,
+    selected ? t->brand : clip->border, 5.0f, selected ? 2 : 1);
+  ta_push_clip_rect(ctx, r);
+  if (clip->kind == 0) {
+    bars = r.w / 18;
+    for (n = 0; n < bars; n++) {
+      int bx = r.x + 6 + n * 18;
+      ta_ui_round_rect(ctx, ta_rect(bx, r.y + 6, 10, r.h - 24),
+        2.0f, alpha_color(clip->border, 60));
+    }
+  } else if (clip->kind == 1) {
+    bars = r.w / 4;
+    for (n = 0; n < bars; n++) {
+      int h = 3 + ((n * 11 + i * 7) % (r.h / 2));
+      int bx = r.x + 3 + n * 4;
+      ta_ui_round_rect(ctx, ta_rect(bx, r.y + r.h - 8 - h, 2, h),
+        1.0f, alpha_color(clip->border, 150));
+    }
+  }
+  if (r.w > 56) {
+    text(ctx, ui, ui->fonts.small,
+      ta_rect(r.x + 7, r.y + 4, r.w - 14, 16), clip->label,
+      selected || hover ? t->text : t->text_muted, TA_UI_TEXT_LEFT);
+  }
+  ta_pop_clip_rect(ctx);
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hover) {
+    selected_clip = i;
+  }
+}
+
+static void draw_timeline(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
+{
+  const ta_UiTheme *t = ui->theme;
+  int toolbar_h = 36;
+  int ruler_h = 24;
+  int track_h = (area.h - toolbar_h - ruler_h) / 2;
+  int track_y;
+  int track_x = TRACK_HEAD_W;
+  int lane_w = area.w - TRACK_HEAD_W;
+  float pps;
+  float duration = 30.0f;
+  int i;
+  char timebuf[32];
+  ta_Rect toolbar = ta_rect(area.x, area.y, area.w, toolbar_h);
+  ta_Rect ruler = ta_rect(track_x, area.y + toolbar_h + 1, lane_w, ruler_h);
+  int playhead_x;
+  if (track_h < 44) { return; }
+  fill(ctx, area, t->surface);
+  line_h(ctx, 0, area.y, area.w, t->border);
+
+  fill(ctx, toolbar, t->surface);
+  line_h(ctx, 0, toolbar.y + toolbar_h - 1, area.w, t->border);
+  icon_btn(ctx, ui, ta_rect(12, toolbar.y + 7, 24, 24), SF_ICON_TRASH,
+    TA_UI_BUTTON_GHOST, ID_DELETE);
+  icon_btn(ctx, ui, ta_rect(42, toolbar.y + 7, 24, 24), SF_ICON_SCISSORS,
+    TA_UI_BUTTON_GHOST, ID_SPLIT);
+  icon_btn(ctx, ui, ta_rect(72, toolbar.y + 7, 24, 24), SF_ICON_COPY,
+    TA_UI_BUTTON_GHOST, ID_COPY);
+  timeline_time(playhead_seconds, timebuf, sizeof(timebuf), 1);
+  text(ctx, ui, ui->fonts.mono,
+    ta_rect(area.w / 2 - 60, toolbar.y + 9, 120, 18), timebuf,
+    t->text, TA_UI_TEXT_CENTER);
+  icon_btn(ctx, ui, ta_rect(area.w - 82, toolbar.y + 7, 24, 24),
+    SF_ICON_ZOOM_OUT, TA_UI_BUTTON_GHOST, ID_ZOOM_OUT);
+  icon_btn(ctx, ui, ta_rect(area.w - 52, toolbar.y + 7, 24, 24),
+    SF_ICON_ZOOM_IN, TA_UI_BUTTON_GHOST, ID_ZOOM_IN);
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == ID_ZOOM_OUT) {
+    timeline_zoom *= 0.8f;
+    if (timeline_zoom < 0.5f) { timeline_zoom = 0.5f; }
+  }
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == ID_ZOOM_IN) {
+    timeline_zoom *= 1.25f;
+    if (timeline_zoom > 2.0f) { timeline_zoom = 2.0f; }
+  }
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == ID_DELETE) {
+    selected_clip = -1;
+  }
+
+  pps = ((float) lane_w - 12.0f) / duration * timeline_zoom;
+  if (pps < 18.0f) { pps = 18.0f; }
+  playhead_x = track_x + (int) (playhead_seconds * pps);
+
+  fill(ctx, ta_rect(0, area.y + toolbar_h, TRACK_HEAD_W,
+    area.h - toolbar_h), t->surface);
+  line_v(ctx, TRACK_HEAD_W - 1, area.y + toolbar_h,
+    area.h - toolbar_h, t->border);
+  fill(ctx, ruler, t->background);
+  line_h(ctx, 0, ruler.y + ruler.h - 1, area.w, t->border);
+  for (i = 0; i <= 30; i++) {
+    int x = track_x + (int) (i * pps);
+    int major = (i % 5) == 0;
+    if (x > area.w) { break; }
+    ta_ui_round_rect(ctx, ta_rect(x, ruler.y + (major ? 8 : 14), 1,
+      major ? 10 : 5), 0.0f, major ? t->text_faint : t->border_strong);
+    if (major && x + 44 < area.w) {
+      timeline_time((float) i, timebuf, sizeof(timebuf), 0);
+      text(ctx, ui, ui->fonts.mono,
+        ta_rect(x + 4, ruler.y + 3, 60, 14), timebuf, t->text_muted,
+        TA_UI_TEXT_LEFT);
+    }
+  }
+  {
+    ta_Id id = ID_RULER;
+    ta_Rect hr = ta_rect(track_x, ruler.y, lane_w, ruler.h);
+    ta_update_control(ctx, id, hr, 0);
+    if (ctx->focus == id && (ctx->mouse_down & TA_MOUSE_LEFT)) {
+      playhead_seconds = (ctx->mouse_pos.x - track_x) / pps;
+      clamp_playhead(duration);
+    }
+  }
+
+  track_y = area.y + toolbar_h + ruler_h;
+  for (i = 0; i < 2; i++) {
+    ta_Rect header = ta_rect(0, track_y + i * track_h, TRACK_HEAD_W,
+      track_h);
+    ta_Rect lane = ta_rect(track_x, track_y + i * track_h, lane_w,
+      track_h);
+    fill(ctx, header, t->background);
+    line_h(ctx, 0, header.y + track_h - 1, TRACK_HEAD_W, t->border);
+    line_v(ctx, TRACK_HEAD_W - 1, header.y, track_h, t->border);
+    text(ctx, ui, ui->fonts.label,
+      ta_rect(12, header.y + 8, 100, 14), i == 0 ? "V1" : "A1",
+      t->text_muted, TA_UI_TEXT_LEFT);
+    if (i == 0) {
+      icon_btn(ctx, ui, ta_rect(TRACK_HEAD_W - 64, header.y + 6, 20, 20),
+        SF_ICON_EYE, TA_UI_BUTTON_GHOST, ID_EYE);
+      icon_btn(ctx, ui, ta_rect(TRACK_HEAD_W - 36, header.y + 6, 20, 20),
+        SF_ICON_LOCK, TA_UI_BUTTON_GHOST, ID_LOCK);
+    } else {
+      icon_btn(ctx, ui, ta_rect(TRACK_HEAD_W - 64, header.y + 6, 20, 20),
+        muted ? SF_ICON_MUTE : SF_ICON_VOLUME, TA_UI_BUTTON_GHOST, ID_VOLUME);
+      icon_btn(ctx, ui, ta_rect(TRACK_HEAD_W - 36, header.y + 6, 20, 20),
+        SF_ICON_LOCK, TA_UI_BUTTON_GHOST, ID_LOCK);
+    }
+    fill(ctx, lane, i == 0 ? t->background : t->surface);
+    {
+      int g;
+      for (g = 0; g <= 30; g += 5) {
+        int gx = track_x + (int) (g * pps);
+        line_v(ctx, gx, lane.y, lane.h, alpha_color(t->border, 90));
+      }
+    }
+  }
+  for (i = 0; i < CLIP_COUNT; i++) {
+    const MockClip *clip = &clips[i];
+    int x = track_x + (int) (clip->start * pps);
+    int w = (int) (clip->duration * pps);
+    int y = track_y + clip->track * track_h + 7;
+    if (x < track_x) { w -= track_x - x; x = track_x; }
+    if (x + w > area.w) { w = area.w - x; }
+    if (w < 4) { continue; }
+    draw_timeline_clip(ctx, ui, ta_rect(x, y, w, track_h - 14), clip, i);
+  }
+  playhead_x = track_x + (int) (playhead_seconds * pps);
+  if (playhead_x >= track_x && playhead_x <= area.w) {
+    ta_ui_round_rect(ctx, ta_rect(playhead_x, ruler.y + 2, 1,
+      area.h - ruler.y - 2), 0.0f, t->brand);
+    ta_ui_round_rect(ctx, ta_rect(playhead_x - 4, ruler.y + 1, 9, 7),
+      3.0f, t->brand);
+  }
+}
+
 void editor_ui_frame(ta_Context *ctx, const ta_Ui *ui, int width,
   int height)
 {
@@ -455,9 +678,5 @@ void editor_ui_frame(ta_Context *ctx, const ta_Ui *ui, int width,
 
   draw_inspector(ctx, ui, inspector);
 
-  fill(ctx, timeline, t->surface);
-  line_h(ctx, 0, timeline.y, width, t->border);
-  text(ctx, ui, ui->fonts.label,
-    ta_rect(16, timeline.y + 12, 160, 18),
-    "Timeline", t->text_muted, TA_UI_TEXT_LEFT);
+  draw_timeline(ctx, ui, timeline);
 }
