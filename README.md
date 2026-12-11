@@ -36,12 +36,12 @@ AppKit host work and are tested. The API is not stable yet (`0.1.0`).
 
 ```
 src/core/            immediate-mode widgets, layout, input, display list,
-                     damage cache
+                     UTF-8, damage cache
 src/painter/         GPU command ABI and backend interface
 src/backend/cpu/     reference software backend (same display list)
 src/backend/metal/   Metal backend (MVP: retained texture, CPU tile cache)
 src/platform/macos/  production AppKit host plan
-src/text/            portable text engine, UTF-8, glyph cache and UI bridge
+src/text/            portable text engine, glyph cache and UI bridge
 src/text/coretext/   optional macOS Core Text backend
 src/text/harfbuzz/   optional HarfBuzz + FreeType backend
 examples/            headless text example

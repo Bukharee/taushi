@@ -14,7 +14,7 @@ clang -fobjc-arc -fmodules -O2 -g \
   "$ROOT/src/core/taushi_memory.c" \
   "$ROOT/src/core/taushi_cache.c" \
   "$ROOT/src/text/taushi_text.c" \
-  "$ROOT/src/text/taushi_utf8.c" \
+  "$ROOT/src/core/taushi_utf8.c" \
   "$ROOT/src/text/taushi_glyph_cache.c" \
   "$ROOT/src/text/taushi_text_ui.c" \
   "$ROOT/src/text/coretext/taushi_text_coretext.m" \

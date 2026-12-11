@@ -60,7 +60,8 @@ endfunction()
 add_library(taushi_core STATIC
   src/core/taushi.c
   src/core/taushi_memory.c
-  src/core/taushi_cache.c)
+  src/core/taushi_cache.c
+  src/core/taushi_utf8.c)
 taushi_target(taushi_core ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 taushi_export_name(taushi_core core)
 
@@ -89,7 +90,6 @@ taushi_export_name(taushi_cpu cpu)
 
 add_library(taushi_text STATIC
   src/text/taushi_text.c
-  src/text/taushi_utf8.c
   src/text/taushi_glyph_cache.c)
 taushi_target(taushi_text
   ${CMAKE_CURRENT_SOURCE_DIR}/src/text
@@ -228,7 +228,7 @@ if(TAUSHI_BUILD_TESTS)
   add_test(NAME gpu_test COMMAND gpu_test)
 
   taushi_test(utf8_test test/utf8_test.c)
-  target_link_libraries(utf8_test PRIVATE taushi_text)
+  target_link_libraries(utf8_test PRIVATE taushi_core)
   add_test(NAME utf8_test COMMAND utf8_test)
 
   taushi_test(text_layout_test test/text_layout_test.c)
@@ -363,11 +363,11 @@ install(FILES
   src/core/taushi_display.h
   src/core/taushi_memory.h
   src/core/taushi_cache.h
+  src/core/taushi_utf8.h
   src/painter/taushi_gpu.h
   src/backend/cpu/taushi_cpu.h
   src/text/taushi_text.h
   src/text/taushi_text_backend.h
-  src/text/taushi_utf8.h
   src/text/taushi_glyph_cache.h
   src/text/taushi_text_ui.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
