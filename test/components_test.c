@@ -425,6 +425,47 @@ static void test_slider_keyboard(ta_Context *ctx, const ta_Ui *ui) {
   assert(value == 100.0f);
 }
 
+static void test_text_input_selection(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiTheme *theme)
+{
+  ta_Rect rect = ta_rect(0, 200, 200, 28);
+  char buffer[32] = "hello";
+  int i;
+  int found_selection = 0;
+
+  ta_input_mousemove(ctx, 40, 214);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, rect, buffer, sizeof(buffer), 88, "Name", 0);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, rect, buffer, sizeof(buffer), 88, "Name", 0);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, rect, buffer, sizeof(buffer), 88, "Name", 0);
+  end(ctx);
+  assert(ctx->focus == 88);
+
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  begin(ctx);
+  ta_ui_text_input(ctx, ui, rect, buffer, sizeof(buffer), 88, "Name", 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 5);
+
+  for (i = 0; i < ctx->display_count; i++) {
+    ta_Color color = ctx->display[i].color;
+    if (color.r == theme->selection.r && color.g == theme->selection.g &&
+        color.b == theme->selection.b && color.a == theme->selection.a) {
+      found_selection = 1;
+      break;
+    }
+  }
+  assert(found_selection);
+}
+
 static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect number_rect = ta_rect(0, 240, 200, 28);
   ta_Rect radio_rect = ta_rect(0, 280, 200, 28);
@@ -558,6 +599,7 @@ int main(void) {
   test_tabs(ctx, &ui);
   test_section_and_checkbox(ctx, &ui);
   test_slider_and_input(ctx, &ui);
+  test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
