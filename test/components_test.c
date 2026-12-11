@@ -555,6 +555,186 @@ static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static int radio_group_frame(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiRadioItem *items, int count, int *selected)
+{
+  int res;
+  begin(ctx);
+  res = ta_ui_radio_group(ctx, ui, items, count, selected, 502);
+  end(ctx);
+  return res;
+}
+
+static int press_radio_group_key(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiRadioItem *items, int count, int *selected, int key)
+{
+  int res;
+  ta_input_keydown(ctx, key);
+  res = radio_group_frame(ctx, ui, items, count, selected);
+  ta_input_keyup(ctx, key);
+  return res;
+}
+
+static void test_radio_group(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiRadioItem items[3];
+  ta_UiButtonDesc before;
+  ta_UiButtonDesc after;
+  ta_Rect before_rect = ta_rect(0, 288, 100, 28);
+  ta_Rect after_rect = ta_rect(0, 416, 100, 28);
+  int selected = 99;
+  int res;
+  ta_Id first_id;
+  ta_Id second_id;
+  ta_Id third_id;
+
+  items[0].rect = ta_rect(0, 320, 200, 28);
+  items[0].label = "Off";
+  items[0].value = -10;
+  items[1].rect = ta_rect(0, 352, 200, 28);
+  items[1].label = "Bypass";
+  items[1].value = 4;
+  items[2].rect = ta_rect(0, 384, 200, 28);
+  items[2].label = "Solo";
+  items[2].value = 25;
+
+  memset(&before, 0, sizeof(before));
+  memset(&after, 0, sizeof(after));
+  before.label = "Before";
+  before.id = 700;
+  after.label = "After";
+  after.id = 701;
+
+  /* A value outside the group stays untouched until the user acts. */
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_focus(ctx, 0);
+  res = radio_group_frame(ctx, ui, items, 3, &selected);
+  assert(res == 0);
+  assert(selected == 99);
+  assert(ctx->focus == 0);
+
+  /* Capture item ids through hover so focus assertions name the same rows. */
+  ta_input_mousemove(ctx, items[0].rect.x + 8, items[0].rect.y + 14);
+  radio_group_frame(ctx, ui, items, 3, &selected);
+  first_id = ctx->hover;
+  ta_input_mousemove(ctx, items[1].rect.x + 8, items[1].rect.y + 14);
+  radio_group_frame(ctx, ui, items, 3, &selected);
+  second_id = ctx->hover;
+  ta_input_mousemove(ctx, items[2].rect.x + 8, items[2].rect.y + 14);
+  radio_group_frame(ctx, ui, items, 3, &selected);
+  third_id = ctx->hover;
+  assert(first_id && second_id && third_id);
+  assert(first_id != second_id);
+  assert(first_id != third_id);
+  assert(second_id != third_id);
+
+  /* Clicking the label area selects the row and moves focus there. */
+  assert(ctx->hover == third_id);
+  ta_input_mousedown(ctx, items[2].rect.x + 8, items[2].rect.y + 14,
+    TA_MOUSE_LEFT);
+  radio_group_frame(ctx, ui, items, 3, &selected);
+  assert(ctx->focus == third_id);
+  ta_input_mouseup(ctx, items[2].rect.x + 8, items[2].rect.y + 14,
+    TA_MOUSE_LEFT);
+  res = radio_group_frame(ctx, ui, items, 3, &selected);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 25);
+  assert(ctx->focus == third_id);
+
+  /* Space checks the focused radio even when another value is selected. */
+  ta_set_focus(ctx, second_id);
+  radio_group_frame(ctx, ui, items, 3, &selected);
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  res = radio_group_frame(ctx, ui, items, 3, &selected);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 4);
+  assert(ctx->focus == second_id);
+
+  /* Right/Left and Down/Up move selection and focus; Home/End jump. */
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_RIGHT);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 25);
+  assert(ctx->focus == third_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_UP);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 4);
+  assert(ctx->focus == second_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_LEFT);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == -10);
+  assert(ctx->focus == first_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_DOWN);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 4);
+  assert(ctx->focus == second_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_RIGHT);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 25);
+  assert(ctx->focus == third_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_HOME);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == -10);
+  assert(ctx->focus == first_id);
+
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_END);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 25);
+  assert(ctx->focus == third_id);
+
+  /* Up at the first row wraps to the last, keeping focus in the group. */
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_HOME);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == -10);
+  assert(ctx->focus == first_id);
+  res = press_radio_group_key(ctx, ui, items, 3, &selected, TA_KEY_UP);
+  assert(res & TA_RES_CHANGE);
+  assert(selected == 25);
+  assert(ctx->focus == third_id);
+
+  /* The whole group is one Tab stop: entering lands on the selected row and
+  ** the next Tab leaves the group instead of walking every radio. */
+  selected = 4;
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_focus(ctx, 0);
+  begin(ctx);
+  ta_ui_button(ctx, ui, before_rect, &before);
+  ta_ui_radio_group(ctx, ui, items, 3, &selected, 502);
+  ta_ui_button(ctx, ui, after_rect, &after);
+  end(ctx);
+
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, before_rect, &before);
+  ta_ui_radio_group(ctx, ui, items, 3, &selected, 502);
+  ta_ui_button(ctx, ui, after_rect, &after);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  assert(ctx->focus == 700);
+
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, before_rect, &before);
+  ta_ui_radio_group(ctx, ui, items, 3, &selected, 502);
+  ta_ui_button(ctx, ui, after_rect, &after);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  assert(ctx->focus == second_id);
+
+  ta_input_keydown(ctx, TA_KEY_TAB);
+  begin(ctx);
+  ta_ui_button(ctx, ui, before_rect, &before);
+  ta_ui_radio_group(ctx, ui, items, 3, &selected, 502);
+  ta_ui_button(ctx, ui, after_rect, &after);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_TAB);
+  assert(ctx->focus == 701);
+}
+
 static void test_select(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
@@ -649,10 +829,11 @@ int main(void) {
   test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
+  test_radio_group(ctx, &ui);
   test_select(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
-    " slider, number, radio, select, input, icons\n");
+    " slider, number, radio, radio group, select, input, icons\n");
   return 0;
 }
