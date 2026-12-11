@@ -364,8 +364,8 @@ Still a gap for menus:
 - It uses `TA_OPT_NOINPUT`, so it never becomes the hover root and pointer
   input passes through to the UI underneath.
 - It never calls `ta_update_control`, so it never takes focus.
-- Pointer leave, a click, a key press/release, scrolling, or an open modal
-  popup hides it and restarts the delay.
+- Pointer leave, a click, a key press/release, typing, IME composition,
+  scrolling, or an open modal popup hides it and restarts the delay.
 - Tooltip width is bounded; long text clips instead of growing the popup past
   the configured maximum.
 

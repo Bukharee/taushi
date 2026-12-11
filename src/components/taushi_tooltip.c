@@ -67,7 +67,8 @@ void ta_ui_tooltip(ta_Context *ctx, const ta_Ui *ui, ta_Rect target,
   }
   has_input = (ctx->mouse_pressed | ctx->mouse_released |
     ctx->key_pressed | ctx->key_released) != 0 ||
-    ctx->scroll_delta.x != 0 || ctx->scroll_delta.y != 0;
+    ctx->scroll_delta.x != 0 || ctx->scroll_delta.y != 0 ||
+    ctx->edit_event_count > 0 || ctx->composition_text[0] != '\0';
   over = ta_mouse_over(ctx, target);
   if (has_input || !over) {
     if (ctx->ui_tooltip_id == id) {
