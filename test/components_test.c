@@ -1040,6 +1040,14 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
   assert(fabsf(number - 25.05f) < 0.001f);
   assert(strcmp(buffer, "25.05") == 0);
 
+  ta_input_keydown(ctx, TA_KEY_ALT);
+  ta_input_keydown(ctx, TA_KEY_DOWN);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
+  ta_input_keyup(ctx, TA_KEY_DOWN);
+  ta_input_keyup(ctx, TA_KEY_ALT);
+  assert(fabsf(number - 25.0f) < 0.001f);
+  assert(strcmp(buffer, "25.00") == 0);
+
   /* Typing updates the model; invalid text reverts on blur. */
   ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
   frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 302);
@@ -1146,6 +1154,31 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
   assert(strcmp(buffer, "100,00") == 0);
   assert(number == 100.0f);
+
+  /* A valid blur commits with the configured separator; invalid text
+  ** reverts to the last valid model value. */
+  ta_set_focus(ctx, 303);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_text(ctx, "42,5");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(fabsf(number - 42.5f) < 0.001f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "42,50") == 0);
+
+  ta_set_focus(ctx, 303);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_text(ctx, "-");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  assert(fabsf(number - 42.5f) < 0.001f);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 303);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  assert(strcmp(buffer, "42,50") == 0);
+  assert(fabsf(number - 42.5f) < 0.001f);
 }
 
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
