@@ -28,43 +28,54 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     return 0;
   }
   t = ui->theme;
-  for (i = 0; i < count; i++) {
-    ta_Rect r = rect;
-    ta_Id id;
-    int hover;
-    r.w = rect.w / count;
-    r.x = rect.x + r.w * i;
-    id = tab_id(ctx, active, labels[i]);
-    ta_update_control(ctx, id, r, i == *active ? TA_OPT_FOCUSABLE : 0);
-    if (ta_accessibility_consume_press(ctx, id)) {
-      ta_set_focus(ctx, id);
-      if (*active != i) {
+  {
+    ta_Rect content = tui_inset(rect, 3);
+    ta_ui_round_rect(ctx, rect, (float) t->radius_lg, t->tab_track);
+    if (content.w < 1) { content.w = 1; }
+    if (content.h < 1) { content.h = 1; }
+    for (i = 0; i < count; i++) {
+      int x0 = content.x + content.w * i / count;
+      int x1 = content.x + content.w * (i + 1) / count;
+      ta_Rect cell = ta_rect(x0, content.y, x1 - x0, content.h);
+      ta_Id id = tab_id(ctx, active, labels[i]);
+      int hover;
+      ta_update_control(ctx, id, cell, i == *active ? TA_OPT_FOCUSABLE : 0);
+      if (ta_accessibility_consume_press(ctx, id)) {
+        ta_set_focus(ctx, id);
+        if (*active != i) {
+          *active = i;
+          changed = 1;
+        }
+      }
+      if (ctx->focus == id) { focus_index = i; }
+      hover = ctx->hover == id;
+      if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
+        ta_ui_focus_outline(ctx, cell, (float) t->radius_md,
+          t->focus_width, t->border_strong);
+      }
+      if (i == *active) {
+        /* Match the shadcn tab trigger: a rounded inset pill with its own
+        ** fill, border, a soft shadow below and a light bevel on top. */
+        ta_draw_rect(ctx, ta_rect(cell.x + 4, cell.y + cell.h,
+          cell.w - 8, 1), t->tab_shadow);
+        ta_ui_frame(ctx, ui, cell, t->tab_active, t->tab_border,
+          (float) t->radius_md, t->border_width);
+        ta_draw_rect(ctx, ta_rect(cell.x + 5, cell.y + 1,
+          cell.w - 10, 1), t->tab_highlight);
+      } else if (hover) {
+        ta_ui_round_rect(ctx, cell, (float) t->radius_md, t->tab_hover);
+      }
+      {
+        ta_Rect tr = tui_inset(cell, t->pad_x / 2);
+        ta_ui_label(ctx, ui, ui->fonts.label, tr, labels[i],
+          i == *active || hover ? t->text : t->text_muted,
+          TA_UI_TEXT_CENTER);
+      }
+      if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
+          ctx->mouse_pressed_id == id && hover && *active != i) {
         *active = i;
         changed = 1;
       }
-    }
-    if (ctx->focus == id) { focus_index = i; }
-    hover = ctx->hover == id;
-    if (ctx->focus == id && t->focus_width > 0) {
-      ta_ui_focus_outline(ctx, tui_inset(r, 1), (float) t->radius_sm,
-        t->focus_width, t->focus_ring);
-    }
-    if (i == *active) {
-      ta_ui_round_rect(ctx, tui_inset(r, 1), (float) t->radius_sm,
-        t->surface_raised);
-    } else if (hover) {
-      ta_ui_round_rect(ctx, tui_inset(r, 1), (float) t->radius_sm,
-        t->surface_hover);
-    }
-    {
-      ta_Rect tr = tui_inset(r, t->pad_x / 2);
-      ta_ui_label(ctx, ui, ui->fonts.label, tr, labels[i],
-        i == *active ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
-    }
-    if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-        ctx->mouse_pressed_id == id && hover && *active != i) {
-      *active = i;
-      changed = 1;
     }
   }
   if (focus_index >= 0) {
@@ -91,17 +102,20 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
   }
-  for (i = 0; i < count; i++) {
-    ta_Rect r = rect;
-    ta_Id id = tab_id(ctx, active, labels[i]);
-    ta_AccessibilityNode *node;
-    r.w = rect.w / count;
-    r.x = rect.x + r.w * i;
-    node = ta_accessibility_register(ctx, id, TA_ACCESSIBILITY_ROLE_TAB, r,
-      labels[i], NULL);
-    if (node) {
-      node->is_focused = ctx->focus == id;
-      node->is_selected = i == *active;
+  {
+    ta_Rect content = tui_inset(rect, 3);
+    for (i = 0; i < count; i++) {
+      ta_Id id = tab_id(ctx, active, labels[i]);
+      ta_AccessibilityNode *node;
+      int x0 = content.x + content.w * i / count;
+      int x1 = content.x + content.w * (i + 1) / count;
+      ta_Rect r = ta_rect(x0, content.y, x1 - x0, content.h);
+      node = ta_accessibility_register(ctx, id, TA_ACCESSIBILITY_ROLE_TAB, r,
+        labels[i], NULL);
+      if (node) {
+        node->is_focused = ctx->focus == id;
+        node->is_selected = i == *active;
+      }
     }
   }
   return changed;

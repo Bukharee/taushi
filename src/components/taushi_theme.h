@@ -22,6 +22,13 @@ typedef struct {
   ta_Color surface_raised;
   ta_Color surface_hover;
   ta_Color surface_pressed;
+  /* Tab strip: a dark well with a raised active keycap. */
+  ta_Color tab_track;
+  ta_Color tab_active;
+  ta_Color tab_hover;
+  ta_Color tab_border;
+  ta_Color tab_highlight;
+  ta_Color tab_shadow;
   ta_Color text;
   ta_Color text_muted;
   ta_Color text_faint;
