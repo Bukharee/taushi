@@ -735,51 +735,149 @@ static void test_radio_group(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->focus == 701);
 }
 
-static void test_select(ta_Context *ctx, const ta_Ui *ui) {
+static int draw_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id)
+{
+  int changed;
+  begin(ctx);
+  changed = ta_ui_select(ctx, ui, rect, labels, count, selected, id);
+  end(ctx);
+  return changed;
+}
+
+static int select_item_y(const ta_Ui *ui, ta_Rect rect, int index)
+{
+  const ta_UiTheme *theme = ui->theme;
+  return rect.y + rect.h + 2 + theme->pad_x +
+    index * theme->control_sm + theme->control_sm / 2;
+}
+
+static void open_select_with_mouse(ta_Context *ctx, const ta_Ui *ui,
+  ta_Rect rect, const char *const *labels, int count, int *selected,
+  ta_Id id)
+{
+  int x = rect.x + 40;
+  int y = rect.y + rect.h / 2;
+  ta_input_mousemove(ctx, x, y);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+  ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+  ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+  assert(ctx->ui_popup_owner == id);
+  /* The popup is a root; it is drawn on the following frame. */
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+}
+
+static void open_select_with_keyboard(ta_Context *ctx, const ta_Ui *ui,
+  ta_Rect rect, const char *const *labels, int count, int *selected,
+  ta_Id id)
+{
+  ta_set_focus(ctx, id);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+  assert(ctx->focus == id);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == id);
+  draw_select(ctx, ui, rect, labels, count, selected, id);
+}
+
+static int press_select_key(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id, int key)
+{
+  int changed;
+  ta_input_keydown(ctx, key);
+  changed = draw_select(ctx, ui, rect, labels, count, selected, id);
+  ta_input_keyup(ctx, key);
+  return changed;
+}
+
+static void test_select_pointer(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
   int selected = 0;
+  int item_y;
 
   ta_input_mousemove(ctx, 500, 500);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
+  draw_select(ctx, ui, rect, labels, 3, &selected, 77);
   assert(selected == 0);
 
-  ta_input_mousemove(ctx, 40, 14);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-  ta_input_mousedown(ctx, 40, 14, TA_MOUSE_LEFT);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-  ta_input_mouseup(ctx, 40, 14, TA_MOUSE_LEFT);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-  assert(ctx->ui_popup_owner == 77);
+  open_select_with_mouse(ctx, ui, rect, labels, 3, &selected, 77);
 
-  /* The popup is a root; it is drawn on the following frame. */
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-
-  ta_input_mousemove(ctx, 40, 74);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-  ta_input_mousedown(ctx, 40, 74, TA_MOUSE_LEFT);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
-  ta_input_mouseup(ctx, 40, 74, TA_MOUSE_LEFT);
-  begin(ctx);
-  ta_ui_select(ctx, ui, rect, labels, 3, &selected, 77);
-  end(ctx);
+  item_y = select_item_y(ui, rect, 1);
+  ta_input_mousemove(ctx, 40, item_y);
+  draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  ta_input_mousedown(ctx, 40, item_y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  ta_input_mouseup(ctx, 40, item_y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, 3, &selected, 77);
   assert(selected == 1);
   assert(ctx->ui_popup_owner == 0);
   assert(ctx->popup_modal == 0);
+}
+
+static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "One", "Two", "Three" };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  int selected = 0;
+  int changed;
+
+  /* Home/End and arrow keys move the active option without committing. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_END);
+  assert(changed == 0);
+  assert(selected == 0);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 2);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 77);
+
+  /* Up and Down wrap while open and never write the caller's value. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_DOWN);
+  assert(changed == 0);
+  assert(selected == 2);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_UP);
+  assert(changed == 0);
+  assert(selected == 2);
+
+  /* Escape cancels the active option and closes the popup. */
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_ESCAPE);
+  assert(changed == 0);
+  assert(selected == 2);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 77);
+
+  /* Home moves to the first option; Enter commits that active option. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_HOME);
+  assert(changed == 0);
+  assert(selected == 2);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 0);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Active and selected are separate: moving to Two does not change the
+  ** committed value until Enter is pressed. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_DOWN);
+  assert(changed == 0);
+  assert(selected == 0);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 1);
 }
 
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
@@ -830,7 +928,8 @@ int main(void) {
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
   test_radio_group(ctx, &ui);
-  test_select(ctx, &ui);
+  test_select_pointer(ctx, &ui);
+  test_select_keyboard(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
