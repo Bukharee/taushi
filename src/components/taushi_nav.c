@@ -19,7 +19,26 @@ static ta_Id tab_id(ta_Context *ctx, const int *active, const char *label) {
 
 static ta_Font tab_font(const ta_Ui *ui)
 {
-  return ui->fonts.caption ? ui->fonts.caption : ui->fonts.label;
+  if (ui->fonts.tab) { return ui->fonts.tab; }
+  if (ui->fonts.caption) { return ui->fonts.caption; }
+  return ui->fonts.label;
+}
+
+int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,
+  const char *const *labels, int count)
+{
+  const ta_UiTheme *t;
+  ta_Font font;
+  int width = 0;
+  int i;
+  if (!ctx || !ui || !ui->theme || !labels || count <= 0) { return 0; }
+  t = ui->theme;
+  font = tab_font(ui);
+  for (i = 0; i < count; i++) {
+    width += ctx->text_width(font, labels[i], -1) + t->pad_x * 2;
+    if (i + 1 < count) { width += t->gap / 2; }
+  }
+  return width;
 }
 
 static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -27,10 +46,11 @@ static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 {
   const ta_UiTheme *t = ui->theme;
   ta_Font font = tab_font(ui);
-  int height = ctx->text_height(font) + 4;
+  int height = t->control_sm;
   int y;
   int x = rect.x;
   int i;
+  (void) ctx;
   if (height > rect.h) { height = rect.h; }
   y = rect.y + (rect.h - height) / 2;
   for (i = 0; i <= index; i++) {
@@ -67,14 +87,20 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
     if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
-      ta_ui_focus_outline(ctx, item, (float) t->radius_xs,
+      ta_ui_focus_outline(ctx, item, (float) t->radius_md,
         t->focus_width, t->border_strong);
     }
     if (i == *active) {
-      /* areator PanelTabs: active is bg-muted (dark RGB 38), not an accent
-      ** color. That maps to surface_raised in the editor theme. */
-      ta_ui_round_rect(ctx, item, (float) t->radius_xs,
-        t->surface_raised);
+      ta_Color shadow = t->shadow;
+      shadow.a = 22;
+      ta_ui_round_rect(ctx, item, (float) t->radius_md, t->tab_active);
+      ta_draw_rect(ctx, ta_rect(item.x + 5, item.y + item.h,
+        item.w - 10, 1), shadow);
+      shadow.a = 12;
+      ta_draw_rect(ctx, ta_rect(item.x + 7, item.y + item.h + 1,
+        item.w - 14, 1), shadow);
+    } else if (hover) {
+      ta_ui_round_rect(ctx, item, (float) t->radius_md, t->tab_hover);
     }
     ta_ui_label(ctx, ui, tab_font(ui), item, labels[i],
       i == *active || hover ? t->text : t->text_muted,
