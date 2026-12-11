@@ -842,10 +842,12 @@ static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
     TA_KEY_DOWN);
   assert(changed == 0);
   assert(selected == 2);
+  assert(ctx->ui_popup_owner == 77);
   changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
     TA_KEY_UP);
   assert(changed == 0);
   assert(selected == 2);
+  assert(ctx->ui_popup_owner == 77);
 
   /* Escape cancels the active option and closes the popup. */
   changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
@@ -861,6 +863,7 @@ static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
     TA_KEY_HOME);
   assert(changed == 0);
   assert(selected == 2);
+  assert(ctx->ui_popup_owner == 77);
   changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
     TA_KEY_RETURN);
   assert(changed == 1);
