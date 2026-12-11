@@ -10,13 +10,14 @@ typedef struct {
   uint64_t revision;
 } DemoText;
 
-int demo_text_width(const char *text, int len);
+int demo_text_width(const char *string, int length);
 int demo_text_height(void);
 
 /* Create the backend texture for the demo's R8 glyph/icon atlas. */
-int demo_text_create_atlas(ta_Backend *backend, ta_TextureId *atlas);
+int demo_text_create_atlas(ta_Backend *backend, ta_TextureId *atlas_id);
 
-/* `atlas` must be a TA_TEXTURE_R8 texture containing the 128x128 demo atlas. */
-void demo_text_init(DemoText *text, ta_TextureId atlas);
+/* `atlas_id` must refer to a TA_TEXTURE_R8 texture containing the 128x128
+** demo atlas. */
+void demo_text_init(DemoText *demo_text, ta_TextureId atlas_id);
 
 #endif
