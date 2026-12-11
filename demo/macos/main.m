@@ -343,8 +343,43 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
   ta_input_mouseup(ctx, (int) p.x, (int) p.y, TA_MOUSE_LEFT);
 }
+- (void)contextCut:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_CUT);
+}
+- (void)contextCopy:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_COPY);
+}
+- (void)contextPaste:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_PASTE);
+}
+- (void)contextSelectAll:(id)sender {
+  (void) sender;
+  ta_input_edit(ctx, TA_EDIT_SELECT_ALL);
+}
 - (void)rightMouseDown:(NSEvent*)event {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  if (ctx && ctx->textbox.id) {
+    NSMenu *menu = [[NSMenu alloc] init];
+    NSArray *items = @[
+      @[ @"Cut", NSStringFromSelector(@selector(contextCut:)) ],
+      @[ @"Copy", NSStringFromSelector(@selector(contextCopy:)) ],
+      @[ @"Paste", NSStringFromSelector(@selector(contextPaste:)) ],
+      @[ @"Select All", NSStringFromSelector(@selector(contextSelectAll:)) ]
+    ];
+    for (NSUInteger i = 0; i < items.count; i++) {
+      NSArray *entry = items[i];
+      NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:entry[0]
+        action:NSSelectorFromString(entry[1]) keyEquivalent:@""];
+      item.target = self;
+      [menu addItem:item];
+    }
+    ta_input_mousemove(ctx, (int) p.x, (int) p.y);
+    [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+    return;
+  }
   ta_input_mousedown(ctx, (int) p.x, (int) p.y, TA_MOUSE_RIGHT);
 }
 - (void)rightMouseUp:(NSEvent*)event {
