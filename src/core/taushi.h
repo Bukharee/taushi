@@ -91,7 +91,11 @@ enum {
   TA_OPT_AUTOSIZE     = (1 << 9),
   TA_OPT_POPUP        = (1 << 10),
   TA_OPT_CLOSED       = (1 << 11),
-  TA_OPT_EXPANDED     = (1 << 12)
+  TA_OPT_EXPANDED     = (1 << 12),
+  /* Single-line text boxes accept only an optional sign, digits and one
+  ** decimal point. Intermediate values such as "", "-", or "1." stay valid
+  ** while editing; callers parse the buffer when they need a number. */
+  TA_OPT_NUMERIC      = (1 << 13)
 };
 
 enum {
@@ -289,6 +293,7 @@ struct ta_Context {
   ta_Vec2 scroll_delta;
   int mouse_down;
   int mouse_pressed;
+  int mouse_click_count;
   int key_down;
   int key_pressed;
   char input_text[TA_INPUT_TEXT_CAPACITY];
@@ -327,6 +332,11 @@ void ta_pool_update(ta_Context *context, ta_PoolItem *items, int index);
 
 void ta_input_mousemove(ta_Context *context, int x, int y);
 void ta_input_mousedown(ta_Context *context, int x, int y, int button);
+/* Hosts with native click counting pass 1, 2 or 3 here. `ta_input_mousedown`
+** behaves like a click count of 1. Text boxes use the count for word and
+** select-all gestures. */
+void ta_input_mousedown_ex(ta_Context *context, int x, int y, int button,
+  int click_count);
 void ta_input_mouseup(ta_Context *context, int x, int y, int button);
 void ta_input_scroll(ta_Context *context, int x, int y);
 void ta_input_keydown(ta_Context *context, int key);

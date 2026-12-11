@@ -16,6 +16,7 @@ static int mouse_x;
 static int mouse_y;
 static int mouse_down;
 static int mouse_pressed;
+static int mouse_click_count = 1;
 
 static int text_width(ta_Font font, const char *text, int len) {
   (void) font;
@@ -49,22 +50,30 @@ static int clipboard_get(void *user, char *out, int capacity) {
   return len;
 }
 
-static int frame(char *buf, int bufsz, const char *input, int keys) {
+static int frame_options(char *buf, int bufsz, const char *input, int keys,
+  int options)
+{
   int res;
   ctx->mouse_pos = ta_vec2(mouse_x, mouse_y);
   ctx->mouse_down = mouse_down;
   ctx->mouse_pressed = mouse_pressed;
+  ctx->mouse_click_count = mouse_click_count;
   ta_begin(ctx);
   if (input) { ta_input_text(ctx, input); }
   ctx->key_pressed |= keys;
   res = 0;
   if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 120))) {
-    res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, 0);
+    res = ta_textbox_raw(ctx, buf, bufsz, TEXTBOX_ID, TEXT_RECT, options);
     ta_end_window(ctx);
   }
   ta_end(ctx);
   mouse_pressed = 0;
+  mouse_click_count = 1;
   return res;
+}
+
+static int frame(char *buf, int bufsz, const char *input, int keys) {
+  return frame_options(buf, bufsz, input, keys, 0);
 }
 
 int main(void) {
@@ -219,6 +228,104 @@ int main(void) {
   frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
   frame(buf, sizeof(buf), NULL, TA_KEY_PASTE);
   assert(strcmp(buf, "x y") == 0);
+
+  /* Select all + Backspace/Delete replaces the whole buffer in one step. */
+  strcpy(buf, "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 6);
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  assert(strcmp(buf, "") == 0);
+  strcpy(buf, "abcdef");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  frame(buf, sizeof(buf), NULL, TA_KEY_SELECT_ALL);
+  frame(buf, sizeof(buf), "Z", 0);
+  assert(strcmp(buf, "Z") == 0);
+  assert(ctx->textbox.cursor == 1);
+
+  /* Option/Ctrl word motion and deletion. */
+  strcpy(buf, "alpha beta gamma");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_ALT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_LEFT);
+  assert(ctx->textbox.cursor == 11);
+  frame(buf, sizeof(buf), NULL, TA_KEY_LEFT);
+  assert(ctx->textbox.cursor == 6);
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  assert(ctx->textbox.cursor == 10);
+  frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
+  assert(ctx->textbox.cursor == 16);
+  ctx->key_down &= ~TA_KEY_ALT;
+
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_ALT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  ctx->key_down &= ~TA_KEY_ALT;
+  assert(strcmp(buf, "alpha ") == 0);
+  assert(ctx->textbox.cursor == 6);
+
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_HOME);
+  ctx->key_down |= TA_KEY_ALT;
+  frame(buf, sizeof(buf), NULL, TA_KEY_DELETE);
+  ctx->key_down &= ~TA_KEY_ALT;
+  assert(strcmp(buf, "beta") == 0);
+  assert(ctx->textbox.cursor == 0);
+
+  /* Command+Backspace/Delete remove to the line edge on macOS. */
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  ctx->key_down |= TA_KEY_SUPER;
+  frame(buf, sizeof(buf), NULL, TA_KEY_BACKSPACE);
+  ctx->key_down &= ~TA_KEY_SUPER;
+  assert(strcmp(buf, "") == 0);
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_HOME);
+  ctx->key_down |= TA_KEY_SUPER;
+  frame(buf, sizeof(buf), NULL, TA_KEY_DELETE);
+  ctx->key_down &= ~TA_KEY_SUPER;
+  assert(strcmp(buf, "") == 0);
+
+  /* Numeric mode keeps a valid editing string and drops stray characters. */
+  strcpy(buf, "12");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  frame_options(buf, sizeof(buf), "a3.4.5", 0, TA_OPT_NUMERIC);
+  assert(strcmp(buf, "123.45") == 0);
+  frame_options(buf, sizeof(buf), "-", 0, TA_OPT_NUMERIC);
+  assert(strcmp(buf, "123.45") == 0);
+  ctx->textbox.cursor = 0;
+  ctx->textbox.anchor = 0;
+  frame_options(buf, sizeof(buf), "-", 0, TA_OPT_NUMERIC);
+  assert(strcmp(buf, "-123.45") == 0);
+  ctx->textbox.cursor = (uint32_t) strlen(buf);
+  ctx->textbox.anchor = ctx->textbox.cursor;
+  frame_options(buf, sizeof(buf), "6", 0, TA_OPT_NUMERIC);
+  frame_options(buf, sizeof(buf), ".", 0, TA_OPT_NUMERIC);
+  assert(strcmp(buf, "-123.456") == 0);
+
+  /* Double-click selects a word; triple-click selects all. */
+  strcpy(buf, "alpha beta");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  mouse_x = 20;
+  mouse_y = 45;
+  mouse_down = TA_MOUSE_LEFT;
+  mouse_pressed = TA_MOUSE_LEFT;
+  mouse_click_count = 2;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 5);
+  mouse_pressed = TA_MOUSE_LEFT;
+  mouse_click_count = 3;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 10);
+  mouse_down = 0;
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.anchor == 0);
+  assert(ctx->textbox.cursor == 10);
+  assert(strcmp(buf, "alpha beta") == 0);
 
   /* Marked text stays out of the caller buffer until committed. */
   strcpy(buf, "ab");

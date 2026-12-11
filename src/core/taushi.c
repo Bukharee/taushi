@@ -499,9 +499,17 @@ void ta_input_mousemove(ta_Context *context, int x, int y) {
 
 
 void ta_input_mousedown(ta_Context *context, int x, int y, int button) {
+  ta_input_mousedown_ex(context, x, y, button, 1);
+}
+
+
+void ta_input_mousedown_ex(ta_Context *context, int x, int y, int button,
+  int click_count)
+{
   ta_input_mousemove(context, x, y);
   context->mouse_down |= button;
   context->mouse_pressed |= button;
+  context->mouse_click_count = click_count > 0 ? click_count : 1;
 }
 
 
@@ -1063,6 +1071,121 @@ static uint32_t textbox_boundary(const char *buffer, uint32_t length,
 }
 
 
+/*
+** Word boundaries are whitespace-delimited for the first single-line slice.
+** Punctuation stays attached to the word it touches; full UAX #29 word
+** segmentation belongs in the text backend, not in the edit key handler.
+*/
+static uint32_t textbox_prev_word(const char *buffer, uint32_t length,
+  uint32_t position)
+{
+  ta_Utf8Codepoint decoded;
+  if (position > length) { position = length; }
+  while (position > 0) {
+    uint32_t previous = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+      position);
+    if (!ta_utf8_decode(buffer, length, previous, &decoded) ||
+        !ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    position = previous;
+  }
+  while (position > 0) {
+    uint32_t previous = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+      position);
+    if (ta_utf8_decode(buffer, length, previous, &decoded) &&
+        ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    position = previous;
+  }
+  return position;
+}
+
+
+static uint32_t textbox_next_word(const char *buffer, uint32_t length,
+  uint32_t position)
+{
+  ta_Utf8Codepoint decoded;
+  if (position > length) { position = length; }
+  while (position < length) {
+    if (ta_utf8_decode(buffer, length, position, &decoded) &&
+        !ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    position = (uint32_t) ta_utf8_next_grapheme(buffer, length, position);
+  }
+  while (position < length) {
+    if (ta_utf8_decode(buffer, length, position, &decoded) &&
+        ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    position = (uint32_t) ta_utf8_next_grapheme(buffer, length, position);
+  }
+  return position;
+}
+
+
+/* The word under the double-clicked position, or the previous word when the
+** click landed on trailing whitespace. */
+static void textbox_word_range(const char *buffer, uint32_t length,
+  uint32_t position, uint32_t *start, uint32_t *end)
+{
+  ta_Utf8Codepoint decoded;
+  uint32_t probe;
+  int position_is_space;
+  if (position > length) { position = length; }
+  position_is_space = position >= length ||
+    (ta_utf8_decode(buffer, length, position, &decoded) &&
+      ta_utf8_is_whitespace(decoded.codepoint));
+  if (!position_is_space) {
+    *start = position;
+    while (*start > 0) {
+      uint32_t previous = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+        *start);
+      if (!ta_utf8_decode(buffer, length, previous, &decoded) ||
+          ta_utf8_is_whitespace(decoded.codepoint)) {
+        break;
+      }
+      *start = previous;
+    }
+    *end = position;
+    while (*end < length) {
+      if (ta_utf8_decode(buffer, length, *end, &decoded) &&
+          ta_utf8_is_whitespace(decoded.codepoint)) {
+        break;
+      }
+      *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, *end);
+    }
+    return;
+  }
+  probe = position;
+  while (probe > 0) {
+    uint32_t previous = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+      probe);
+    if (!ta_utf8_decode(buffer, length, previous, &decoded) ||
+        !ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    probe = previous;
+  }
+  if (probe > 0) {
+    *start = textbox_prev_word(buffer, length, position);
+    *end = textbox_next_word(buffer, length, *start);
+    return;
+  }
+  *start = 0;
+  *end = 0;
+  while (*end < length) {
+    if (ta_utf8_decode(buffer, length, *end, &decoded) &&
+        !ta_utf8_is_whitespace(decoded.codepoint)) {
+      break;
+    }
+    *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, *end);
+  }
+}
+
+
 static void textbox_delete(char *buffer, uint32_t *length, uint32_t start,
   uint32_t end)
 {
@@ -1103,6 +1226,67 @@ static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
   memcpy(buffer + position, input, added_bytes);
   *length += (uint32_t) added_bytes;
   return (uint32_t) added_bytes;
+}
+
+
+static int textbox_numeric_valid(const char *buffer, uint32_t length)
+{
+  uint32_t offset = 0;
+  int has_decimal_point = 0;
+  if (length == 0) { return 1; }
+  if (buffer[0] == '-' || buffer[0] == '+') { offset = 1; }
+  while (offset < length) {
+    unsigned char byte = (unsigned char) buffer[offset];
+    if (byte == '.') {
+      if (has_decimal_point) { return 0; }
+      has_decimal_point = 1;
+    } else if (byte < '0' || byte > '9') {
+      return 0;
+    }
+    offset++;
+  }
+  return 1;
+}
+
+
+/*
+** Numeric fields keep intermediate strings such as "", "-", "." and "1."
+** valid. Insert one code point at a time so a pasted "1,234.50" becomes
+** "1234.50" instead of rejecting the whole paste.
+*/
+static uint32_t textbox_insert_input(char *buffer, int buffer_size,
+  uint32_t *length, uint32_t position, const char *input, int numeric)
+{
+  size_t input_length;
+  size_t offset = 0;
+  uint32_t inserted_total = 0;
+  if (!numeric) {
+    return textbox_insert(buffer, buffer_size, length, position, input);
+  }
+  if (!buffer || buffer_size <= 0 || !input) { return 0; }
+  input_length = strlen(input);
+  while (offset < input_length) {
+    ta_Utf8Codepoint decoded;
+    char one[5];
+    uint32_t inserted;
+    if (!ta_utf8_decode(input, input_length, offset, &decoded)) {
+      offset++;
+      continue;
+    }
+    memcpy(one, input + offset, decoded.size);
+    one[decoded.size] = '\0';
+    inserted = textbox_insert(buffer, buffer_size, length, position, one);
+    if (inserted > 0) {
+      if (textbox_numeric_valid(buffer, *length)) {
+        position += inserted;
+        inserted_total += inserted;
+      } else {
+        textbox_delete(buffer, length, position, position + inserted);
+      }
+    }
+    offset += decoded.size;
+  }
+  return inserted_total;
 }
 
 
@@ -1153,9 +1337,10 @@ static int textbox_copy_selection(ta_Context *context, const char *buffer,
 
 
 static uint32_t textbox_paste_text(char *buffer, int buffer_size,
-  uint32_t *length, uint32_t position, const char *input)
+  uint32_t *length, uint32_t position, const char *input, int numeric)
 {
-  return textbox_insert(buffer, buffer_size, length, position, input);
+  return textbox_insert_input(buffer, buffer_size, length, position, input,
+    numeric);
 }
 
 
@@ -1168,7 +1353,10 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   uint32_t selection_end = 0;
   int has_selection = 0;
   int shift;
+  int word_modifier;
+  int line_modifier;
   int interactive;
+  int numeric;
   ta_Font font;
   int focused;
 
@@ -1181,7 +1369,12 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
   ta_update_control(context, id, rect, options | TA_OPT_HOLDFOCUS);
   focused = (context->focus == id);
   interactive = !(options & TA_OPT_NOINTERACT);
+  numeric = (options & TA_OPT_NUMERIC) != 0;
   shift = (context->key_down & TA_KEY_SHIFT) != 0;
+  /* macOS uses Option for word motion and Command for line ends. Windows and
+  ** Linux use Control for words and Home/End for line ends. */
+  word_modifier = (context->key_down & (TA_KEY_ALT | TA_KEY_CTRL)) != 0;
+  line_modifier = (context->key_down & TA_KEY_SUPER) != 0;
 
   if (focused) {
     if (context->textbox.id != id) {
@@ -1210,11 +1403,26 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
       ta_rect(rect.x + padding, rect.y, inner_width, rect.h));
 
     if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
+      int click_count = context->mouse_click_count;
+      if (click_count < 1) { click_count = 1; }
       position = textbox_hit_test(context, buffer, length,
         context->mouse_pos.x - text_x);
-      context->textbox.cursor = position;
-      if (!shift) { context->textbox.anchor = position; }
-      context->textbox.dragging = 1;
+      if (click_count >= 3) {
+        context->textbox.anchor = 0;
+        context->textbox.cursor = length;
+        context->textbox.dragging = 0;
+      } else if (click_count == 2) {
+        uint32_t word_start = position;
+        uint32_t word_end = position;
+        textbox_word_range(buffer, length, position, &word_start, &word_end);
+        context->textbox.anchor = word_start;
+        context->textbox.cursor = word_end;
+        context->textbox.dragging = 0;
+      } else {
+        context->textbox.cursor = position;
+        if (!shift) { context->textbox.anchor = position; }
+        context->textbox.dragging = 1;
+      }
     } else if ((context->mouse_down & TA_MOUSE_LEFT) &&
         context->textbox.dragging) {
       position = textbox_hit_test(context, buffer, length,
@@ -1275,7 +1483,7 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
           }
           {
             uint32_t inserted = textbox_paste_text(buffer, buffer_size, &length,
-              context->textbox.cursor, context->clipboard_text);
+              context->textbox.cursor, context->clipboard_text, numeric);
             if (inserted > 0) {
               context->textbox.cursor += inserted;
               context->textbox.anchor = context->textbox.cursor;
@@ -1295,8 +1503,8 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
         result |= TA_RES_CHANGE;
         has_selection = 0;
       }
-      inserted = textbox_insert(buffer, buffer_size, &length, context->textbox.cursor,
-        context->input_text);
+      inserted = textbox_insert_input(buffer, buffer_size, &length,
+        context->textbox.cursor, context->input_text, numeric);
       if (inserted > 0) {
         context->textbox.cursor += inserted;
         context->textbox.anchor = context->textbox.cursor;
@@ -1305,14 +1513,60 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
     }
 
     if (context->key_pressed & TA_KEY_LEFT) {
-      context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
-        context->textbox.cursor);
-      if (!shift) { context->textbox.anchor = context->textbox.cursor; }
+      if (shift) {
+        if (line_modifier) {
+          context->textbox.cursor = 0;
+        } else if (word_modifier) {
+          context->textbox.cursor = textbox_prev_word(buffer, length,
+            context->textbox.cursor);
+        } else {
+          context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer,
+            length, context->textbox.cursor);
+        }
+      } else if (textbox_selection(&context->textbox, &selection_start,
+          &selection_end)) {
+        context->textbox.cursor = selection_start;
+        context->textbox.anchor = selection_start;
+      } else {
+        if (line_modifier) {
+          context->textbox.cursor = 0;
+        } else if (word_modifier) {
+          context->textbox.cursor = textbox_prev_word(buffer, length,
+            context->textbox.cursor);
+        } else {
+          context->textbox.cursor = (uint32_t) ta_utf8_prev_grapheme(buffer,
+            length, context->textbox.cursor);
+        }
+        context->textbox.anchor = context->textbox.cursor;
+      }
     }
     if (context->key_pressed & TA_KEY_RIGHT) {
-      context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer, length,
-        context->textbox.cursor);
-      if (!shift) { context->textbox.anchor = context->textbox.cursor; }
+      if (shift) {
+        if (line_modifier) {
+          context->textbox.cursor = length;
+        } else if (word_modifier) {
+          context->textbox.cursor = textbox_next_word(buffer, length,
+            context->textbox.cursor);
+        } else {
+          context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer,
+            length, context->textbox.cursor);
+        }
+      } else if (textbox_selection(&context->textbox, &selection_start,
+          &selection_end)) {
+        context->textbox.cursor = selection_end;
+        context->textbox.anchor = selection_end;
+      } else {
+        if (line_modifier) {
+          context->textbox.cursor = length;
+        } else if (word_modifier) {
+          context->textbox.cursor = textbox_next_word(buffer, length,
+            context->textbox.cursor);
+        } else {
+          context->textbox.cursor = (uint32_t) ta_utf8_next_grapheme(buffer,
+            length, context->textbox.cursor);
+        }
+        context->textbox.anchor = context->textbox.cursor;
+      }
     }
     if (context->key_pressed & TA_KEY_HOME) {
       context->textbox.cursor = 0;
@@ -1329,8 +1583,15 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
         context->textbox.anchor = selection_start;
         result |= TA_RES_CHANGE;
       } else if (context->textbox.cursor > 0) {
-        uint32_t start = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
-          context->textbox.cursor);
+        uint32_t start;
+        if (line_modifier) {
+          start = 0;
+        } else if (word_modifier) {
+          start = textbox_prev_word(buffer, length, context->textbox.cursor);
+        } else {
+          start = (uint32_t) ta_utf8_prev_grapheme(buffer, length,
+            context->textbox.cursor);
+        }
         textbox_delete(buffer, &length, start, context->textbox.cursor);
         context->textbox.cursor = start;
         context->textbox.anchor = start;
@@ -1344,9 +1605,27 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
         context->textbox.anchor = selection_start;
         result |= TA_RES_CHANGE;
       } else if (context->textbox.cursor < length) {
-        uint32_t next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
-          context->textbox.cursor);
-        textbox_delete(buffer, &length, context->textbox.cursor, next_position);
+        uint32_t next_position;
+        if (line_modifier) {
+          next_position = length;
+        } else if (word_modifier) {
+          ta_Utf8Codepoint decoded;
+          next_position = textbox_next_word(buffer, length,
+            context->textbox.cursor);
+          /* Forward word deletion takes the separating whitespace with it;
+          ** backward deletion leaves the space before the caret alone. */
+          while (next_position < length &&
+              ta_utf8_decode(buffer, length, next_position, &decoded) &&
+              ta_utf8_is_whitespace(decoded.codepoint)) {
+            next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
+              next_position);
+          }
+        } else {
+          next_position = (uint32_t) ta_utf8_next_grapheme(buffer, length,
+            context->textbox.cursor);
+        }
+        textbox_delete(buffer, &length, context->textbox.cursor,
+          next_position);
         context->textbox.anchor = context->textbox.cursor;
         result |= TA_RES_CHANGE;
       }
@@ -1476,7 +1755,7 @@ static int number_textbox(ta_Context *context, ta_Real *value, ta_Rect rect,
   if (context->number_edit == id) {
     int result = ta_textbox_raw(
       context, context->number_edit_buf, sizeof(context->number_edit_buf), id,
-      rect, 0);
+      rect, TA_OPT_NUMERIC);
     if (result & TA_RES_SUBMIT || context->focus != id) {
       *value = strtod(context->number_edit_buf, NULL);
       context->number_edit = 0;
