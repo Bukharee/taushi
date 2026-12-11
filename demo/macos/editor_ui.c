@@ -103,7 +103,10 @@ static float position_x;
 static float position_y;
 static char position_x_text[16] = "";
 static char position_y_text[16] = "";
-static char blend_text[32] = "Normal";
+static const char *const blend_labels[] = {
+  "Normal", "Multiply", "Screen", "Overlay"
+};
+static int blend_index;
 static float crop_left;
 static float crop_right;
 static float crop_top;
@@ -379,18 +382,9 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
       ta_ui_slider(ctx, ui, ta_rect(x, y + 24, w, 28), "Opacity",
         &opacity_value, 0.0f, 100.0f, "%", 0);
       prop_label(ctx, ui, x, y + 60, w, "Blend");
-      {
-        ta_UiButtonDesc desc;
-        memset(&desc, 0, sizeof(desc));
-        desc.label = blend_text;
-        desc.variant = TA_UI_BUTTON_SECONDARY;
-        desc.size = TA_UI_CONTROL_SM;
-        desc.flags = TA_UI_ALIGN_LEFT;
-        desc.id = ID_BLEND;
-        ta_ui_button(ctx, ui, ta_rect(x, y + 76, w, 28), &desc);
-        ta_ui_icon(ctx, ui, SF_ICON_CHEVRON_DOWN,
-          ta_rect(x + w - 24, y + 82, 14, 14), t->text_muted);
-      }
+      ta_ui_select(ctx, ui, ta_rect(x, y + 76, w, 28), blend_labels,
+        (int) (sizeof(blend_labels) / sizeof(blend_labels[0])),
+        &blend_index, ID_BLEND);
       ta_ui_checkbox(ctx, ui, ta_rect(x, y + 112, w, 28), "Visible",
         &visible);
       y += 148;
