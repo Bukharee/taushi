@@ -15,6 +15,34 @@ static ta_Rect select_popup_rect(const ta_UiTheme *theme, ta_Rect anchor,
   return ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
 }
 
+static int select_lower_ascii(int character)
+{
+  if (character >= 'A' && character <= 'Z') {
+    return character - 'A' + 'a';
+  }
+  return character;
+}
+
+static int select_label_starts_with(const char *label, const char *prefix)
+{
+  while (*prefix) {
+    if (!*label) { return 0; }
+    if (select_lower_ascii((unsigned char) *label) !=
+        select_lower_ascii((unsigned char) *prefix)) {
+      return 0;
+    }
+    label++;
+    prefix++;
+  }
+  return 1;
+}
+
+static void select_reset_type_ahead(ta_Context *context)
+{
+  context->ui_select_type_ahead[0] = '\0';
+  context->ui_select_type_ahead_frame = 0;
+}
+
 static void select_close_popup(ta_Context *context, ta_Id id)
 {
   ta_Container *popup;
@@ -27,7 +55,47 @@ static void select_close_popup(ta_Context *context, ta_Id id)
     /* Keep underlying input blocked until the frame ends. */
     context->popup_modal = 1;
   }
+  select_reset_type_ahead(context);
   ta_set_focus(context, id);
+}
+
+static void select_type_ahead(ta_Context *context, const char *const *labels,
+  int count)
+{
+  const char *typed = context->input_text;
+  size_t typed_length;
+  size_t current;
+  size_t capacity = sizeof(context->ui_select_type_ahead) - 1;
+  int match = -1;
+  int i;
+  if (!typed[0]) { return; }
+  if (context->ui_select_type_ahead_frame != 0 &&
+      context->frame - context->ui_select_type_ahead_frame >
+        TA_SELECT_TYPE_AHEAD_FRAMES) {
+    context->ui_select_type_ahead[0] = '\0';
+  }
+  typed_length = strlen(typed);
+  if (typed_length > capacity) { typed_length = capacity; }
+  current = strlen(context->ui_select_type_ahead);
+  if (current + typed_length > capacity) {
+    current = 0;
+    context->ui_select_type_ahead[0] = '\0';
+  }
+  memcpy(context->ui_select_type_ahead + current, typed, typed_length);
+  context->ui_select_type_ahead[current + typed_length] = '\0';
+  for (i = 0; i < count; i++) {
+    if (select_label_starts_with(labels[i],
+        context->ui_select_type_ahead)) {
+      match = i;
+      break;
+    }
+  }
+  if (match >= 0) {
+    context->ui_select_active = match;
+  } else {
+    context->ui_select_type_ahead[0] = '\0';
+  }
+  context->ui_select_type_ahead_frame = context->frame;
 }
 
 static void select_move_active(ta_Context *context, int count)
@@ -116,6 +184,7 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       select_close_popup(context, id);
     } else {
       select_move_active(context, count);
+      select_type_ahead(context, labels, count);
     }
   }
 
@@ -132,6 +201,7 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     context->ui_popup_frame = context->frame;
     context->popup_modal = 1;
     context->ui_select_active = *selected;
+    select_reset_type_ahead(context);
     opened = 1;
   }
 

@@ -880,6 +880,51 @@ static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static void test_select_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "One", "Two", "Three" };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  int selected = 0;
+  int changed;
+
+  /* "t" matches Two first; the next frame appends "h" and matches Three. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  assert(selected == 0);
+  ta_input_text(ctx, "t");
+  changed = draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  assert(changed == 0);
+  assert(selected == 0);
+  ta_input_text(ctx, "h");
+  changed = draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  assert(changed == 0);
+  assert(selected == 0);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 2);
+
+  /* Matching is case-insensitive and starts from the first label. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  ta_input_text(ctx, "TW");
+  changed = draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  assert(changed == 0);
+  assert(selected == 2);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 1);
+
+  /* A prefix that matches nothing leaves the active option alone. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  ta_input_text(ctx, "zz");
+  changed = draw_select(ctx, ui, rect, labels, 3, &selected, 77);
+  assert(changed == 0);
+  assert(selected == 1);
+  changed = press_select_key(ctx, ui, rect, labels, 3, &selected, 77,
+    TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(selected == 1);
+}
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -930,6 +975,7 @@ int main(void) {
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_keyboard(ctx, &ui);
+  test_select_type_ahead(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
