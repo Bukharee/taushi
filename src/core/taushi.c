@@ -1484,196 +1484,214 @@ int ta_textbox_ex(ta_Context *context, char *buffer, int buffer_size, int option
 }
 
 
-int ta_slider_ex(ta_Context *ctx, ta_Real *value, ta_Real low, ta_Real high,
-  ta_Real step, const char *fmt, int opt)
+int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
+  ta_Real step, const char *format, int options)
 {
-  char buf[TA_MAX_FMT + 1];
+  char buffer[TA_MAX_FMT + 1];
   ta_Rect thumb;
-  int x, w, res = 0;
-  ta_Real last = *value, v = last;
-  ta_Id id = ta_get_id(ctx, &value, sizeof(value));
-  ta_Rect base = ta_layout_next(ctx);
+  int thumb_x, thumb_width, result = 0;
+  ta_Real previous_value = *value;
+  ta_Real current_value = previous_value;
+  ta_Id id = ta_get_id(context, &value, sizeof(value));
+  ta_Rect base_rect = ta_layout_next(context);
 
   /* handle text input mode */
-  if (number_textbox(ctx, &v, base, id)) { return res; }
+  if (number_textbox(context, &current_value, base_rect, id)) {
+    return result;
+  }
 
   /* handle normal mode */
-  ta_update_control(ctx, id, base, opt);
+  ta_update_control(context, id, base_rect, options);
 
   /* handle input */
-  if (ctx->focus == id &&
-      (ctx->mouse_down | ctx->mouse_pressed) == TA_MOUSE_LEFT)
+  if (context->focus == id &&
+      (context->mouse_down | context->mouse_pressed) == TA_MOUSE_LEFT)
   {
-    v = low + (ctx->mouse_pos.x - base.x) * (high - low) / base.w;
-    if (step) { v = ((long long)((v + step / 2) / step)) * step; }
+    current_value = low + (context->mouse_pos.x - base_rect.x) *
+      (high - low) / base_rect.w;
+    if (step) {
+      current_value =
+        ((long long)((current_value + step / 2) / step)) * step;
+    }
   }
-  /* clamp and store value, update res */
-  *value = v = ta_clamp(v, low, high);
-  if (last != v) { res |= TA_RES_CHANGE; }
+  /* clamp and store value, update result */
+  *value = current_value = ta_clamp(current_value, low, high);
+  if (previous_value != current_value) { result |= TA_RES_CHANGE; }
 
   /* draw base */
-  ta_draw_control_frame(ctx, id, base, TA_COLOR_BASE, opt);
+  ta_draw_control_frame(context, id, base_rect, TA_COLOR_BASE, options);
   /* draw thumb */
-  w = ctx->style->thumb_size;
-  x = (v - low) * (base.w - w) / (high - low);
-  thumb = ta_rect(base.x + x, base.y, w, base.h);
-  ta_draw_control_frame(ctx, id, thumb, TA_COLOR_BUTTON, opt);
+  thumb_width = context->style->thumb_size;
+  thumb_x = (current_value - low) * (base_rect.w - thumb_width) /
+    (high - low);
+  thumb = ta_rect(base_rect.x + thumb_x, base_rect.y, thumb_width,
+    base_rect.h);
+  ta_draw_control_frame(context, id, thumb, TA_COLOR_BUTTON, options);
   /* draw text  */
-  snprintf(buf, sizeof(buf), fmt, v);
-  ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
+  snprintf(buffer, sizeof(buffer), format, current_value);
+  ta_draw_control_text(context, buffer, base_rect, TA_COLOR_TEXT, options);
 
-  return res;
+  return result;
 }
 
 
-int ta_number_ex(ta_Context *ctx, ta_Real *value, ta_Real step,
-  const char *fmt, int opt)
+int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
+  const char *format, int options)
 {
-  char buf[TA_MAX_FMT + 1];
-  int res = 0;
-  ta_Id id = ta_get_id(ctx, &value, sizeof(value));
-  ta_Rect base = ta_layout_next(ctx);
-  ta_Real last = *value;
+  char buffer[TA_MAX_FMT + 1];
+  int result = 0;
+  ta_Id id = ta_get_id(context, &value, sizeof(value));
+  ta_Rect base_rect = ta_layout_next(context);
+  ta_Real previous_value = *value;
 
   /* handle text input mode */
-  if (number_textbox(ctx, value, base, id)) { return res; }
+  if (number_textbox(context, value, base_rect, id)) { return result; }
 
   /* handle normal mode */
-  ta_update_control(ctx, id, base, opt);
+  ta_update_control(context, id, base_rect, options);
 
   /* handle input */
-  if (ctx->focus == id && ctx->mouse_down == TA_MOUSE_LEFT) {
-    *value += ctx->mouse_delta.x * step;
+  if (context->focus == id && context->mouse_down == TA_MOUSE_LEFT) {
+    *value += context->mouse_delta.x * step;
   }
   /* set flag if value changed */
-  if (*value != last) { res |= TA_RES_CHANGE; }
+  if (*value != previous_value) { result |= TA_RES_CHANGE; }
 
   /* draw base */
-  ta_draw_control_frame(ctx, id, base, TA_COLOR_BASE, opt);
+  ta_draw_control_frame(context, id, base_rect, TA_COLOR_BASE, options);
   /* draw text  */
-  snprintf(buf, sizeof(buf), fmt, *value);
-  ta_draw_control_text(ctx, buf, base, TA_COLOR_TEXT, opt);
+  snprintf(buffer, sizeof(buffer), format, *value);
+  ta_draw_control_text(context, buffer, base_rect, TA_COLOR_TEXT, options);
 
-  return res;
+  return result;
 }
 
 
-static int header(ta_Context *ctx, const char *label, int istreenode, int opt) {
-  ta_Rect r;
+static int header(ta_Context *context, const char *label, int is_tree_node, int options) {
+  ta_Rect rect;
   int active, expanded;
-  ta_Id id = ta_get_id(ctx, label, strlen(label));
-  int idx = ta_pool_get(ctx, ctx->treenode_pool, TA_TREENODEPOOL_SIZE, id);
+  ta_Id id = ta_get_id(context, label, strlen(label));
+  int pool_index = ta_pool_get(context, context->treenode_pool,
+    TA_TREENODEPOOL_SIZE, id);
   int width = -1;
-  ta_layout_row(ctx, 1, &width, 0);
+  ta_layout_row(context, 1, &width, 0);
 
-  active = (idx >= 0);
-  expanded = (opt & TA_OPT_EXPANDED) ? !active : active;
-  r = ta_layout_next(ctx);
-  ta_update_control(ctx, id, r, 0);
+  active = (pool_index >= 0);
+  expanded = (options & TA_OPT_EXPANDED) ? !active : active;
+  rect = ta_layout_next(context);
+  ta_update_control(context, id, rect, 0);
 
   /* handle click */
-  active ^= (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id);
+  active ^= (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id);
 
   /* update pool ref */
-  if (idx >= 0) {
-    if (active) { ta_pool_update(ctx, ctx->treenode_pool, idx); }
-           else { memset(&ctx->treenode_pool[idx], 0, sizeof(ta_PoolItem)); }
+  if (pool_index >= 0) {
+    if (active) {
+      ta_pool_update(context, context->treenode_pool, pool_index);
+    } else {
+      memset(&context->treenode_pool[pool_index], 0, sizeof(ta_PoolItem));
+    }
   } else if (active) {
-    ta_pool_init(ctx, ctx->treenode_pool, TA_TREENODEPOOL_SIZE, id);
+    ta_pool_init(context, context->treenode_pool, TA_TREENODEPOOL_SIZE, id);
   }
 
   /* draw */
-  if (istreenode) {
-    if (ctx->hover == id) { ctx->draw_frame(ctx, r, TA_COLOR_BUTTONHOVER); }
+  if (is_tree_node) {
+    if (context->hover == id) { context->draw_frame(context, rect, TA_COLOR_BUTTONHOVER); }
   } else {
-    ta_draw_control_frame(ctx, id, r, TA_COLOR_BUTTON, 0);
+    ta_draw_control_frame(context, id, rect, TA_COLOR_BUTTON, 0);
   }
   ta_draw_icon(
-    ctx, expanded ? TA_ICON_EXPANDED : TA_ICON_COLLAPSED,
-    ta_rect(r.x, r.y, r.h, r.h), ctx->style->colors[TA_COLOR_TEXT]);
-  r.x += r.h - ctx->style->padding;
-  r.w -= r.h - ctx->style->padding;
-  ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, 0);
+    context, expanded ? TA_ICON_EXPANDED : TA_ICON_COLLAPSED,
+    ta_rect(rect.x, rect.y, rect.h, rect.h), context->style->colors[TA_COLOR_TEXT]);
+  rect.x += rect.h - context->style->padding;
+  rect.w -= rect.h - context->style->padding;
+  ta_draw_control_text(context, label, rect, TA_COLOR_TEXT, 0);
 
   return expanded ? TA_RES_ACTIVE : 0;
 }
 
 
-int ta_header_ex(ta_Context *ctx, const char *label, int opt) {
-  return header(ctx, label, 0, opt);
+int ta_header_ex(ta_Context *context, const char *label, int options) {
+  return header(context, label, 0, options);
 }
 
 
-int ta_begin_treenode_ex(ta_Context *ctx, const char *label, int opt) {
-  int res = header(ctx, label, 1, opt);
-  if (res & TA_RES_ACTIVE) {
-    get_layout(ctx)->indent += ctx->style->indent;
-    push(ctx->id_stack, ctx->last_id);
+int ta_begin_treenode_ex(ta_Context *context, const char *label, int options) {
+  int result = header(context, label, 1, options);
+  if (result & TA_RES_ACTIVE) {
+    get_layout(context)->indent += context->style->indent;
+    push(context->id_stack, context->last_id);
   }
-  return res;
+  return result;
 }
 
 
-void ta_end_treenode(ta_Context *ctx) {
-  get_layout(ctx)->indent -= ctx->style->indent;
-  ta_pop_id(ctx);
+void ta_end_treenode(ta_Context *context) {
+  get_layout(context)->indent -= context->style->indent;
+  ta_pop_id(context);
 }
 
 
-#define scrollbar(ctx, cnt, b, cs, x, y, w, h)                              \
-  do {                                                                      \
-    /* only add scrollbar if content size is larger than body */            \
-    int maxscroll = cs.y - b->h;                                            \
-                                                                            \
-    if (maxscroll > 0 && b->h > 0) {                                        \
-      ta_Rect base, thumb;                                                  \
-      ta_Id id = ta_get_id(ctx, "!scrollbar" #y, 11);                       \
-                                                                            \
-      /* get sizing / positioning */                                        \
-      base = *b;                                                            \
-      base.x = b->x + b->w;                                                 \
-      base.w = ctx->style->scrollbar_size;                                  \
-                                                                            \
-      /* handle input */                                                    \
-      ta_update_control(ctx, id, base, 0);                                  \
-      if (ctx->focus == id && ctx->mouse_down == TA_MOUSE_LEFT) {           \
-        cnt->scroll.y += ctx->mouse_delta.y * cs.y / base.h;                \
-      }                                                                     \
-      /* clamp scroll to limits */                                          \
-      cnt->scroll.y = ta_clamp(cnt->scroll.y, 0, maxscroll);                \
-                                                                            \
-      /* draw base and thumb */                                             \
-      ctx->draw_frame(ctx, base, TA_COLOR_SCROLLBASE);                      \
-      thumb = base;                                                         \
-      thumb.h = ta_max(ctx->style->thumb_size, base.h * b->h / cs.y);       \
-      thumb.y += cnt->scroll.y * (base.h - thumb.h) / maxscroll;            \
-      ctx->draw_frame(ctx, thumb, TA_COLOR_SCROLLTHUMB);                    \
-                                                                            \
-      /* set this as the scroll_target (will get scrolled on mousewheel) */ \
-      /* if the mouse is over it */                                         \
-      if (ta_mouse_over(ctx, *b)) { ctx->scroll_target = cnt; }             \
-    } else {                                                                \
-      cnt->scroll.y = 0;                                                    \
-    }                                                                       \
+#define scrollbar(context, container, body, content_size, x, y, w, h)        \
+  do {                                                                       \
+    /* only add scrollbar if content size is larger than body */             \
+    int max_scroll = content_size.y - body->h;                               \
+                                                                             \
+    if (max_scroll > 0 && body->h > 0) {                                     \
+      ta_Rect scrollbar_rect, thumb;                                         \
+      ta_Id id = ta_get_id(context, "!scrollbar" #y, 11);                    \
+                                                                             \
+      /* get sizing / positioning */                                         \
+      scrollbar_rect = *body;                                                \
+      scrollbar_rect.x = body->x + body->w;                                  \
+      scrollbar_rect.w = context->style->scrollbar_size;                     \
+                                                                             \
+      /* handle input */                                                     \
+      ta_update_control(context, id, scrollbar_rect, 0);                     \
+      if (context->focus == id && context->mouse_down == TA_MOUSE_LEFT) {    \
+        container->scroll.y +=                                               \
+          context->mouse_delta.y * content_size.y / scrollbar_rect.h;        \
+      }                                                                      \
+      /* clamp scroll to limits */                                           \
+      container->scroll.y = ta_clamp(container->scroll.y, 0, max_scroll);    \
+                                                                             \
+      /* draw scrollbar and thumb */                                         \
+      context->draw_frame(context, scrollbar_rect, TA_COLOR_SCROLLBASE);     \
+      thumb = scrollbar_rect;                                                \
+      thumb.h = ta_max(context->style->thumb_size,                           \
+        scrollbar_rect.h * body->h / content_size.y);                        \
+      thumb.y += container->scroll.y *                                       \
+        (scrollbar_rect.h - thumb.h) / max_scroll;                           \
+      context->draw_frame(context, thumb, TA_COLOR_SCROLLTHUMB);             \
+                                                                             \
+      /* set this as the scroll_target (will get scrolled on mousewheel) */  \
+      /* if the mouse is over it */                                          \
+      if (ta_mouse_over(context, *body)) {                                   \
+        context->scroll_target = container;                                  \
+      }                                                                      \
+    } else {                                                                 \
+      container->scroll.y = 0;                                               \
+    }                                                                        \
   } while (0)
 
 
-static void scrollbars(ta_Context *ctx, ta_Container *cnt, ta_Rect *body) {
-  int sz = ctx->style->scrollbar_size;
-  ta_Vec2 cs = cnt->content_size;
-  cs.x += ctx->style->padding * 2;
-  cs.y += ctx->style->padding * 2;
-  ta_push_clip_rect(ctx, *body);
+static void scrollbars(ta_Context *context, ta_Container *container, ta_Rect *body) {
+  int scrollbar_size = context->style->scrollbar_size;
+  ta_Vec2 content_size = container->content_size;
+  content_size.x += context->style->padding * 2;
+  content_size.y += context->style->padding * 2;
+  ta_push_clip_rect(context, *body);
   /* resize body to make room for scrollbars. use the current body rather than
-  ** `cnt->body` (which is from the previous frame and not yet initialised on
+  ** `container->body` (which is from the previous frame and not yet initialised on
   ** the first frame) so layout is stable from the very first frame */
-  if (cs.y > body->h) { body->w -= sz; }
-  if (cs.x > body->w) { body->h -= sz; }
+  if (content_size.y > body->h) { body->w -= scrollbar_size; }
+  if (content_size.x > body->w) { body->h -= scrollbar_size; }
   /* to create a horizontal or vertical scrollbar almost-identical code is
   ** used; only the references to `x|y` `w|h` need to be switched */
-  scrollbar(ctx, cnt, body, cs, x, y, w, h);
-  scrollbar(ctx, cnt, body, cs, y, x, h, w);
-  ta_pop_clip_rect(ctx);
+  scrollbar(context, container, body, content_size, x, y, w, h);
+  scrollbar(context, container, body, content_size, y, x, h, w);
+  ta_pop_clip_rect(context);
 }
 
 
