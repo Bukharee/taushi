@@ -71,3 +71,38 @@ fi
   "$DIR/src/text/taushi_glyph_cache.c" "$DIR/src/core/taushi_memory.c" \
   -o "$OUT/glyph_cache_test"
 "$OUT/glyph_cache_test"
+
+HB_CFLAGS=
+HB_LIBS=
+if command -v pkg-config >/dev/null 2>&1 && \
+    pkg-config --exists harfbuzz freetype2 2>/dev/null; then
+  HB_CFLAGS="`pkg-config --cflags harfbuzz freetype2`"
+  HB_LIBS="`pkg-config --libs harfbuzz freetype2`"
+elif [ "`uname`" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+  HB_PREFIX="`brew --prefix harfbuzz 2>/dev/null || true`"
+  FT_PREFIX="`brew --prefix freetype 2>/dev/null || true`"
+  if [ -n "$HB_PREFIX" ] && [ -n "$FT_PREFIX" ]; then
+    HB_CFLAGS="-I$HB_PREFIX/include/harfbuzz -I$FT_PREFIX/include/freetype2"
+    HB_LIBS="-L$HB_PREFIX/lib -lharfbuzz -L$FT_PREFIX/lib -lfreetype"
+  fi
+fi
+
+if [ -n "$HB_CFLAGS" ]; then
+  "$CC" "${CFLAGS[@]}" -I"$DIR/src/text/harfbuzz" $HB_CFLAGS \
+    "$DIR/test/harfbuzz_text_test.c" \
+    "$DIR/src/text/harfbuzz/taushi_text_harfbuzz.c" \
+    "$DIR/src/core/taushi_memory.c" \
+    $HB_LIBS -o "$OUT/harfbuzz_text_test"
+  "$OUT/harfbuzz_text_test"
+
+  "$CC" "${CFLAGS[@]}" -I"$DIR/src/text/harfbuzz" $HB_CFLAGS \
+    "$DIR/test/text_engine_harfbuzz_test.c" \
+    "$DIR/src/text/taushi_text.c" "$DIR/src/text/taushi_utf8.c" \
+    "$DIR/src/text/taushi_glyph_cache.c" \
+    "$DIR/src/text/harfbuzz/taushi_text_harfbuzz.c" \
+    "$DIR/src/core/taushi_memory.c" \
+    $HB_LIBS -o "$OUT/text_engine_harfbuzz_test"
+  "$OUT/text_engine_harfbuzz_test"
+else
+  echo "skip: HarfBuzz/FreeType not installed"
+fi
