@@ -100,7 +100,7 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Rect box;
   if (!ctx || !ui || !ui->theme || !checked) { return 0; }
   t = ui->theme;
-  id = ta_get_id(ctx, checked, (int) sizeof(checked));
+  id = ta_get_id(ctx, &checked, (int) sizeof(checked));
   ta_update_control(ctx, id, rect, 0);
   hover = ctx->hover == id;
   if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hover) {

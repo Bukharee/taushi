@@ -165,6 +165,7 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   int open = 1;
   int checked = 1;
   int changed;
+  ta_Id check_id;
 
   icon_count = 0;
   last_icon = 0;
@@ -197,6 +198,8 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
   assert(changed == 0);
   assert(checked == 1);
+  check_id = ctx->hover;
+  assert(check_id != 0);
 
   ta_input_mousedown(ctx, 100, 134, TA_MOUSE_LEFT);
   begin(ctx);
@@ -205,6 +208,14 @@ static void test_section_and_checkbox(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_mouseup(ctx, 100, 134, TA_MOUSE_LEFT);
   assert(changed & TA_RES_CHANGE);
   assert(checked == 0);
+
+  /* The id must follow the caller's variable, not its current value, so
+  ** hover and focus survive a toggle. */
+  ta_input_mousemove(ctx, 100, 134);
+  begin(ctx);
+  ta_ui_checkbox(ctx, ui, check_rect, "Visible", &checked);
+  end(ctx);
+  assert(ctx->hover == check_id);
 }
 
 static void test_slider_and_input(ta_Context *ctx, const ta_Ui *ui) {
