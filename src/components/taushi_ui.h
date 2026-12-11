@@ -172,6 +172,13 @@ int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const ta_UiMenuItem *items, int count, int *chosen,
   ta_Id id);
+/* Reveal a themed tooltip after the pointer rests over `target` for `delay`
+** seconds. Time comes from ta_set_time(); there is no hidden clock. The
+** tooltip is a non-interactive overlay root: it draws above the UI, never
+** takes focus or pointer input, and hides on leave or any input. `id` must be
+** stable while the same target is hovered. */
+void ta_ui_tooltip(ta_Context *ctx, const ta_Ui *ui, ta_Rect target,
+  const char *text, ta_Id id, double delay);
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *title, int *open, ta_Id id);
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

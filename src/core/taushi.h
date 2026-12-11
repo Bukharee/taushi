@@ -385,6 +385,11 @@ struct ta_Context {
   char ui_select_type_ahead[TA_SELECT_TYPE_AHEAD_CAPACITY];
   /* Active row of the open themed menu. Only one menu popup can be open. */
   int ui_menu_active;
+  /* Tooltip hover clock. `ui_tooltip_start` is the context time when the
+  ** pointer began resting on `ui_tooltip_id`. */
+  ta_Id ui_tooltip_id;
+  int ui_tooltip_frame;
+  double ui_tooltip_start;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
