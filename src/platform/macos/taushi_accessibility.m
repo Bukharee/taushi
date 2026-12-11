@@ -73,7 +73,6 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   int _last_checked;
   int _last_selected;
   int _last_expanded;
-  int _last_numeric;
   double _last_numeric_value;
   double _last_numeric_minimum;
   double _last_numeric_maximum;
@@ -101,7 +100,6 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   _last_checked = 0;
   _last_selected = 0;
   _last_expanded = 0;
-  _last_numeric = 0;
   _last_numeric_value = 0.0;
   _last_numeric_minimum = 0.0;
   _last_numeric_maximum = 0.0;
@@ -202,7 +200,8 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
     }
   }
 
-  if (node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE) {
+  if (node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE &&
+      (!_has_cached_state || _last_expanded != node->is_expanded)) {
     self.accessibilityExpanded = node->is_expanded != 0;
   }
   self.accessibilityEnabled = node->is_disabled == 0;
@@ -212,7 +211,6 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   _last_checked = checked;
   _last_selected = node->is_selected;
   _last_expanded = node->is_expanded;
-  _last_numeric = is_numeric;
   _last_numeric_value = node->numeric_value;
   _last_numeric_minimum = node->numeric_minimum;
   _last_numeric_maximum = node->numeric_maximum;

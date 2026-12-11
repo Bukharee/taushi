@@ -50,6 +50,30 @@ int main(void) {
     assert(node);
     node->is_checked = 1;
     node->is_disabled = 1;
+    node = ta_accessibility_register(ctx, 13, TA_ACCESSIBILITY_ROLE_SLIDER,
+      ta_rect(10, 90, 200, 28), "Scale", "25%");
+    assert(node);
+    node->has_numeric_value = 1;
+    node->numeric_value = 25.0;
+    node->numeric_minimum = 0.0;
+    node->numeric_maximum = 100.0;
+    node = ta_accessibility_register(ctx, 14, TA_ACCESSIBILITY_ROLE_TAB,
+      ta_rect(10, 130, 100, 28), "Video", NULL);
+    assert(node);
+    node->is_selected = 1;
+    node = ta_accessibility_register(ctx, 15,
+      TA_ACCESSIBILITY_ROLE_DISCLOSURE, ta_rect(10, 170, 200, 28),
+      "Transform", NULL);
+    assert(node);
+    node->is_expanded = 1;
+    node = ta_accessibility_register(ctx, 16,
+      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, ta_rect(10, 210, 200, 28), NULL,
+      "Normal");
+    assert(node);
+    node = ta_accessibility_register(ctx, 17, TA_ACCESSIBILITY_ROLE_OPTION,
+      ta_rect(10, 250, 200, 28), "Normal", NULL);
+    assert(node);
+    node->is_selected = 1;
     ta_end(ctx);
 
     bridge = ta_macos_accessibility_create((__bridge void*) view, ctx);
@@ -57,7 +81,7 @@ int main(void) {
     ta_macos_accessibility_update(bridge);
 
     children = ta_macos_accessibility_children(bridge);
-    assert(children.count == 2);
+    assert(children.count == 7);
     button_element = children[0];
     checkbox_element = children[1];
     assert([button_element accessibilityRole] == NSAccessibilityButtonRole);
@@ -69,6 +93,21 @@ int main(void) {
     assert([[checkbox_element accessibilityLabel] isEqualToString:@"Visible"]);
     assert(![checkbox_element isAccessibilityEnabled]);
     assert([[checkbox_element accessibilityValue] boolValue]);
+    assert([children[2] accessibilityRole] == NSAccessibilitySliderRole);
+    assert([[children[2] accessibilityMinValue] doubleValue] == 0.0);
+    assert([[children[2] accessibilityMaxValue] doubleValue] == 100.0);
+    assert([[children[2] accessibilityValue] doubleValue] == 25.0);
+    assert([children[3] accessibilityRole] == NSAccessibilityRadioButtonRole);
+    assert([[children[3] accessibilitySubrole]
+      isEqualToString:NSAccessibilityTabButtonSubrole]);
+    assert([children[3] isAccessibilitySelected]);
+    assert([children[4] accessibilityRole] ==
+      NSAccessibilityDisclosureTriangleRole);
+    assert([children[4] isAccessibilityExpanded]);
+    assert([children[5] accessibilityRole] == NSAccessibilityPopUpButtonRole);
+    assert([[children[5] accessibilityValue] isEqualToString:@"Normal"]);
+    assert([children[6] accessibilityRole] == NSAccessibilityMenuItemRole);
+    assert([children[6] isAccessibilitySelected]);
     assert(ta_macos_accessibility_focused_element(bridge) == button_element);
 
     /* Press and set-value actions go back through the core action queue. */
