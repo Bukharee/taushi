@@ -44,8 +44,9 @@ Native platform owns:
 - the system clipboard,
 - platform word/line deletion and movement conventions,
 - accessibility exposure (future),
-- native context menus (implemented for focused text fields) and
-  spell/grammar services (future).
+- native context menus (implemented for focused text fields),
+- spellcheck through a host service (implemented; grammar and suggestions are
+  future).
 
 Taushi core owns:
 
@@ -224,6 +225,8 @@ anywhere except the first byte.
 - Placeholder only when the buffer is empty and the field is unfocused.
 - Focus ring outside the field; the fill stays on `input`/`input_hover`.
 - Disabled field has no caret, selection or editing interaction.
+- Misspelled ranges from the host service get a `spell_error` underline while
+  the field is focused. The host is queried only when the text changes.
 
 ## Number field / spin box
 
@@ -390,6 +393,8 @@ Still a gap for menus:
 | Text: Cmd/Ctrl word and line deletion | implemented |
 | Text: numeric character filtering | implemented |
 | Text: IME marked text | implemented |
+| Text: host spellcheck underline | implemented |
+| Spellcheck suggestions, grammar and ignore-word | gap |
 | Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
 | Number field: range, step, commit/clamp | implemented |
 | Number field: Page Up/Down, Shift 10x, Alt 0.1x | implemented |
@@ -406,7 +411,8 @@ Still a gap for menus:
 | Nested submenus, menu-bar traversal and menu type-ahead | gap |
 | Accessibility tree | gap |
 | Native text-field context menu | implemented |
-| Undo/redo and spellcheck | gap; platform-service work |
+| Undo/redo | gap |
+| Spellcheck underlines through a host service | implemented |
 
 ## Acceptance tests
 
@@ -431,7 +437,10 @@ public input API. At minimum:
 - every keyboard shortcut has a mouse equivalent (and vice versa) where the
   platform defines one,
 - a normal frame performs zero general-purpose allocations,
-- the UTF-8 buffer stays valid after every operation.
+- the UTF-8 buffer stays valid after every operation,
+- the spellcheck service runs only when focused text changes,
+- host spellcheck ranges are clamped and snapped to grapheme boundaries before
+  they reach text measurement.
 
 When a behavior is not implemented yet, it stays in the status matrix and is
 not silently implied by the API.

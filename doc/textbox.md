@@ -2,10 +2,10 @@
 
 Status: single-line editing implemented. `ta_textbox_raw` has a UTF-8 caret,
 selection, grapheme and word editing, numeric filtering, internal scrolling,
-host clipboard actions and IME marked text. Edit input is an ordered queue of
-semantic commands (`ta_EditCommand` / `ta_input_edit`) rather than a key
-bitmask. Multi-line/rich text remains out of scope. The full cross-component
-contract is in `doc/control-behavior.md`.
+host clipboard actions, IME marked text and host spellcheck. Edit input is an
+ordered queue of semantic commands (`ta_EditCommand` / `ta_input_edit`) rather
+than a key bitmask. Multi-line/rich text remains out of scope. The full
+cross-component contract is in `doc/control-behavior.md`.
 
 ## Scope
 
@@ -18,7 +18,7 @@ Not in the first slice:
 - multi-line editing,
 - bidi/RTL,
 - undo/redo,
-- spellcheck,
+- grammar checking and spellcheck suggestion UI,
 - password masking.
 
 The multi-line title/caption editor is a separate `ta_TextEditor` state built on
@@ -33,6 +33,9 @@ the same text layout and edit primitives.
 - No allocation in the frame path. The text layout and glyph cache are keyed by
   the buffer contents and style; editing invalidates the layout, not every
   frame.
+- Spellcheck results live in one fixed `ta_SpellcheckState` in `ta_Context`.
+  The service writes into a fixed range array; the core never copies the text
+  into a heap block.
 
 Proposed state:
 
@@ -103,12 +106,13 @@ Use the text layout for all geometry:
 - horizontal scroll to keep the caret visible,
 - focus ring outside the field,
 - placeholder when empty and unfocused,
+- misspelling underline in `spell_error` while focused,
 - disabled state without caret or selection interaction.
 
 Required style tokens:
 
 - `text`, `text_selected`, `text_placeholder`, `text_disabled`,
-- `selection_bg`, `caret`, `focus_ring`,
+- `selection_bg`, `caret`, `focus_ring`, `spell_error`,
 - field fill/border for normal/hover/focus/disabled,
 - inner padding, corner radius, caret width.
 
@@ -144,6 +148,56 @@ typedef struct {
 Clipboard data must be bounded and UTF-8 validated. The core must not allocate
 for a paste; it inserts only what fits in the caller buffer.
 
+## Spellcheck
+
+Spellcheck is a host service, like the clipboard. The core owns the cache and
+the underline; the platform owns dictionaries and word recognition.
+
+```c
+#define TA_SPELLCHECK_RANGE_CAPACITY 32
+
+typedef struct {
+  uint32_t start;
+  uint32_t end;
+} ta_SpellRange;          /* half-open UTF-8 byte range */
+
+typedef struct {
+  void *user;
+  int (*check_text)(void *user, const char *text, int length,
+    ta_SpellRange *ranges, int capacity);
+} ta_SpellcheckService;
+```
+
+- `check_text` receives the focused single-line UTF-8 buffer and writes
+  half-open byte ranges for misspelled words. It returns the number of ranges;
+  the core clamps the count to `capacity`.
+- Host ranges are untrusted. The core clamps them to the buffer, drops empty
+  and reversed ranges, and snaps both ends outward to grapheme boundaries so
+  text measurement always sees a valid UTF-8 prefix.
+- The cache is keyed by byte length and a 64-bit hash of the text, the same
+  tradeoff the text layout cache uses. The service runs only when the focused
+  text changes; an unchanged frame reuses the cached ranges.
+- Underlines are one-pixel rectangle commands in the `TA_COLOR_SPELL_ERROR`
+  token, clipped with the field. The token is `danger` in `ta_UiTheme`.
+- Numeric fields and fields with `TA_OPT_NOSPELLCHECK` never call the service.
+  Unfocused fields do not draw underlines or recheck text.
+- `ta_textbox_spellcheck_ranges()` copies the sanitized cache for hosts that
+  add suggestion UI later.
+- macOS installs an `NSSpellChecker` bridge with
+  `ta_spellcheck_macos_install()`. It converts UTF-16 ranges to UTF-8 offsets
+  and enters AppKit only when the text changes. The bridge may create
+  autoreleased Foundation objects inside the platform boundary; taushi arena
+  and frame allocation counters stay untouched.
+
+Current limits:
+
+- single-line fields only; one language/checking domain per context,
+- no grammar checking,
+- no suggestion menu, learning or ignore-word commands,
+- marked IME text is not checked until it is committed,
+- dictionary changes do not invalidate the cache; the next text edit does,
+- `NSSpellChecker` suggestions and a native context-menu item remain host work.
+
 ## Tests
 
 - insertion and deletion at the caret,
@@ -157,4 +211,11 @@ for a paste; it inserts only what fits in the caller buffer.
 - UTF-8 and numeric capacity boundaries,
 - no arena movement during a normal frame,
 - clipboard copy/cut/paste through a fake host,
-- IME marked text commit and cancel through a fake host.
+- IME marked text commit and cancel through a fake host,
+- spellcheck cache hits and invalidation after edits,
+- spellcheck range clamping, reversed/empty ranges and UTF-8 boundary
+  snapping,
+- numeric and `TA_OPT_NOSPELLCHECK` fields skip the service,
+- spellcheck underline commands and their bounds,
+- zero arena movement and zero general-purpose allocation in a spellchecked
+  frame.

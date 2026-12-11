@@ -14,6 +14,8 @@ host described below expands that foundation.
 - Input translation into `ta_input_*` calls; IME through `NSTextInputClient`.
 - Core Text shaping and glyph atlas construction; expose glyphs to the painter.
 - File panels, drag and drop, services, clipboard.
+- Spellcheck through `NSSpellChecker`; the bridge lives in
+  `taushi_spellcheck_macos.m` and is queried only when focused text changes.
 - Accessibility (`NSAccessibility`) for the custom editor surface.
 - Display pacing through `CVDisplayLink` or `CADisplayLink`.
 - High-DPI (`contentsScale`) and color/EDR management.
