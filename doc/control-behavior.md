@@ -181,8 +181,8 @@ keymap.
 - **Enter**: submit (`TA_RES_SUBMIT`), then clear focus. Single-line fields
   never insert a newline.
 - **Escape**: cancel composition, clear selection and focus.
-- **Tab/Shift+Tab**: move focus to the next/previous control (not yet
-  implemented; text fields must not insert a tab in the single-line slice).
+- **Tab/Shift+Tab**: commit the field and move focus to the next/previous
+  control in frame order. Single-line fields never insert a tab.
 - **IME composition**: marked text is displayed at the caret and is not
   committed to the caller buffer until the platform commits it.
 - **Focus loss**: buffer contents stay; edit state and selection are cleared by
@@ -205,9 +205,9 @@ first byte.
   `1234.50`.
 - The caller parses and clamps on commit. A numeric text field must never write
   a value outside its declared range into the model.
-- Implemented: character filtering and paste sanitization.
-- Not implemented yet: range/step, Up/Down increment, Shift for coarse step,
-  locale decimal separator, commit-on-blur parse and revert-on-invalid.
+- Implemented: character filtering, paste sanitization, range clamping,
+  Up/Down step, Shift for 10x step, commit-on-blur and revert-on-invalid.
+- Not implemented yet: locale decimal separator and Page Up/Page Down steps.
 
 ### Rendering
 
@@ -220,14 +220,16 @@ first byte.
 
 ## Number field / spin box
 
-The full component is not implemented yet. Target behavior:
+`ta_ui_number_input` implements the core behavior:
 
-- Allowed grammar as in numeric mode, plus a locale decimal separator.
-- Up/Down increments by `step`; Shift+Up/Down by 10x; Alt+Up/Down by 0.1x.
-- Page Up/Page Down for larger steps when a range is configured.
+- Allowed grammar as in numeric mode. Locale decimal separators are still a
+  gap.
+- Up/Down increments by `step`; Shift+Up/Down by 10x.
 - On focus, select all so typing replaces the current value.
-- On Enter, blur or step, parse, clamp to `[min, max]`, format with precision
-  and write back. Invalid text reverts to the last valid value on blur.
+- On Enter or blur, parse, clamp to `[min, max]`, format with precision and
+  write back. Invalid text reverts to the last valid value on blur.
+- Up/Down and typed edits update the model immediately; the displayed buffer is
+  normalized on commit.
 - Never allow a model value that is not representable by the configured range.
 - Optional drag-to-scrub belongs to the editor, not to every field.
 
@@ -235,9 +237,8 @@ The full component is not implemented yet. Target behavior:
 
 - Pointer: pressed on mouse down inside, activated on mouse up inside.
   Moving outside cancels; re-entering does not activate.
-- Keyboard: Enter activates the default button; Space presses on key down and
-  activates on key up. (Current `ta_ui_button` returns `TA_RES_ACTIVE` on press;
-  release semantics are still a gap.)
+- Keyboard: Enter activates the focused button; Space activates on key up.
+- Press and release must land on the same control. Dragging outside cancels.
 - Focus ring outside; disabled buttons are skipped by focus traversal.
 - Icon, label and gap follow theme tokens. Labels clip inside the button.
 - Variants: default, secondary, outline, ghost, danger. Variant changes color,
@@ -321,12 +322,14 @@ Not implemented in the themed kit yet. Contract to follow when added:
 | Text: Cmd/Ctrl word and line deletion | implemented |
 | Text: numeric character filtering | implemented |
 | Text: IME marked text | implemented |
-| Text: Tab focus traversal | gap |
-| Number field: range, step, commit/clamp | gap |
-| Button: release semantics and Space activation | gap |
-| Slider keyboard control | gap |
-| Tabs keyboard navigation | gap |
-| Radio group | gap |
+| Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
+| Number field: range, step, commit/clamp | implemented |
+| Button: release semantics and Space activation | implemented |
+| Slider keyboard control | implemented |
+| Tabs keyboard navigation | implemented |
+| Checkbox/Space and section keyboard toggle | implemented |
+| Radio button (click/Space) | implemented |
+| Radio group arrow navigation | gap |
 | Select/dropdown/menu | gap |
 | Accessibility tree | gap |
 | Undo/redo, spellcheck, native context menu | gap; platform-service work |
