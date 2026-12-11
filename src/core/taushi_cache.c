@@ -355,68 +355,74 @@ void ta_cache_get_tile_rect(ta_Cache *cache, int tile_x, int tile_y,
 
 
 int ta_cache_next_dirty(ta_Cache *cache, int *cursor, ta_Rect *rect) {
-  int i = *cursor;
-  int n = cache->cols * cache->rows;
-  int x, y, w, h, xx, yy;
-  ta_Rect a, b;
+  int tile_index = *cursor;
+  int tile_count = cache->cols * cache->rows;
+  int tile_x, tile_y, run_width, run_height, column, row;
+  ta_Rect first_rect, last_rect;
 
   if (*cursor == 0) {
     cache->iter_serial++;
     if (cache->iter_serial == 0) {
       /* wrapped: clear all stamps and start again at 1 */
-      for (i = 0; i < n; i++) { cache->tiles[i].seen = 0; }
+      for (tile_index = 0; tile_index < tile_count; tile_index++) {
+        cache->tiles[tile_index].seen = 0;
+      }
       cache->iter_serial = 1;
     }
-    i = 0;
+    tile_index = 0;
   }
 
-  while (i < n && (!cache->tiles[i].dirty ||
-                   cache->tiles[i].seen == cache->iter_serial)) {
-    i++;
+  while (tile_index < tile_count &&
+         (!cache->tiles[tile_index].dirty ||
+          cache->tiles[tile_index].seen == cache->iter_serial)) {
+    tile_index++;
   }
-  if (i >= n) {
-    *cursor = n;
+  if (tile_index >= tile_count) {
+    *cursor = tile_count;
     return 0;
   }
 
-  x = i % cache->cols;
-  y = i / cache->cols;
+  tile_x = tile_index % cache->cols;
+  tile_y = tile_index / cache->cols;
 
   /* extend to the right while the run is dirty and untouched */
-  w = 1;
-  while (x + w < cache->cols) {
-    ta_CacheTile *tile = &cache->tiles[y * cache->cols + x + w];
+  run_width = 1;
+  while (tile_x + run_width < cache->cols) {
+    ta_CacheTile *tile =
+      &cache->tiles[tile_y * cache->cols + tile_x + run_width];
     if (!tile->dirty || tile->seen == cache->iter_serial) { break; }
-    w++;
+    run_width++;
   }
 
   /* extend downwards while the entire run is dirty and untouched */
-  h = 1;
-  while (y + h < cache->rows) {
-    int ok = 1;
-    for (xx = x; xx < x + w; xx++) {
-      ta_CacheTile *tile = &cache->tiles[(y + h) * cache->cols + xx];
+  run_height = 1;
+  while (tile_y + run_height < cache->rows) {
+    int is_fully_dirty = 1;
+    for (column = tile_x; column < tile_x + run_width; column++) {
+      ta_CacheTile *tile =
+        &cache->tiles[(tile_y + run_height) * cache->cols + column];
       if (!tile->dirty || tile->seen == cache->iter_serial) {
-        ok = 0;
+        is_fully_dirty = 0;
         break;
       }
     }
-    if (!ok) { break; }
-    h++;
+    if (!is_fully_dirty) { break; }
+    run_height++;
   }
 
-  for (yy = y; yy < y + h; yy++) {
-    for (xx = x; xx < x + w; xx++) {
-      cache->tiles[yy * cache->cols + xx].seen = cache->iter_serial;
+  for (row = tile_y; row < tile_y + run_height; row++) {
+    for (column = tile_x; column < tile_x + run_width; column++) {
+      cache->tiles[row * cache->cols + column].seen = cache->iter_serial;
     }
   }
 
-  ta_cache_get_tile_rect(cache, x, y, &a);
-  ta_cache_get_tile_rect(cache, x + w - 1, y + h - 1, &b);
-  rect->x = a.x;
-  rect->y = a.y;
-  rect->w = b.x + b.w - a.x;
-  rect->h = b.y + b.h - a.y;
-  *cursor = i + 1;
+  ta_cache_get_tile_rect(cache, tile_x, tile_y, &first_rect);
+  ta_cache_get_tile_rect(cache, tile_x + run_width - 1,
+    tile_y + run_height - 1, &last_rect);
+  rect->x = first_rect.x;
+  rect->y = first_rect.y;
+  rect->w = last_rect.x + last_rect.w - first_rect.x;
+  rect->h = last_rect.y + last_rect.h - first_rect.y;
+  *cursor = tile_index + 1;
   return 1;
 }
