@@ -28,6 +28,10 @@ enum {
   ID_POS_X = 0x4020,
   ID_POS_Y,
   ID_BLEND,
+  ID_CROP_LEFT,
+  ID_CROP_RIGHT,
+  ID_CROP_TOP,
+  ID_CROP_BOTTOM,
   ID_TEXT_CONTENT,
   ID_DELETE,
   ID_SPLIT,
@@ -86,6 +90,7 @@ static int align_tab = 1;
 static int playing;
 static int muted;
 static int selected_clip;
+static int clip_deleted[CLIP_COUNT];
 static float timeline_zoom = 1.0f;
 static float playhead_seconds = 5.0f;
 static int visible = 1;
@@ -97,6 +102,10 @@ static int show_audio = 1;
 static char position_x[16] = "0.0";
 static char position_y[16] = "0.0";
 static char blend_text[32] = "Normal";
+static char crop_left[8] = "0";
+static char crop_right[8] = "0";
+static char crop_top[8] = "0";
+static char crop_bottom[8] = "0";
 static float scale_value = 100.0f;
 static float rotation_value = 0.0f;
 static float opacity_value = 100.0f;
@@ -366,18 +375,34 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
         ta_UiButtonDesc desc;
         memset(&desc, 0, sizeof(desc));
         desc.label = blend_text;
-        desc.icon = SF_ICON_CHEVRON_DOWN;
         desc.variant = TA_UI_BUTTON_SECONDARY;
         desc.size = TA_UI_CONTROL_SM;
         desc.flags = TA_UI_ALIGN_LEFT;
         desc.id = ID_BLEND;
         ta_ui_button(ctx, ui, ta_rect(x, y + 76, w, 28), &desc);
+        ta_ui_icon(ctx, ui, SF_ICON_CHEVRON_DOWN,
+          ta_rect(x + w - 24, y + 82, 14, 14), t->text_muted);
       }
       ta_ui_checkbox(ctx, ui, ta_rect(x, y + 112, w, 28), "Visible",
         &visible);
       y += 148;
     }
-    section_bar(ctx, ui, x, y, w, "Crop", &show_crop, 0);
+    y = section_bar(ctx, ui, x, y, w, "Crop", &show_crop, 0);
+    if (show_crop) {
+      int cw = (w - 8) / 2;
+      prop_label(ctx, ui, x, y + 8, cw, "Left");
+      ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, cw, 28),
+        crop_left, sizeof(crop_left), ID_CROP_LEFT, "0", TA_UI_PLAIN);
+      prop_label(ctx, ui, x + cw + 8, y + 8, cw, "Right");
+      ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 24, cw, 28),
+        crop_right, sizeof(crop_right), ID_CROP_RIGHT, "0", TA_UI_PLAIN);
+      prop_label(ctx, ui, x, y + 60, cw, "Top");
+      ta_ui_text_input(ctx, ui, ta_rect(x, y + 76, cw, 28),
+        crop_top, sizeof(crop_top), ID_CROP_TOP, "0", TA_UI_PLAIN);
+      prop_label(ctx, ui, x + cw + 8, y + 60, cw, "Bottom");
+      ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 76, cw, 28),
+        crop_bottom, sizeof(crop_bottom), ID_CROP_BOTTOM, "0", TA_UI_PLAIN);
+    }
   } else if (inspector_tab == 1) {
     y = section_bar(ctx, ui, x, y, w, "Rich Text", &show_text, 1);
     if (show_text) {
@@ -527,7 +552,9 @@ static void draw_timeline(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
     timeline_zoom *= 1.25f;
     if (timeline_zoom > 2.0f) { timeline_zoom = 2.0f; }
   }
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == ID_DELETE) {
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == ID_DELETE &&
+      selected_clip >= 0 && selected_clip < CLIP_COUNT) {
+    clip_deleted[selected_clip] = 1;
     selected_clip = -1;
   }
 
@@ -598,9 +625,13 @@ static void draw_timeline(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
   }
   for (i = 0; i < CLIP_COUNT; i++) {
     const MockClip *clip = &clips[i];
-    int x = track_x + (int) (clip->start * pps);
-    int w = (int) (clip->duration * pps);
-    int y = track_y + clip->track * track_h + 7;
+    int x;
+    int w;
+    int y;
+    if (clip_deleted[i]) { continue; }
+    x = track_x + (int) (clip->start * pps);
+    w = (int) (clip->duration * pps);
+    y = track_y + clip->track * track_h + 7;
     if (x < track_x) { w -= track_x - x; x = track_x; }
     if (x + w > area.w) { w = area.w - x; }
     if (w < 4) { continue; }
