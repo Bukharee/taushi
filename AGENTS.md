@@ -42,6 +42,43 @@ lifetime model.
 
 If these cannot be answered clearly, the change is not ready.
 
+## Naming
+
+Code is read more often than written. Names are for the reader, not the
+compiler. Follow Jai / Jonathan Blow's plain-language style: if a name would
+not make sense read aloud in a sentence, it is not finished.
+
+- Spell words out: `context`, not `ctx`; `command`, not `cmd`; `texture`, not
+  `tex`; `buffer`, not `buf`; `length`, not `len`; `options`, not `opt`.
+- Name the thing, not its type or storage: `dirty_tile_count`, not `dtc`;
+  `window_rect`, not `r`; `texture_pixels`, not `p`.
+- Keep single letters only where the domain already owns them: `x`/`y` for
+  coordinates, `u`/`v` for texture coordinates, and `i` only in a short loop
+  where the index is the whole story. Prefer a real name everywhere else.
+- Colors are `red`, `green`, `blue`, `alpha` in local code. The public
+  `ta_Color` fields stay `r/g/b/a` for ABI stability.
+- Booleans read as yes/no facts: `is_open`, `needs_repaint`, `has_selection`,
+  `mouse_over`.
+- Do not encode types in names. No `p_rect`, `n_count`, `str_name`.
+- Public API names and struct fields are compatibility surface; keep them
+  stable. Their parameter names should still be readable.
+- Rename when you touch code. Do not leave an old abbreviation next to a new
+  spelled-out name in the same function.
+
+Before/after:
+
+```c
+/* before */
+ta_Container *cnt = ta_get_current_container(ctx);
+ta_Rect r = ta_layout_next(ctx);
+int w = cnt->body.w;
+
+/* after */
+ta_Container *container = ta_get_current_container(context);
+ta_Rect rect = ta_layout_next(context);
+int width = container->body.w;
+```
+
 ## Build and verification
 
 ```sh
