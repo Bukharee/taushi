@@ -1298,6 +1298,78 @@ static uint32_t textbox_boundary(const char *buffer, uint32_t length,
 }
 
 
+static uint32_t textbox_spellcheck_end(const char *buffer, uint32_t length,
+  uint32_t position)
+{
+  uint32_t boundary = textbox_boundary(buffer, length, position);
+  if (boundary == position || boundary >= length) { return boundary; }
+  return (uint32_t) ta_utf8_next_grapheme(buffer, length, boundary);
+}
+
+
+static uint64_t textbox_spellcheck_hash(const char *text, uint32_t length)
+{
+  uint64_t text_hash = 14695981039346656037ull;
+  uint32_t byte_index;
+  for (byte_index = 0; byte_index < length; byte_index++) {
+    text_hash ^= (uint64_t) (unsigned char) text[byte_index];
+    text_hash *= 1099511628211ull;
+  }
+  return text_hash;
+}
+
+
+/*
+** Ask the host only when the text changed. Host ranges are untrusted: clamp
+** them to the buffer, snap them to grapheme boundaries and drop empty,
+** reversed or out-of-bounds results. This keeps the painter and text
+** measurement on valid UTF-8 prefixes.
+*/
+static void textbox_spellcheck_update(ta_Context *context, const char *buffer,
+  uint32_t length, int enabled)
+{
+  ta_SpellcheckState *state = &context->spellcheck_state;
+  uint64_t text_hash;
+  int provided_count;
+  int read_index;
+  int write_index = 0;
+  if (!enabled || !context->spellcheck.check_text) {
+    state->is_checked = 0;
+    state->range_count = 0;
+    return;
+  }
+  text_hash = textbox_spellcheck_hash(buffer, length);
+  if (state->is_checked && state->text_length == length &&
+      state->text_hash == text_hash) {
+    return;
+  }
+  state->is_checked = 1;
+  state->text_length = length;
+  state->text_hash = text_hash;
+  state->range_count = 0;
+  if (length == 0) { return; }
+  provided_count = context->spellcheck.check_text(context->spellcheck.user,
+    buffer, (int) length, state->ranges, TA_SPELLCHECK_RANGE_CAPACITY);
+  if (provided_count < 0) { provided_count = 0; }
+  if (provided_count > TA_SPELLCHECK_RANGE_CAPACITY) {
+    provided_count = TA_SPELLCHECK_RANGE_CAPACITY;
+  }
+  for (read_index = 0; read_index < provided_count; read_index++) {
+    uint32_t start = state->ranges[read_index].start;
+    uint32_t end = state->ranges[read_index].end;
+    if (start >= length || start >= end) { continue; }
+    if (end > length) { end = length; }
+    start = textbox_boundary(buffer, length, start);
+    end = textbox_spellcheck_end(buffer, length, end);
+    if (start >= end) { continue; }
+    state->ranges[write_index].start = start;
+    state->ranges[write_index].end = end;
+    write_index++;
+  }
+  state->range_count = write_index;
+}
+
+
 /*
 ** Word boundaries are whitespace-delimited for the first single-line slice.
 ** Punctuation stays attached to the word it touches; full UAX #29 word
@@ -1696,6 +1768,28 @@ static char textbox_numeric_separator(char decimal_separator)
 }
 
 
+static void textbox_draw_spellcheck(ta_Context *context, const char *buffer,
+  uint32_t length, int text_x, int underline_y)
+{
+  ta_SpellcheckState *state = &context->spellcheck_state;
+  ta_Color color = context->style->colors[TA_COLOR_SPELL_ERROR];
+  int range_index;
+  if (!state->is_checked || color.a == 0) { return; }
+  for (range_index = 0; range_index < state->range_count; range_index++) {
+    uint32_t start = state->ranges[range_index].start;
+    uint32_t end = state->ranges[range_index].end;
+    int start_x;
+    int end_x;
+    if (end > length || end <= start) { continue; }
+    start_x = context->text_width(context->style->font, buffer, (int) start);
+    end_x = context->text_width(context->style->font, buffer, (int) end);
+    if (end_x <= start_x) { continue; }
+    ta_draw_rect(context, ta_rect(text_x + start_x, underline_y,
+      end_x - start_x, 1), color);
+  }
+}
+
+
 int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect,
   int options)
 {
@@ -1934,6 +2028,11 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   }
 
   if (focused) {
+    textbox_spellcheck_update(context, buffer, length,
+      interactive && !numeric && !(options & TA_OPT_NOSPELLCHECK));
+  }
+
+  if (focused) {
     ta_draw_control_frame(context, id, rect,
       context->textbox.id ? TA_COLOR_BASEFOCUS : TA_COLOR_BASE, options);
   } else {
@@ -2018,6 +2117,8 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     } else {
       ta_draw_text(context, font, buffer, -1, ta_vec2(text_x, text_y), color);
     }
+    textbox_draw_spellcheck(context, buffer, length, text_x,
+      text_y + text_height_value - 1);
     if ((float) visual_caret >= context->textbox.scroll_x &&
         (float) visual_caret <= context->textbox.scroll_x + (float) inner_width) {
       ta_draw_rect(context, ta_rect(text_x + visual_caret, text_y, 1, text_height_value),
