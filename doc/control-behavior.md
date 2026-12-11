@@ -43,6 +43,7 @@ Native platform owns:
 - keyboard layouts, dead keys, compose sequences and input methods (IME),
 - the system clipboard,
 - platform word/line deletion and movement conventions,
+- native undo/redo selectors (`undo:`, `redo:`) mapped to semantic commands,
 - accessibility exposure (future),
 - native context menus (implemented for focused text fields),
 - spellcheck through a host service (implemented; grammar and suggestions are
@@ -53,6 +54,7 @@ Taushi core owns:
 - the UTF-8 buffer and its fixed capacity,
 - selection, anchor, caret and horizontal scroll state,
 - applying semantic commands to that buffer,
+- the bounded edit history and undo/redo application,
 - text measurement, selection/caret rendering and GPU command emission,
 - the portable behavior contract used by macOS, Windows and Linux.
 
@@ -76,7 +78,7 @@ boundary. Native hosts should prefer `ta_input_edit()` and never infer a word
 or line edit from modifier state inside the text box.
 
 A native `NSTextView` overlay is not part of the current architecture. It
-would bring undo, spellcheck, accessibility and context menus for free on
+would bring spellcheck, accessibility and context menus for free on
 macOS, but it would make the focused field a native view compositor on top of
 the GPU surface, complicate clipping/z-order/theme matching, and leave Windows
 with a different implementation. Revisit that only as a deliberate
@@ -178,6 +180,27 @@ first slice. Punctuation stays attached to the word it touches. Full UAX #29
 word segmentation is a text-backend/editor feature, not a widget-specific
 keymap.
 
+### Keyboard: undo and redo
+
+| Shortcut | Behavior |
+|---|---|
+| Cmd/Ctrl+Z | Undo the last edit |
+| Shift+Cmd/Ctrl+Z | Redo the last undone edit |
+
+- History records insert, grapheme delete, word/line delete, cut, paste and
+  selection replacement. A selection replacement is one entry.
+- Consecutive typing at the caret coalesces into one undo step up to a small
+  byte limit. Paste remains its own step.
+- A new edit after undo discards the redo suffix.
+- The history is fixed-capacity and lives in `ta_TextBoxState`: no heap and no
+  frame-path allocation. When full, the oldest entries are dropped. An edit
+  larger than the whole text pool clears history; the edit still applies.
+- History clears whenever the focused text box changes. Undo never touches a
+  previously focused buffer.
+- Native hosts map `undo:` and `redo:` directly to `TA_EDIT_UNDO` and
+  `TA_EDIT_REDO`; fallback key-map hosts use `TA_KEY_UNDO` / `TA_KEY_REDO`, or
+  send `TA_EDIT_UNDO` with Shift for redo.
+
 ### Keyboard: commit, cancel and focus
 
 - **Enter**: submit (`TA_RES_SUBMIT`), then clear focus. Single-line fields
@@ -187,8 +210,8 @@ keymap.
   control in frame order. Single-line fields never insert a tab.
 - **IME composition**: marked text is displayed at the caret and is not
   committed to the caller buffer until the platform commits it.
-- **Focus loss**: buffer contents stay; edit state and selection are cleared by
-  the next frame.
+- **Focus loss**: buffer contents stay; edit state, selection and undo history
+  are cleared by the next frame.
 
 ### Numeric mode
 
@@ -394,6 +417,7 @@ Still a gap for menus:
 | Text: numeric character filtering | implemented |
 | Text: IME marked text | implemented |
 | Text: host spellcheck underline | implemented |
+| Text: undo/redo with bounded history | implemented |
 | Spellcheck suggestions, grammar and ignore-word | gap |
 | Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
 | Number field: range, step, commit/clamp | implemented |
@@ -411,7 +435,7 @@ Still a gap for menus:
 | Nested submenus, menu-bar traversal and menu type-ahead | gap |
 | Accessibility tree | gap |
 | Native text-field context menu | implemented |
-| Undo/redo | gap |
+
 
 ## Acceptance tests
 
@@ -421,6 +445,9 @@ public input API. At minimum:
 - selection survives click, drag, shift-click, double-click and triple-click,
 - typing replaces a selection; Backspace/Delete remove a selection in one step,
 - word/line movement and deletion use grapheme boundaries,
+- undo/redo round-trips typing, deletion, selection replacement, cut and paste,
+  and history clears when focus changes,
+- history capacity, empty state and oversized-edit behavior stay bounded,
 - numeric mode rejects invalid characters and sanitizes paste,
 - number fields step by page, fine-step with Alt and format with the
   configured decimal separator,

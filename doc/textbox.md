@@ -2,7 +2,8 @@
 
 Status: single-line editing implemented. `ta_textbox_raw` has a UTF-8 caret,
 selection, grapheme and word editing, numeric filtering, internal scrolling,
-host clipboard actions, IME marked text and host spellcheck. Edit input is an
+host clipboard actions, IME marked text, host spellcheck and bounded undo/redo.
+Edit input is an
 ordered queue of semantic commands (`ta_EditCommand` / `ta_input_edit`) rather
 than a key bitmask. Multi-line/rich text remains out of scope. The full
 cross-component contract is in `doc/control-behavior.md`.
@@ -17,7 +18,6 @@ Not in the first slice:
 - rich text/style spans inside one field,
 - multi-line editing,
 - bidi/RTL,
-- undo/redo,
 - grammar checking and spellcheck suggestion UI,
 - password masking.
 
@@ -36,8 +36,16 @@ the same text layout and edit primitives.
 - Spellcheck results live in one fixed `ta_SpellcheckState` in `ta_Context`.
   The service writes into a fixed range array; the core never copies the text
   into a heap block.
+- Undo history is a fixed part of `ta_TextBoxState`: 32 entries and a 1024-byte
+  text pool (`TA_TEXTBOX_HISTORY_CAPACITY`,
+  `TA_TEXTBOX_HISTORY_TEXT_CAPACITY`). Entries describe byte ranges; the pool
+  holds the removed and inserted bytes. There is no heap growth and no
+  per-frame allocation.
+- Zeroing the text box state clears history. Focus moving to another field
+  therefore cannot replay one buffer's edits into another. Losing focus and
+  regaining it on the same field also starts a fresh history.
 
-Proposed state:
+State:
 
 ```c
 typedef struct {
@@ -45,11 +53,8 @@ typedef struct {
   uint32_t cursor;          /* byte offset, always a grapheme boundary */
   uint32_t anchor;          /* selection anchor byte offset */
   float scroll_x;           /* horizontal scroll in points */
-  float caret_phase;        /* host/app-driven blink phase */
-  int dragging;             /* mouse selection in progress */
-  uint32_t composition_start;
-  uint32_t composition_end;
-  int composition_active;
+  uint8_t dragging;         /* mouse selection in progress */
+  ta_TextBoxHistory history; /* fixed entries plus fixed text pool */
 } ta_TextBoxState;
 ```
 
@@ -71,6 +76,10 @@ valid UTF-8.
   grapheme on each side.
 - **Cmd/Ctrl+A**: select all.
 - **Cmd/Ctrl+C / X / V**: copy, cut, paste. Clipboard is host-owned.
+- **Cmd/Ctrl+Z**: undo the last edit.
+- **Shift+Cmd/Ctrl+Z**: redo the last undone edit.
+- **Native selectors**: `undo:` and `redo:` map directly to
+  `TA_EDIT_UNDO` and `TA_EDIT_REDO`.
 - **Enter**: submit; single-line fields do not insert a newline.
 - **Escape**: cancel composition, then clear focus.
 - **IME**: the host sends marked/composition text. Committed text replaces the
@@ -82,17 +91,43 @@ Keyboard hosts send semantic commands through `ta_input_edit()`:
 - movement: character, word, line start/end, with an extend-selection flag,
 - deletion: character, word, line start/end,
 - selection and clipboard: select all, copy, cut, paste,
+- history: undo, redo,
 - commit/cancel: submit, cancel.
 
-macOS maps AppKit selectors such as `moveWordLeft:`, `deleteWordBackward:` and
-`selectAll:` directly to those commands. Fallback hosts may call
-`ta_input_keydown()`, which maps key codes and modifiers to the same commands
-at the input boundary. The text box never infers a word or line edit from a
-modifier inside the edit loop.
+macOS maps AppKit selectors such as `moveWordLeft:`, `deleteWordBackward:`,
+`selectAll:`, `undo:` and `redo:` directly to those commands. Fallback hosts may
+call `ta_input_keydown()`, which maps key codes and modifiers to the same
+commands at the input boundary. The text box never infers a word or line edit
+from a modifier inside the edit loop.
 
 Text insertion is UTF-8 safe and length-carrying inside the fixed
 `input_text[TA_INPUT_TEXT_CAPACITY]` store. A text event records a byte range
 in that store; it never splits a multi-byte sequence.
+
+## Undo history
+
+One edit is one history entry: a byte position, the bytes removed there, the
+bytes inserted there, and the caret/anchor before and after. Insert, grapheme
+and word/line deletion, cut, paste and selection replacement all go through
+this path. A selection replacement is a single entry, so one undo restores the
+replaced text and its selection.
+
+- Typing at the caret coalesces into one entry up to 64 bytes
+  (`TA_TEXTBOX_HISTORY_COALESCE_LIMIT`). Paste does not coalesce with typing.
+- A new edit after an undo discards the redo suffix.
+- When the entry count or text pool is full, the oldest entries are dropped.
+  An edit whose removed plus inserted bytes exceed the whole pool clears the
+  history; the edit is still applied.
+- Before applying an entry, the core checks that the expected bytes are still
+  in the caller buffer at the recorded offset. A caller that rewrites its
+  buffer while the field is focused invalidates the stale history instead of
+  corrupting the text.
+- History is zero-initialized with the text box state and cleared whenever
+  focus moves to another field (or focus is lost). Undo can never apply to a
+  different caller buffer.
+- Undo and redo return `TA_RES_CHANGE` when they modify the buffer. With no
+  usable entry they are no-ops.
+
 
 ## Rendering
 
@@ -130,8 +165,8 @@ composing -> focused          host commits/cancels
 focused -> unfocused          click outside, escape, submit
 ```
 
-Focus loss keeps the buffer contents. Selection is cleared. The host decides
-whether a focus loss submits or cancels.
+Focus loss keeps the buffer contents. Selection and undo history are cleared.
+The host decides whether a focus loss submits or cancels.
 
 ## Clipboard
 
@@ -204,6 +239,11 @@ Current limits:
 
 - insertion and deletion at the caret,
 - replacement of a selection,
+- undo/redo across typing, grapheme deletion, word/line deletion, cut, paste
+  and selection replacement,
+- typing-run coalescing and the entry/text-pool bounds, empty history and
+  oversized edits,
+- history clearing when the focused text box changes,
 - ordered text/command events, including repeated Backspace in one frame,
 - semantic word/line commands without modifier inference,
 - grapheme movement across combining marks and emoji ZWJ sequences,
