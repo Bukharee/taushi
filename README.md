@@ -112,6 +112,12 @@ The CPU reference demo and the Metal demo both settle to
   rings and shadows are tokens; setting them to zero removes them. A headless
   test covers widget state, focus order, keyboard control, popup selection,
   menu commit/cancel and tooltip show/hide.
+- Accessibility first slice: widgets register a fixed-capacity node per frame
+  with role, bounds, label, value and focus/disabled/checked/selected state;
+  press and set-value actions come back through a bounded queue. The macOS host
+  publishes those nodes as `NSAccessibilityElement`s with native roles, screen
+  frames, focus notifications and actions. The tree is flat; see
+  `doc/accessibility.md` for coverage and remaining gaps.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.
@@ -183,8 +189,8 @@ The CPU reference demo and the Metal demo both settle to
 2. **Composition features.** Shape groups, alpha barriers, front-to-back
    early-out and richer resource revisions.
 3. **Production AppKit host.** IME through `NSTextInputClient`, richer text
-   shaping/fallback, accessibility, full keyboard handling, display-link
-   pacing, resizing/Retina and native panels.
+   shaping/fallback, a deeper accessibility tree, full keyboard handling,
+   display-link pacing, resizing/Retina and native panels.
 4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
    effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
 5. **Windows backend.** D3D12 painter behind the same backend ABI.

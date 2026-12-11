@@ -44,7 +44,8 @@ Native platform owns:
 - the system clipboard,
 - platform word/line deletion and movement conventions,
 - native undo/redo selectors (`undo:`, `redo:`) mapped to semantic commands,
-- accessibility exposure (future),
+- accessibility exposure through the portable node registry and the macOS
+  `NSAccessibility` bridge,
 - native context menus (implemented for focused text fields),
 - spellcheck through a host service (implemented; grammar and suggestions are
   future).
@@ -433,7 +434,7 @@ Still a gap for menus:
 | Menu: modal popup, arrows/Home/End, Enter commit, Escape/outside cancel | implemented |
 | Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip` |
 | Nested submenus, menu-bar traversal and menu type-ahead | gap |
-| Accessibility tree | gap |
+| Accessibility tree | first slice implemented: fixed core registry + macOS elements; flat tree and gaps in `doc/accessibility.md` |
 | Native text-field context menu | implemented |
 
 
@@ -462,6 +463,8 @@ public input API. At minimum:
   or input,
 - every keyboard shortcut has a mouse equivalent (and vice versa) where the
   platform defines one,
+- accessibility nodes expose role, label, value, bounds, focus and
+  checked/selected state, and capacity overflow stays observable,
 - a normal frame performs zero general-purpose allocations,
 - the UTF-8 buffer stays valid after every operation,
 - the spellcheck service runs only when focused text changes,

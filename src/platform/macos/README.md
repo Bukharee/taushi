@@ -16,9 +16,21 @@ host described below expands that foundation.
 - File panels, drag and drop, services, clipboard.
 - Spellcheck through `NSSpellChecker`; the bridge lives in
   `taushi_spellcheck_macos.m` and is queried only when focused text changes.
-- Accessibility (`NSAccessibility`) for the custom editor surface.
+- Accessibility (`NSAccessibility`) for the custom editor surface, through
+  `taushi_accessibility` and the core per-frame node registry.
 - Display pacing through `CVDisplayLink` or `CADisplayLink`.
 - High-DPI (`contentsScale`) and color/EDR management.
+
+## Accessibility bridge
+
+[`taushi_accessibility.h`](taushi_accessibility.h) exposes a small C API. The
+host creates one bridge for its Metal view, updates it after `ta_end` each
+frame, and returns `ta_macos_accessibility_focused_element()` from the view's
+`accessibilityFocusedUIElement`. The bridge keeps a fixed element pool and maps
+taushi roles to AppKit roles; press and set-value actions go back through the
+core action queue. The current scope is a flat tree over the controls in
+`doc/accessibility.md`; groups, tables and full text-editing accessibility are
+still future work.
 
 ## Layer boundary
 
