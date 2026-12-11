@@ -1362,6 +1362,11 @@ static void textbox_spellcheck_update(ta_Context *context, const char *buffer,
     start = textbox_boundary(buffer, length, start);
     end = textbox_spellcheck_end(buffer, length, end);
     if (start >= end) { continue; }
+    if (write_index > 0 &&
+        state->ranges[write_index - 1].start == start &&
+        state->ranges[write_index - 1].end == end) {
+      continue;
+    }
     state->ranges[write_index].start = start;
     state->ranges[write_index].end = end;
     write_index++;
