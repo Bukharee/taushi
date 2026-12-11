@@ -2268,18 +2268,24 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     int pressed = ta_accessibility_consume_press(context, id);
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
-      size_t requested_length = strlen(requested);
-      size_t capacity = (size_t) buffer_size - 1;
-      if (requested_length > capacity) {
-        requested_length = capacity;
-        while (requested_length > 0 &&
-            ((unsigned char) requested[requested_length] & 0xc0u) == 0x80u) {
-          requested_length--;
+      if (numeric) {
+        buffer[0] = '\0';
+        length = 0;
+        textbox_insert_input(buffer, buffer_size, &length, 0, requested, 1);
+      } else {
+        size_t requested_length = strlen(requested);
+        size_t capacity = (size_t) buffer_size - 1;
+        if (requested_length > capacity) {
+          requested_length = capacity;
+          while (requested_length > 0 &&
+              ((unsigned char) requested[requested_length] & 0xc0u) == 0x80u) {
+            requested_length--;
+          }
         }
+        memcpy(buffer, requested, requested_length);
+        buffer[requested_length] = '\0';
+        length = (uint32_t) requested_length;
       }
-      memcpy(buffer, requested, requested_length);
-      buffer[requested_length] = '\0';
-      length = (uint32_t) requested_length;
       result |= TA_RES_CHANGE;
       accessibility_value_changed = 1;
       ta_set_focus(context, id);
