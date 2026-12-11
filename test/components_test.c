@@ -1221,6 +1221,162 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
   assert(fabsf(number - 42.5f) < 0.001f);
 }
 
+static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
+  const ta_UiMenuItem items[3] = {
+    { "Rename", 10 },
+    { "Duplicate", 20 },
+    { "Delete", 30 }
+  };
+  ta_Rect rect = ta_rect(0, 300, 160, 28);
+  ta_Rect blocked_rect = ta_rect(0, 440, 160, 28);
+  int chosen = -1;
+  int res;
+
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->ui_popup_owner == 0);
+  assert(chosen == -1);
+
+  /* A pointer press opens the menu. The popup is a root, not clipped to the
+  ** panel that owns the opener. */
+  ta_input_mousemove(ctx, 20, 314);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 20, 314, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->ui_popup_owner == 501);
+  assert(ctx->popup_modal == 1);
+  assert(ctx->focus == 501);
+  assert(ctx->root_list.idx > 0);
+  ta_input_mouseup(ctx, 20, 314, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 501);
+
+  /* Underlying controls stay inert while the popup is open. */
+  ta_update_control(ctx, 999, blocked_rect, TA_OPT_FOCUSABLE);
+  assert(ctx->focus != 999);
+  assert(ctx->hover != 999);
+
+  /* Arrows move the active row; Home and End jump. */
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keydown(ctx, TA_KEY_DOWN);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_DOWN);
+  assert(ctx->ui_menu_active == 1);
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(ctx->ui_menu_active == 2);
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  assert(ctx->ui_menu_active == 0);
+
+  /* Enter commits the active row and returns focus to the opener. */
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(ctx->ui_menu_active == 2);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res == 1);
+  assert(chosen == 30);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 501);
+
+  /* Space opens; Escape cancels without committing. */
+  chosen = -1;
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  assert(ctx->ui_popup_owner == 501);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(res == 0);
+  assert(chosen == -1);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 501);
+
+  /* Clicking a row commits its value. */
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == 501);
+  ta_input_mousemove(ctx, 20, 366);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 20, 366, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 20, 366, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(res == 1);
+  assert(chosen == 20);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 501);
+
+  /* A click outside closes the menu without a commit. */
+  chosen = -1;
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == 501);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 500, 500, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 500, 500, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(res == 0);
+  assert(chosen == -1);
+  assert(ctx->ui_popup_owner == 0);
+  assert(ctx->focus == 501);
+}
+
+
 static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(4, 4, 14, 14);
   icon_count = 0;
@@ -1276,6 +1432,7 @@ int main(void) {
   test_select_type_ahead(ctx, &ui);
   test_select_outside_click(ctx, &ui);
   test_number_steps_and_locale(ctx, &ui);
+  test_menu(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
