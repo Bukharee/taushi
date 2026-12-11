@@ -117,6 +117,77 @@ static void test_actions(ta_Context *ctx) {
   ta_end(ctx);
 }
 
+static const ta_AccessibilityNode *find_label(ta_Context *ctx,
+  const char *label)
+{
+  int index;
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    const ta_AccessibilityNode *node = ta_accessibility_node_at(ctx, index);
+    if (node && strcmp(node->label, label) == 0) { return node; }
+  }
+  return NULL;
+}
+
+static void test_core_widgets(ta_Context *ctx) {
+  char buffer[32] = "hello";
+  int checked = 1;
+  float value = 25.0f;
+  const ta_AccessibilityNode *node;
+  int options = TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
+    TA_OPT_NOFRAME;
+
+  ta_set_focus(ctx, 1234);
+  ta_begin(ctx);
+  assert(ta_begin_window_ex(ctx, "a11y", ta_rect(0, 0, 400, 400), options));
+  ta_layout_set_next(ctx, ta_rect(10, 10, 100, 28), 0);
+  ta_button_ex(ctx, "Apply", 0, 0);
+  ta_layout_set_next(ctx, ta_rect(10, 50, 100, 28), 0);
+  ta_button_ex(ctx, "Disabled", 0, TA_OPT_NOINTERACT);
+  ta_layout_set_next(ctx, ta_rect(10, 90, 200, 28), 0);
+  ta_checkbox(ctx, "Visible", &checked);
+  ta_layout_set_next(ctx, ta_rect(10, 130, 200, 28), 0);
+  ta_textbox_raw(ctx, buffer, (int) sizeof(buffer), 1234,
+    ta_rect(10, 130, 200, 28), 0);
+  ta_layout_set_next(ctx, ta_rect(10, 170, 200, 28), 0);
+  ta_slider_ex(ctx, &value, 0.0f, 100.0f, 1.0f, "%.2f", 0);
+  ta_layout_set_next(ctx, ta_rect(10, 210, 200, 28), 0);
+  ta_header_ex(ctx, "Transform", 0);
+  ta_end_window(ctx);
+  ta_end(ctx);
+
+  node = find_label(ctx, "Apply");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(!node->is_disabled);
+  node = find_label(ctx, "Disabled");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(node->is_disabled);
+  node = find_label(ctx, "Visible");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_CHECKBOX);
+  assert(node->is_checked);
+  node = ta_accessibility_find_node(ctx, 1234);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(strcmp(node->value, "hello") == 0);
+  assert(node->is_focused);
+  node = find_label(ctx, "Transform");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE);
+  {
+    int index;
+    int found_slider = 0;
+    for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+      node = ta_accessibility_node_at(ctx, index);
+      if (node->role == TA_ACCESSIBILITY_ROLE_SLIDER) {
+        assert(node->has_numeric_value);
+        assert(node->numeric_value == 25.0);
+        assert(node->numeric_minimum == 0.0);
+        assert(node->numeric_maximum == 100.0);
+        found_slider = 1;
+      }
+    }
+    assert(found_slider);
+  }
+  ta_set_focus(ctx, 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -131,7 +202,8 @@ int main(void) {
   test_registry(ctx);
   test_capacity(ctx);
   test_actions(ctx);
+  test_core_widgets(ctx);
 
-  printf("accessibility ok: registry, capacity, actions\n");
+  printf("accessibility ok: registry, capacity, actions, core widgets\n");
   return 0;
 }

@@ -1267,6 +1267,14 @@ int ta_button_ex(ta_Context *context, const char *label, int icon, int options) 
          (context->key_pressed & TA_KEY_RETURN)));
   }
   if (activated) { result |= TA_RES_SUBMIT; }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_BUTTON, rect, label, NULL);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_disabled = !interactive;
+    }
+  }
   /* draw */
   ta_draw_control_frame(context, id, rect, TA_COLOR_BUTTON, options);
   if (label) { ta_draw_control_text(context, label, rect, TA_COLOR_TEXT, options); }
@@ -1287,6 +1295,14 @@ int ta_checkbox(ta_Context *context, const char *label, int *state) {
       (context->focus == id && (context->key_released & TA_KEY_SPACE))) {
     result |= TA_RES_CHANGE;
     *state = !*state;
+  }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_CHECKBOX, rect, label, NULL);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_checked = *state;
+    }
   }
   /* draw */
   ta_draw_control_frame(context, id, box, TA_COLOR_BASE, 0);
@@ -2555,6 +2571,15 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     ta_draw_control_text(context, buffer, rect, TA_COLOR_TEXT, options);
   }
 
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_disabled = !interactive;
+    }
+  }
+
   return result;
 }
 
@@ -2647,6 +2672,18 @@ int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
   ta_draw_control_frame(context, id, thumb, TA_COLOR_BUTTON, options);
   /* draw text  */
   snprintf(buffer, sizeof(buffer), format, current_value);
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_SLIDER, base_rect, NULL, buffer);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_disabled = (options & TA_OPT_NOINTERACT) != 0;
+      node->has_numeric_value = 1;
+      node->numeric_value = current_value;
+      node->numeric_minimum = low;
+      node->numeric_maximum = high;
+    }
+  }
   ta_draw_control_text(context, buffer, base_rect, TA_COLOR_TEXT, options);
 
   return result;
@@ -2685,6 +2722,14 @@ int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
   ta_draw_control_frame(context, id, base_rect, TA_COLOR_BASE, options);
   /* draw text  */
   snprintf(buffer, sizeof(buffer), format, *value);
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, base_rect, NULL, buffer);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_disabled = (options & TA_OPT_NOINTERACT) != 0;
+    }
+  }
   ta_draw_control_text(context, buffer, base_rect, TA_COLOR_TEXT, options);
 
   return result;
@@ -2726,6 +2771,14 @@ static int header(ta_Context *context, const char *label, int is_tree_node, int 
   }
 
   /* draw */
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_DISCLOSURE, rect, label, NULL);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_expanded = expanded;
+    }
+  }
   if (is_tree_node) {
     if (context->hover == id) { context->draw_frame(context, rect, TA_COLOR_BUTTONHOVER); }
   } else {
