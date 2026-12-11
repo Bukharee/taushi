@@ -688,8 +688,13 @@ int main(void) {
   assert(ta_utf8_validate(buf, strlen(buf)));
 
   /* The history lives inside ta_Context; frames and undo never move the
-  ** caller's arena. */
+  ** caller's arena and never touch the general-purpose allocator. */
   assert(ta_arena_pos(&arena) == arena_position);
+  ta_memory_frame_begin();
+  frame(buf, sizeof(buf), "q", 0);
+  edit_frame(buf, sizeof(buf), TA_EDIT_UNDO);
+  assert(ta_memory_frame_allocs() == 0);
+  assert(ta_memory_frame_frees() == 0);
 
   printf("textbox ok: UTF-8 editing, caret, selection, clipboard, IME, undo\n");
   return 0;
