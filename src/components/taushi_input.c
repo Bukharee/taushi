@@ -213,7 +213,7 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (!ctx || !ui || !ui->theme || !value) { return 0; }
   t = ui->theme;
   id = ta_get_id(ctx, &value, (int) sizeof(value));
-  ta_update_control(ctx, id, rect, 0);
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
   focus = ctx->focus == id;
   if (focus && (ctx->mouse_down & TA_MOUSE_LEFT) && rect.w > 0) {
@@ -223,8 +223,28 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     nv = min + pct * (max - min);
     if (nv != *value) { *value = nv; res |= TA_RES_CHANGE; }
   }
+  if (focus) {
+    float keyboard_step = (max - min) / 100.0f;
+    float next = *value;
+    if (keyboard_step <= 0.0f) { keyboard_step = 1.0f; }
+    if (ctx->key_down & TA_KEY_SHIFT) { keyboard_step /= 10.0f; }
+    if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
+      next -= keyboard_step;
+    }
+    if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_UP)) {
+      next += keyboard_step;
+    }
+    if (ctx->key_pressed & TA_KEY_HOME) { next = min; }
+    if (ctx->key_pressed & TA_KEY_END) { next = max; }
+    next = tui_clampf(next, min, max);
+    if (next != *value) { *value = next; res |= TA_RES_CHANGE; }
+  }
   pct = max > min ? (*value - min) / (max - min) : 0.0f;
   pct = tui_clampf(pct, 0.0f, 1.0f);
+  if (focus && t->focus_width > 0) {
+    ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
+      (float) (t->radius_md + t->focus_width), t->focus_ring);
+  }
   ta_ui_frame(ctx, ui, rect,
     hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
     (float) t->radius_md, 0);
@@ -264,9 +284,11 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (!ctx || !ui || !ui->theme || !checked) { return 0; }
   t = ui->theme;
   id = ta_get_id(ctx, &checked, (int) sizeof(checked));
-  ta_update_control(ctx, id, rect, 0);
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hover) {
+  if (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+        ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+      (ctx->focus == id && (ctx->key_released & TA_KEY_SPACE))) {
     *checked = !*checked;
     res |= TA_RES_CHANGE;
   }
@@ -282,6 +304,10 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   size = 12;
   box = ta_rect(rect.x + rect.w - t->pad_x - size,
     rect.y + (rect.h - size) / 2, size, size);
+  if (ctx->focus == id && t->focus_width > 0) {
+    ta_ui_round_rect(ctx, tui_expand(box, t->focus_width + 2),
+      (float) (t->radius_xs + t->focus_width + 2), t->focus_ring);
+  }
   ta_ui_frame(ctx, ui, box,
     *checked ? t->brand : tui_with_alpha(t->surface, 0), t->border_strong,
     (float) t->radius_xs, t->border_width);
