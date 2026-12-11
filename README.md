@@ -100,9 +100,12 @@ The CPU reference demo and the Metal demo both settle to
   activation/navigation. A radio group is one Tab stop with arrow-key selection
   over its caller-laid-out rows.
   Select popups use core popup roots, so they draw above panel clips and block
-  input underneath while open. Radius, borders, focus rings and shadows are
-  tokens; setting them to zero removes them. A headless test covers widget
-  state, focus order, keyboard control, popup selection and token removal.
+  input underneath while open. An active option is separate from the committed
+  value: Up/Down wrap, Home/End jump, printable input types ahead, Enter
+  commits and Escape cancels. Clicking outside dismisses and restores focus to
+  the opener. Radius, borders, focus rings and shadows are tokens; setting them
+  to zero removes them. A headless test covers widget state, focus order,
+  keyboard control, popup selection and token removal.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.

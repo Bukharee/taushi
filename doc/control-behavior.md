@@ -297,18 +297,25 @@ first byte.
 `ta_ui_select` is implemented for a fixed option list:
 
 - Collapsed control shows the current value and a chevron.
-- Click/Enter/Space opens; Escape closes; clicking outside closes.
-- Up/Down wraps the selected option while open.
+- Click/Enter/Space opens; keyboard opening leaves focus on the control.
+- Up/Down move the active option and wrap while the list stays open.
+  Home/End jump to the first/last option.
+- The active option is keyboard focus and is visually separate from the
+  committed selected value. Enter or Space commits the active option and
+  closes; Escape cancels and closes without changing the value.
+- Printable input selects the first label with a matching case-insensitive
+  prefix. Consecutive keystrokes accumulate for a short idle window, then
+  reset. Type-ahead uses the existing text event path and fixed state.
+- Clicking an option commits it. Clicking outside closes without committing,
+  returns focus to the opener and does not activate the control underneath.
 - The popup is a core root, so it draws above panels and outside their clip.
 - While open, the popup is modal: pointer input underneath is blocked by
   `TA_OPT_POPUP_CHILD` and `popup_modal`.
-- The selected option is visually distinct from hover.
+- The selected option is visually distinct from hover and from the active
+  option's focus ring.
 
 Still a gap:
 
-- Home/End in the option list,
-- type-ahead,
-- a separate active vs. selected option,
 - nested submenus and keyboard-only menu traversal.
 
 ## Tooltip
@@ -346,8 +353,8 @@ Still a gap:
 | Checkbox/Space and section keyboard toggle | implemented |
 | Radio button (click/Space) | implemented |
 | Radio group arrow navigation | implemented |
-| Select/dropdown with modal popup | implemented |
-| Nested menus and type-ahead | gap |
+| Select/dropdown with modal popup, active option and type-ahead | implemented |
+| Nested menus and keyboard-only menu traversal | gap |
 | Accessibility tree | gap |
 | Native text-field context menu | implemented |
 | Undo/redo and spellcheck | gap; platform-service work |
@@ -363,6 +370,9 @@ public input API. At minimum:
 - numeric mode rejects invalid characters and sanitizes paste,
 - focus ring renders without changing the fill,
 - disabled controls never take focus,
+- select popups keep the active and committed values separate, wrap with
+  Up/Down, jump with Home/End, type ahead, commit on Enter, cancel on Escape
+  and restore focus to the opener on an outside click,
 - every keyboard shortcut has a mouse equivalent (and vice versa) where the
   platform defines one,
 - a normal frame performs zero general-purpose allocations,
