@@ -154,6 +154,9 @@ enum {
 #define TA_SELECT_TYPE_AHEAD_CAPACITY 32
 /* Consecutive keystrokes reset after this many idle frames. */
 #define TA_SELECT_TYPE_AHEAD_FRAMES 30
+#define TA_TEXTBOX_HISTORY_CAPACITY 32
+#define TA_TEXTBOX_HISTORY_TEXT_CAPACITY 1024
+#define TA_TEXTBOX_HISTORY_COALESCE_LIMIT 64
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -256,12 +259,42 @@ typedef struct {
   int no_input;
 } ta_Container;
 
+/*
+** Fixed undo history for the focused text box. An entry describes one edit as
+** a byte range: `removed_length` bytes were deleted at `position`, then
+** `inserted_length` bytes were inserted there. The text bytes live in a fixed
+** pool owned by the text box state. There is no heap and no per-frame
+** allocation. Zeroing the text box state clears the history, so focus changes
+** cannot leave one field's history attached to another.
+*/
+typedef struct {
+  uint32_t position;             /* byte offset in the caller buffer */
+  uint32_t removed_length;       /* bytes deleted at position */
+  uint32_t inserted_length;      /* bytes inserted after the removal */
+  uint32_t removed_text_offset;  /* offset into ta_TextBoxHistory.text */
+  uint32_t inserted_text_offset; /* offset into ta_TextBoxHistory.text */
+  uint32_t cursor_before;
+  uint32_t anchor_before;
+  uint32_t cursor_after;
+  uint32_t anchor_after;
+  uint8_t is_typing;             /* a typing run may extend this entry */
+} ta_TextBoxHistoryEntry;
+
+typedef struct {
+  ta_TextBoxHistoryEntry entries[TA_TEXTBOX_HISTORY_CAPACITY];
+  char text[TA_TEXTBOX_HISTORY_TEXT_CAPACITY];
+  uint32_t text_used;
+  int entry_count;   /* entries in chronological order */
+  int entry_index;   /* entries [0, entry_index) are currently applied */
+} ta_TextBoxHistory;
+
 typedef struct {
   ta_Id id;
   uint32_t cursor;
   uint32_t anchor;
   float scroll_x;
   uint8_t dragging;
+  ta_TextBoxHistory history;
 } ta_TextBoxState;
 
 #define TA_SPELLCHECK_RANGE_CAPACITY 32

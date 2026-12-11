@@ -1545,6 +1545,34 @@ static uint32_t textbox_insert(char *buffer, int buffer_size, uint32_t *length,
 }
 
 
+/* Length-carrying insertion for history text, which is not NUL-terminated at
+** every entry boundary. Complete UTF-8 sequences only. */
+static uint32_t textbox_insert_bytes(char *buffer, int buffer_size,
+  uint32_t *length, uint32_t position, const char *bytes, uint32_t byte_count)
+{
+  uint32_t capacity;
+  uint32_t offset = 0;
+  uint32_t added_bytes = 0;
+  if (!buffer || buffer_size <= 0 || !bytes || byte_count == 0) { return 0; }
+  if (position > *length) { position = *length; }
+  capacity = (uint32_t) buffer_size - 1;
+  if (*length > capacity) { *length = capacity; }
+  while (offset < byte_count) {
+    ta_Utf8Codepoint decoded;
+    if (!ta_utf8_decode(bytes, byte_count, offset, &decoded)) { break; }
+    if (decoded.size > capacity - *length - added_bytes) { break; }
+    added_bytes += decoded.size;
+    offset += decoded.size;
+  }
+  if (added_bytes == 0) { return 0; }
+  memmove(buffer + position + added_bytes, buffer + position,
+    *length - position + 1);
+  memcpy(buffer + position, bytes, added_bytes);
+  *length += added_bytes;
+  return added_bytes;
+}
+
+
 static int textbox_numeric_valid(const char *buffer, uint32_t length,
   char decimal_separator)
 {
@@ -1624,6 +1652,232 @@ static int textbox_selection(const ta_TextBoxState *state,
 }
 
 
+/* A removal that will be committed to history. The removed bytes sit in a
+** stack scratch block until `finish` reserves history storage and copies
+** them in, so evicting old entries never invalidates pending text. */
+typedef struct {
+  uint32_t position;
+  uint32_t removed_length;
+  uint32_t old_length;
+  uint32_t cursor_before;
+  uint32_t anchor_before;
+  int is_valid;
+  char removed_text[TA_TEXTBOX_HISTORY_TEXT_CAPACITY];
+} ta_TextBoxHistoryTransaction;
+
+
+static uint32_t textbox_history_entry_end(
+  const ta_TextBoxHistoryEntry *entry)
+{
+  uint32_t end = 0;
+  if (entry->removed_length > 0) {
+    end = entry->removed_text_offset + entry->removed_length;
+  }
+  if (entry->inserted_length > 0 &&
+      entry->inserted_text_offset + entry->inserted_length > end) {
+    end = entry->inserted_text_offset + entry->inserted_length;
+  }
+  return end;
+}
+
+
+static void textbox_history_clear(ta_TextBoxHistory *history) {
+  history->entry_count = 0;
+  history->entry_index = 0;
+  history->text_used = 0;
+}
+
+
+static void textbox_history_truncate_redo(ta_TextBoxHistory *history) {
+  if (history->entry_index >= history->entry_count) { return; }
+  history->entry_count = history->entry_index;
+  history->text_used = history->entry_count > 0
+    ? textbox_history_entry_end(&history->entries[history->entry_count - 1])
+    : 0;
+}
+
+
+/* Drop the oldest entry and compact the surviving text to the front. This is
+** the only place history text moves; it runs at a new edit, never per frame. */
+static void textbox_history_drop_oldest(ta_TextBoxHistory *history) {
+  uint32_t used = 0;
+  int index;
+  if (history->entry_count <= 0) { return; }
+  memmove(&history->entries[0], &history->entries[1],
+    sizeof(history->entries[0]) * (size_t) (history->entry_count - 1));
+  history->entry_count--;
+  if (history->entry_index > 0) { history->entry_index--; }
+  for (index = 0; index < history->entry_count; index++) {
+    ta_TextBoxHistoryEntry *entry = &history->entries[index];
+    if (entry->removed_length > 0) {
+      memmove(history->text + used,
+        history->text + entry->removed_text_offset,
+        entry->removed_length);
+      entry->removed_text_offset = used;
+      used += entry->removed_length;
+    }
+    if (entry->inserted_length > 0) {
+      memmove(history->text + used,
+        history->text + entry->inserted_text_offset,
+        entry->inserted_length);
+      entry->inserted_text_offset = used;
+      used += entry->inserted_length;
+    }
+  }
+  history->text_used = used;
+}
+
+
+/* Reserve one entry slot and `needed` text bytes, evicting the oldest history
+** first. Returns 0 and clears the history when a single edit cannot fit; the
+** caller's edit is still applied, it simply becomes the oldest state. */
+static int textbox_history_make_room(ta_TextBoxHistory *history,
+  uint32_t needed)
+{
+  while (history->text_used + needed > TA_TEXTBOX_HISTORY_TEXT_CAPACITY ||
+      history->entry_count >= TA_TEXTBOX_HISTORY_CAPACITY) {
+    if (history->entry_count == 0) {
+      textbox_history_clear(history);
+      return 0;
+    }
+    textbox_history_drop_oldest(history);
+  }
+  return 1;
+}
+
+
+static void textbox_history_begin(ta_TextBoxHistory *history,
+  const char *buffer, uint32_t position, uint32_t removed_length,
+  uint32_t old_length, uint32_t cursor_before, uint32_t anchor_before,
+  ta_TextBoxHistoryTransaction *transaction)
+{
+  transaction->is_valid = 0;
+  if (removed_length == 0) { return; }
+  if (removed_length > TA_TEXTBOX_HISTORY_TEXT_CAPACITY) {
+    textbox_history_clear(history);
+    return;
+  }
+  textbox_history_truncate_redo(history);
+  transaction->position = position;
+  transaction->removed_length = removed_length;
+  transaction->old_length = old_length;
+  transaction->cursor_before = cursor_before;
+  transaction->anchor_before = anchor_before;
+  memcpy(transaction->removed_text, buffer + position, removed_length);
+  transaction->is_valid = 1;
+}
+
+
+static void textbox_history_finish(ta_TextBoxHistory *history,
+  const char *buffer, uint32_t length_after,
+  uint32_t cursor_after, uint32_t anchor_after,
+  ta_TextBoxHistoryTransaction *transaction)
+{
+  uint32_t inserted_length;
+  uint32_t removed_text_offset = 0;
+  uint32_t inserted_text_offset = 0;
+  ta_TextBoxHistoryEntry *entry;
+  if (!transaction->is_valid) { return; }
+  transaction->is_valid = 0;
+  if (length_after + transaction->removed_length < transaction->old_length) {
+    textbox_history_clear(history);
+    return;
+  }
+  inserted_length = length_after -
+    (transaction->old_length - transaction->removed_length);
+  if (inserted_length > TA_TEXTBOX_HISTORY_TEXT_CAPACITY ||
+      transaction->removed_length + inserted_length >
+        TA_TEXTBOX_HISTORY_TEXT_CAPACITY) {
+    textbox_history_clear(history);
+    return;
+  }
+  if (!textbox_history_make_room(history,
+      transaction->removed_length + inserted_length)) {
+    return;
+  }
+  if (transaction->removed_length > 0) {
+    removed_text_offset = history->text_used;
+    memcpy(history->text + history->text_used, transaction->removed_text,
+      transaction->removed_length);
+    history->text_used += transaction->removed_length;
+  }
+  if (inserted_length > 0) {
+    inserted_text_offset = history->text_used;
+    memcpy(history->text + history->text_used,
+      buffer + transaction->position, inserted_length);
+    history->text_used += inserted_length;
+  }
+  entry = &history->entries[history->entry_count++];
+  entry->position = transaction->position;
+  entry->removed_length = transaction->removed_length;
+  entry->inserted_length = inserted_length;
+  entry->removed_text_offset = removed_text_offset;
+  entry->inserted_text_offset = inserted_text_offset;
+  entry->cursor_before = transaction->cursor_before;
+  entry->anchor_before = transaction->anchor_before;
+  entry->cursor_after = cursor_after;
+  entry->anchor_after = anchor_after;
+  entry->is_typing = 0;
+  history->entry_index = history->entry_count;
+}
+
+
+/*
+** Record an insertion after it has been applied. Consecutive typing at the
+** caret coalesces into one undo step up to a small byte limit; paste passes
+** `coalesce = 0` so it remains its own step. No history entry is created when
+** the insertion was rejected (numeric filtering, capacity), which preserves
+** the redo stack.
+*/
+static void textbox_history_record_insert(ta_TextBoxHistory *history,
+  const char *buffer, uint32_t position, uint32_t inserted_length,
+  uint32_t cursor_before, uint32_t anchor_before,
+  uint32_t cursor_after, uint32_t anchor_after, int coalesce)
+{
+  ta_TextBoxHistoryEntry *entry;
+  if (inserted_length == 0 ||
+      inserted_length > TA_TEXTBOX_HISTORY_TEXT_CAPACITY) {
+    return;
+  }
+  textbox_history_truncate_redo(history);
+  if (!textbox_history_make_room(history, inserted_length)) { return; }
+  if (coalesce && history->entry_count > 0 &&
+      history->entry_index == history->entry_count) {
+    entry = &history->entries[history->entry_count - 1];
+    if (entry->is_typing && entry->removed_length == 0 &&
+        entry->position + entry->inserted_length == position &&
+        entry->cursor_after == position &&
+        entry->inserted_length + inserted_length <=
+          TA_TEXTBOX_HISTORY_COALESCE_LIMIT &&
+        entry->inserted_text_offset + entry->inserted_length ==
+          history->text_used) {
+      memcpy(history->text + history->text_used, buffer + position,
+        inserted_length);
+      entry->inserted_length += inserted_length;
+      entry->cursor_after = cursor_after;
+      entry->anchor_after = anchor_after;
+      history->text_used += inserted_length;
+      return;
+    }
+  }
+  entry = &history->entries[history->entry_count++];
+  entry->position = position;
+  entry->removed_length = 0;
+  entry->inserted_length = inserted_length;
+  entry->removed_text_offset = 0;
+  entry->inserted_text_offset = history->text_used;
+  entry->cursor_before = cursor_before;
+  entry->anchor_before = anchor_before;
+  entry->cursor_after = cursor_after;
+  entry->anchor_after = anchor_after;
+  entry->is_typing = coalesce ? 1 : 0;
+  memcpy(history->text + history->text_used, buffer + position,
+    inserted_length);
+  history->text_used += inserted_length;
+  history->entry_index = history->entry_count;
+}
+
+
 static uint32_t textbox_hit_test(ta_Context *context, const char *buffer,
   uint32_t length, int x)
 {
@@ -1664,15 +1918,171 @@ static uint32_t textbox_paste_text(char *buffer, int buffer_size,
 }
 
 
-static int textbox_delete_current_selection(ta_Context *context,
-  char *buffer, uint32_t *length)
+/* Verify that the region an entry expects is still present. A caller can
+** change its buffer behind the text box; stale history is discarded rather
+** than applied at a wrong offset. */
+static int textbox_history_matches(const ta_TextBoxHistory *history,
+  const ta_TextBoxHistoryEntry *entry, const char *buffer, uint32_t length,
+  int forward)
 {
-  uint32_t start;
-  uint32_t end;
-  if (!textbox_selection(&context->textbox, &start, &end)) { return 0; }
+  uint32_t offset = forward ? entry->removed_text_offset
+    : entry->inserted_text_offset;
+  uint32_t expected = forward ? entry->removed_length
+    : entry->inserted_length;
+  if (entry->position > length || expected > length - entry->position) {
+    return 0;
+  }
+  if (expected == 0) { return 1; }
+  return memcmp(buffer + entry->position, history->text + offset,
+    expected) == 0;
+}
+
+
+static int textbox_history_apply(ta_Context *context, char *buffer,
+  int buffer_size, uint32_t *length, int forward)
+{
+  ta_TextBoxHistory *history = &context->textbox.history;
+  ta_TextBoxHistoryEntry *entry;
+  uint32_t delete_length;
+  uint32_t insert_length;
+  uint32_t insert_text_offset;
+  uint32_t capacity;
+  uint32_t inserted;
+  if (forward) {
+    if (history->entry_index >= history->entry_count) { return 0; }
+    entry = &history->entries[history->entry_index];
+  } else {
+    if (history->entry_index <= 0) { return 0; }
+    entry = &history->entries[history->entry_index - 1];
+  }
+  if (!textbox_history_matches(history, entry, buffer, *length, forward)) {
+    textbox_history_clear(history);
+    return 0;
+  }
+  /* Undo removes what the edit inserted and restores what it removed. Redo is
+  ** the mirror image. */
+  delete_length = forward ? entry->removed_length : entry->inserted_length;
+  insert_length = forward ? entry->inserted_length : entry->removed_length;
+  insert_text_offset = forward ? entry->inserted_text_offset
+    : entry->removed_text_offset;
+  capacity = (uint32_t) buffer_size - 1;
+  if (delete_length > *length ||
+      *length - delete_length + insert_length > capacity) {
+    textbox_history_clear(history);
+    return 0;
+  }
+  textbox_delete(buffer, length, entry->position,
+    entry->position + delete_length);
+  if (insert_length > 0) {
+    inserted = textbox_insert_bytes(buffer, buffer_size, length,
+      entry->position, history->text + insert_text_offset, insert_length);
+    if (inserted != insert_length) {
+      textbox_history_clear(history);
+      return 0;
+    }
+  }
+  if (forward) {
+    context->textbox.cursor = textbox_boundary(buffer, *length,
+      entry->cursor_after);
+    context->textbox.anchor = textbox_boundary(buffer, *length,
+      entry->anchor_after);
+    history->entry_index++;
+  } else {
+    context->textbox.cursor = textbox_boundary(buffer, *length,
+      entry->cursor_before);
+    context->textbox.anchor = textbox_boundary(buffer, *length,
+      entry->anchor_before);
+    history->entry_index--;
+  }
+  return 1;
+}
+
+
+static int textbox_history_undo(ta_Context *context, char *buffer,
+  int buffer_size, uint32_t *length)
+{
+  return textbox_history_apply(context, buffer, buffer_size, length, 0);
+}
+
+
+static int textbox_history_redo(ta_Context *context, char *buffer,
+  int buffer_size, uint32_t *length)
+{
+  return textbox_history_apply(context, buffer, buffer_size, length, 1);
+}
+
+
+/* Replace the selection (or insert at the caret) and record the whole
+** replacement as one undo step. Returns 1 when the buffer changed. */
+static int textbox_insert_at_selection(ta_Context *context, char *buffer,
+  int buffer_size, uint32_t *length, const char *input, int numeric,
+  char decimal_separator, int coalesce)
+{
+  ta_TextBoxHistory *history = &context->textbox.history;
+  ta_TextBoxHistoryTransaction transaction;
+  uint32_t selection_start;
+  uint32_t selection_end;
+  uint32_t cursor_before = context->textbox.cursor;
+  uint32_t anchor_before = context->textbox.anchor;
+  uint32_t old_length = *length;
+  uint32_t position;
+  uint32_t inserted;
+  int has_selection = textbox_selection(&context->textbox,
+    &selection_start, &selection_end);
+  int changed = 0;
+
+  if (has_selection) {
+    textbox_history_begin(history, buffer, selection_start,
+      selection_end - selection_start, old_length, cursor_before,
+      anchor_before, &transaction);
+    textbox_delete(buffer, length, selection_start, selection_end);
+    context->textbox.cursor = selection_start;
+    context->textbox.anchor = selection_start;
+    position = selection_start;
+    changed = 1;
+  } else {
+    position = context->textbox.cursor;
+    transaction.is_valid = 0;
+  }
+  inserted = textbox_insert_input(buffer, buffer_size, length, position,
+    input, numeric, decimal_separator);
+  if (inserted > 0) {
+    context->textbox.cursor = position + inserted;
+    context->textbox.anchor = context->textbox.cursor;
+    changed = 1;
+  }
+  if (has_selection) {
+    textbox_history_finish(history, buffer, *length, context->textbox.cursor,
+      context->textbox.anchor, &transaction);
+  } else if (inserted > 0) {
+    textbox_history_record_insert(history, buffer, position, inserted,
+      cursor_before, anchor_before, context->textbox.cursor,
+      context->textbox.anchor, coalesce);
+  }
+  return changed;
+}
+
+
+/* Delete a byte range and record it as one undo step. */
+static int textbox_delete_range(ta_Context *context, char *buffer,
+  uint32_t *length, uint32_t start, uint32_t end)
+{
+  ta_TextBoxHistoryTransaction transaction;
+  uint32_t cursor_before = context->textbox.cursor;
+  uint32_t anchor_before = context->textbox.anchor;
+  if (start > end) {
+    uint32_t temporary = start;
+    start = end;
+    end = temporary;
+  }
+  if (start >= end) { return 0; }
+  textbox_history_begin(&context->textbox.history, buffer, start, end - start,
+    *length, cursor_before, anchor_before, &transaction);
   textbox_delete(buffer, length, start, end);
   context->textbox.cursor = start;
   context->textbox.anchor = start;
+  textbox_history_finish(&context->textbox.history, buffer, *length,
+    context->textbox.cursor, context->textbox.anchor, &transaction);
   return 1;
 }
 
@@ -1726,51 +2136,48 @@ static void textbox_move_cursor(ta_Context *context, const char *buffer,
 }
 
 
-static int textbox_delete_command(ta_Context *context, char *buffer,
-  uint32_t *length, int command)
+/* Resolve a deletion command to the byte range it would remove, without
+** touching the buffer, so history can capture the bytes first. */
+static int textbox_delete_range_for_command(ta_Context *context,
+  const char *buffer, uint32_t length, int command, uint32_t *start,
+  uint32_t *end)
 {
-  uint32_t start;
-  uint32_t end;
   uint32_t cursor = context->textbox.cursor;
-  if (textbox_delete_current_selection(context, buffer, length)) {
-    return 1;
+  if (textbox_selection(&context->textbox, start, end)) {
+    return *start < *end;
   }
   if (command == TA_EDIT_BACKSPACE ||
       command == TA_EDIT_DELETE_WORD_BACKWARD ||
       command == TA_EDIT_DELETE_TO_LINE_START) {
     if (cursor == 0) { return 0; }
     if (command == TA_EDIT_BACKSPACE) {
-      start = (uint32_t) ta_utf8_prev_grapheme(buffer, *length, cursor);
+      *start = (uint32_t) ta_utf8_prev_grapheme(buffer, length, cursor);
     } else if (command == TA_EDIT_DELETE_WORD_BACKWARD) {
-      start = textbox_prev_word(buffer, *length, cursor);
+      *start = textbox_prev_word(buffer, length, cursor);
     } else {
-      start = 0;
+      *start = 0;
     }
-    end = cursor;
+    *end = cursor;
   } else {
     ta_Utf8Codepoint decoded;
-    if (cursor >= *length) { return 0; }
-    start = cursor;
+    if (cursor >= length) { return 0; }
+    *start = cursor;
     if (command == TA_EDIT_DELETE) {
-      end = (uint32_t) ta_utf8_next_grapheme(buffer, *length, cursor);
+      *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, cursor);
     } else if (command == TA_EDIT_DELETE_WORD_FORWARD) {
-      end = textbox_next_word(buffer, *length, cursor);
+      *end = textbox_next_word(buffer, length, cursor);
       /* Forward word deletion takes the separating whitespace with it;
       ** backward deletion leaves the space before the caret alone. */
-      while (end < *length &&
-          ta_utf8_decode(buffer, *length, end, &decoded) &&
+      while (*end < length &&
+          ta_utf8_decode(buffer, length, *end, &decoded) &&
           ta_utf8_is_whitespace(decoded.codepoint)) {
-        end = (uint32_t) ta_utf8_next_grapheme(buffer, *length, end);
+        *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, *end);
       }
     } else {
-      end = *length;
+      *end = length;
     }
   }
-  if (start == end) { return 0; }
-  textbox_delete(buffer, length, start, end);
-  context->textbox.cursor = start;
-  context->textbox.anchor = start;
-  return 1;
+  return *start < *end;
 }
 
 
@@ -1842,6 +2249,9 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
 
   if (focused) {
     if (context->textbox.id != id) {
+      /* A different field is focused. Zero the edit state, including the undo
+      ** history, so keystrokes can never replay into another buffer. */
+      memset(&context->textbox, 0, sizeof(context->textbox));
       context->textbox.id = id;
       context->textbox.cursor = length;
       context->textbox.anchor = length;
@@ -1914,7 +2324,6 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
           case TA_EDIT_INSERT_TEXT: {
             char input[TA_INPUT_TEXT_CAPACITY];
             int input_length = event->text_length;
-            uint32_t inserted;
             if (input_length <= 0) { break; }
             if (input_length > (int) sizeof(input) - 1) {
               input_length = (int) sizeof(input) - 1;
@@ -1927,15 +2336,8 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
             memcpy(input, context->input_text + event->text_offset,
               (size_t) input_length);
             input[input_length] = '\0';
-            if (event_has_selection) {
-              textbox_delete_current_selection(context, buffer, &length);
-              result |= TA_RES_CHANGE;
-            }
-            inserted = textbox_insert_input(buffer, buffer_size, &length,
-              context->textbox.cursor, input, numeric, decimal_separator);
-            if (inserted > 0) {
-              context->textbox.cursor += inserted;
-              context->textbox.anchor = context->textbox.cursor;
+            if (textbox_insert_at_selection(context, buffer, buffer_size,
+                &length, input, numeric, decimal_separator, 1)) {
               result |= TA_RES_CHANGE;
             }
             break;
@@ -1945,12 +2347,17 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
           case TA_EDIT_DELETE_WORD_BACKWARD:
           case TA_EDIT_DELETE_WORD_FORWARD:
           case TA_EDIT_DELETE_TO_LINE_START:
-          case TA_EDIT_DELETE_TO_LINE_END:
-            if (textbox_delete_command(context, buffer, &length,
-                event->command)) {
+          case TA_EDIT_DELETE_TO_LINE_END: {
+            uint32_t delete_start;
+            uint32_t delete_end;
+            if (textbox_delete_range_for_command(context, buffer, length,
+                event->command, &delete_start, &delete_end) &&
+                textbox_delete_range(context, buffer, &length, delete_start,
+                  delete_end)) {
               result |= TA_RES_CHANGE;
             }
             break;
+          }
           case TA_EDIT_MOVE_LEFT:
           case TA_EDIT_MOVE_RIGHT:
           case TA_EDIT_MOVE_WORD_LEFT:
@@ -1974,8 +2381,10 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
             if (event_has_selection) {
               textbox_copy_selection(context, buffer, selection_start,
                 selection_end);
-              textbox_delete_current_selection(context, buffer, &length);
-              result |= TA_RES_CHANGE;
+              if (textbox_delete_range(context, buffer, &length,
+                  selection_start, selection_end)) {
+                result |= TA_RES_CHANGE;
+              }
             }
             break;
           case TA_EDIT_PASTE: {
@@ -1999,22 +2408,23 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
                 }
               }
             }
-            if (event_has_selection) {
-              textbox_delete_current_selection(context, buffer, &length);
+            if (textbox_insert_at_selection(context, buffer, buffer_size,
+                &length, context->clipboard_text, numeric,
+                decimal_separator, 0)) {
               result |= TA_RES_CHANGE;
-            }
-            {
-              uint32_t inserted = textbox_paste_text(buffer, buffer_size,
-                &length, context->textbox.cursor, context->clipboard_text,
-                numeric, decimal_separator);
-              if (inserted > 0) {
-                context->textbox.cursor += inserted;
-                context->textbox.anchor = context->textbox.cursor;
-                result |= TA_RES_CHANGE;
-              }
             }
             break;
           }
+          case TA_EDIT_UNDO:
+            if (textbox_history_undo(context, buffer, buffer_size, &length)) {
+              result |= TA_RES_CHANGE;
+            }
+            break;
+          case TA_EDIT_REDO:
+            if (textbox_history_redo(context, buffer, buffer_size, &length)) {
+              result |= TA_RES_CHANGE;
+            }
+            break;
           case TA_EDIT_SUBMIT:
             ta_set_focus(context, 0);
             result |= TA_RES_SUBMIT;
