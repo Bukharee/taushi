@@ -59,8 +59,24 @@ static const MockAsset assets[] = {
 static int active_tool;
 static int media_tab;
 static int selected_asset;
+static int inspector_tab;
+static int align_tab = 1;
 static int playing;
 static int muted;
+static int visible = 1;
+static int show_transform = 1;
+static int show_appearance = 1;
+static int show_crop;
+static int show_text = 1;
+static int show_audio = 1;
+static char position_x[16] = "0.0";
+static char position_y[16] = "0.0";
+static char blend_text[32] = "Normal";
+static float scale_value = 100.0f;
+static float rotation_value = 0.0f;
+static float opacity_value = 100.0f;
+static float volume_value = 80.0f;
+static float fade_value = 0.0f;
 static char project_name[64] = "Midnight City — Cut 03";
 static char search_text[64] = "";
 static char title_text[128] = "MIDNIGHT CITY";
@@ -255,6 +271,127 @@ static void draw_assets(ta_Context *ctx, const ta_Ui *ui, ta_Rect area) {
     TA_UI_BUTTON_OUTLINE, TA_UI_CONTROL_SM, ID_TOOL_BASE + 50);
 }
 
+
+static void prop_label(ta_Context *ctx, const ta_Ui *ui, int x, int y,
+  int w, const char *label)
+{
+  const ta_UiTheme *t = ui->theme;
+  text(ctx, ui, ui->fonts.label, ta_rect(x, y, w, 12), label,
+    t->text_muted, TA_UI_TEXT_LEFT);
+}
+
+static int section_bar(ta_Context *ctx, const ta_Ui *ui, int x, int y,
+  int w, const char *title, int *open, int first)
+{
+  const ta_UiTheme *t = ui->theme;
+  if (!first) { line_h(ctx, x, y, w, t->border); }
+  ta_ui_section_header(ctx, ui, ta_rect(x, y, w, 28), title, open, 0);
+  line_h(ctx, x, y + 28, w, t->border);
+  return y + 28;
+}
+
+static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
+{
+  const ta_UiTheme *t = ui->theme;
+  const char *tabs[3] = { "Video", "Text", "Audio" };
+  const char *align[3] = { "Left", "Center", "Right" };
+  int x = area.x + 12;
+  int w = area.w - 24;
+  int y;
+  fill(ctx, area, t->surface);
+  line_v(ctx, area.x, area.y, area.h, t->border);
+  ta_push_clip_rect(ctx, area);
+  ta_push_id(ctx, "inspector", 9);
+  ta_ui_tabs(ctx, ui, ta_rect(x, area.y + 8, w, 28), tabs, 3,
+    &inspector_tab);
+  y = area.y + 48;
+  ta_push_clip_rect(ctx, ta_rect(area.x + 1, y - 4, area.w - 1,
+    area.h - (y - area.y) - 4));
+
+  if (inspector_tab == 0) {
+    y = section_bar(ctx, ui, x, y, w, "Transform", &show_transform, 1);
+    if (show_transform) {
+      prop_label(ctx, ui, x, y + 8, w, "Position");
+      ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, (w - 8) / 2, 28),
+        position_x, sizeof(position_x), ID_POS_X, "X", TA_UI_PLAIN);
+      ta_ui_text_input(ctx, ui, ta_rect(x + (w - 8) / 2 + 8, y + 24,
+        (w - 8) / 2, 28), position_y, sizeof(position_y), ID_POS_Y, "Y",
+        TA_UI_PLAIN);
+      prop_label(ctx, ui, x, y + 60, w, "Scale");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 76, w, 28), "Scale",
+        &scale_value, 0.0f, 200.0f, "%", 0);
+      prop_label(ctx, ui, x, y + 112, w, "Rotation");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 128, w, 28), "Angle",
+        &rotation_value, -180.0f, 180.0f, "°", 1);
+      y += 164;
+    }
+    y = section_bar(ctx, ui, x, y, w, "Appearance", &show_appearance, 0);
+    if (show_appearance) {
+      prop_label(ctx, ui, x, y + 8, w, "Opacity");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 24, w, 28), "Opacity",
+        &opacity_value, 0.0f, 100.0f, "%", 0);
+      prop_label(ctx, ui, x, y + 60, w, "Blend");
+      {
+        ta_UiButtonDesc desc;
+        memset(&desc, 0, sizeof(desc));
+        desc.label = blend_text;
+        desc.icon = SF_ICON_CHEVRON_DOWN;
+        desc.variant = TA_UI_BUTTON_SECONDARY;
+        desc.size = TA_UI_CONTROL_SM;
+        desc.flags = TA_UI_ALIGN_LEFT;
+        desc.id = ID_BLEND;
+        ta_ui_button(ctx, ui, ta_rect(x, y + 76, w, 28), &desc);
+      }
+      ta_ui_checkbox(ctx, ui, ta_rect(x, y + 112, w, 28), "Visible",
+        &visible);
+      y += 148;
+    }
+    section_bar(ctx, ui, x, y, w, "Crop", &show_crop, 0);
+  } else if (inspector_tab == 1) {
+    y = section_bar(ctx, ui, x, y, w, "Rich Text", &show_text, 1);
+    if (show_text) {
+      prop_label(ctx, ui, x, y + 8, w, "Content");
+      ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, w, 28),
+        title_text, sizeof(title_text), ID_TEXT_CONTENT,
+        "Title text", TA_UI_PLAIN);
+      prop_label(ctx, ui, x, y + 60, w, "Align");
+      ta_ui_tabs(ctx, ui, ta_rect(x, y + 72, w, 26), align, 3, &align_tab);
+      prop_label(ctx, ui, x, y + 106, w, "Fill");
+      ta_ui_round_rect(ctx, ta_rect(x, y + 122, w, 28),
+        (float) t->radius_md, t->input);
+      ta_ui_round_rect(ctx, ta_rect(x + 6, y + 128, 16, 16),
+        (float) t->radius_xs, t->brand);
+      text(ctx, ui, ui->fonts.mono, ta_rect(x + 30, y + 126, w - 36, 20),
+        "#00A355", t->text, TA_UI_TEXT_LEFT);
+      prop_label(ctx, ui, x, y + 158, w, "Size");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 174, w, 28), "Size",
+        &scale_value, 12.0f, 160.0f, "px", 0);
+      y += 210;
+    }
+    y = section_bar(ctx, ui, x, y, w, "Appearance", &show_appearance, 0);
+    if (show_appearance) {
+      prop_label(ctx, ui, x, y + 8, w, "Opacity");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 24, w, 28), "Opacity",
+        &opacity_value, 0.0f, 100.0f, "%", 0);
+    }
+  } else {
+    y = section_bar(ctx, ui, x, y, w, "Audio", &show_audio, 1);
+    if (show_audio) {
+      prop_label(ctx, ui, x, y + 8, w, "Volume");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 24, w, 28), "Volume",
+        &volume_value, 0.0f, 100.0f, "%", 0);
+      prop_label(ctx, ui, x, y + 60, w, "Fade");
+      ta_ui_slider(ctx, ui, ta_rect(x, y + 76, w, 28), "Fade",
+        &fade_value, 0.0f, 100.0f, "%", 0);
+      ta_ui_checkbox(ctx, ui, ta_rect(x, y + 112, w, 28), "Muted",
+        &muted);
+    }
+  }
+  ta_pop_clip_rect(ctx);
+  ta_pop_id(ctx);
+  ta_pop_clip_rect(ctx);
+}
+
 void editor_ui_frame(ta_Context *ctx, const ta_Ui *ui, int width,
   int height)
 {
@@ -316,12 +453,7 @@ void editor_ui_frame(ta_Context *ctx, const ta_Ui *ui, int width,
   fill(ctx, center, t->background);
   draw_preview(ctx, ui, center);
 
-  /* placeholders are replaced by the inspector/timeline commits */
-  fill(ctx, inspector, t->surface);
-  line_v(ctx, inspector.x, inspector.y, inspector.h, t->border);
-  text(ctx, ui, ui->fonts.label,
-    ta_rect(inspector.x + 12, inspector.y + 12, inspector.w - 24, 18),
-    "Inspector", t->text_muted, TA_UI_TEXT_LEFT);
+  draw_inspector(ctx, ui, inspector);
 
   fill(ctx, timeline, t->surface);
   line_h(ctx, 0, timeline.y, width, t->border);
