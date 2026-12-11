@@ -23,7 +23,7 @@ static void text_input_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ** changes the perceived value area and reads as selection, not focus. */
   if (focus && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->focus_ring);
+      t->border_strong);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
@@ -289,9 +289,9 @@ static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
   }
   circle = ta_rect(rect.x + rect.w - theme->pad_x - circle_size,
     rect.y + (rect.h - circle_size) / 2, circle_size, circle_size);
-  if (has_focus && theme->focus_width > 0) {
+  if (has_focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_circle_ring(context, tui_expand(circle, 2), theme->focus_width,
-      theme->focus_ring);
+      theme->border_strong);
   }
   ta_ui_frame(context, ui, circle,
     is_selected ? theme->brand : tui_with_alpha(theme->surface, 0),
@@ -455,9 +455,9 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   pct = max > min ? (*value - min) / (max - min) : 0.0f;
   pct = tui_clampf(pct, 0.0f, 1.0f);
-  if (focus && t->focus_width > 0) {
+  if (focus && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->focus_ring);
+      t->border_strong);
   }
   ta_ui_frame(ctx, ui, rect,
     hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
@@ -530,9 +530,9 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   size = 12;
   box = ta_rect(rect.x + rect.w - t->pad_x - size,
     rect.y + (rect.h - size) / 2, size, size);
-  if (ctx->focus == id && t->focus_width > 0) {
+  if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, tui_expand(box, 2),
-      (float) (t->radius_xs + 2), t->focus_width, t->focus_ring);
+      (float) (t->radius_xs + 2), t->focus_width, t->border_strong);
   }
   ta_ui_frame(ctx, ui, box,
     *checked ? t->brand : tui_with_alpha(t->surface, 0), t->border_strong,

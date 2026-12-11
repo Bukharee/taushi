@@ -82,13 +82,17 @@ static void theme_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
   const ta_UiTheme *t = (const ta_UiTheme*) ctx->draw_frame_user;
   ta_Color fill;
   ta_Color border;
+  ta_Color focus_color;
   int radius;
   int border_width;
   int focus = 0;
+  int focus_visible;
   int shadow = 0;
   if (!t) { return; }
   fill = color_for(t, colorid);
   border = t->border;
+  focus_color = t->focus_ring;
+  focus_visible = colorid == TA_COLOR_BASEFOCUS || ctx->focus_visible;
   radius = t->radius_md;
   border_width = t->border_width;
 
@@ -115,6 +119,10 @@ static void theme_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
       border_width = 0;
       break;
     case TA_COLOR_BUTTONFOCUS:
+      focus = 1;
+      border = t->border_strong;
+      focus_color = t->border_strong;
+      break;
     case TA_COLOR_BASEFOCUS:
       focus = 1;
       border = t->focus_ring;
@@ -129,9 +137,9 @@ static void theme_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
 
   if (shadow) { draw_shadow(ctx, t, rect, (float) radius); }
 
-  if (focus && t->focus_width > 0) {
+  if (focus && focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) radius, t->focus_width,
-      t->focus_ring);
+      focus_color);
   }
 
   if (border_width > 0 && border.a > 0) {

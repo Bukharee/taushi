@@ -118,9 +118,9 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (!id) { id = ta_get_id(ctx, title, (int) strlen(title)); }
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
-  if (ctx->focus == id && t->focus_width > 0) {
+  if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_xs, t->focus_width,
-      t->focus_ring);
+      t->border_strong);
   }
   if (hover) {
     ta_ui_round_rect(ctx, tui_inset(rect, 1), (float) t->radius_xs,

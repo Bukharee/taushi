@@ -134,9 +134,9 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
     rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
   ta_Rect label_rect = tui_inset(rect, theme->pad_x);
   label_rect.w -= icon_size + 4;
-  if (focus && theme->focus_width > 0) {
+  if (focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(context, rect, (float) theme->radius_md,
-      theme->focus_width, theme->focus_ring);
+      theme->focus_width, theme->border_strong);
   }
   ta_ui_frame(context, ui, rect, fill, border, (float) theme->radius_md,
     theme->border_width);
@@ -273,7 +273,8 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
         }
         if (i == context->ui_select_active && theme->focus_width > 0) {
           ta_ui_focus_outline(context, tui_inset(item, 1),
-            (float) theme->radius_xs, theme->focus_width, theme->focus_ring);
+            (float) theme->radius_xs, theme->focus_width,
+            theme->border_strong);
         }
         {
           ta_Rect label_rect = tui_inset(item, theme->pad_x / 2);

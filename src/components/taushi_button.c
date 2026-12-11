@@ -79,9 +79,9 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (desc->flags & TA_UI_PLAIN) {
     border = tui_with_alpha(border, 0);
   }
-  if (!disabled && focus && t->focus_width > 0) {
+  if (!disabled && focus && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->focus_ring);
+      t->border_strong);
   }
   if (!disabled && t->shadow_size > 0) {
     ta_ui_shadow(ctx, ui, rect, (float) t->radius_md);

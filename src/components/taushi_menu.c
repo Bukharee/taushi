@@ -74,9 +74,9 @@ static void menu_draw_opener(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     fill = theme->surface_hover;
     border = theme->border_strong;
   }
-  if (focus && theme->focus_width > 0) {
+  if (focus && ctx->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) theme->radius_md,
-      theme->focus_width, theme->focus_ring);
+      theme->focus_width, theme->border_strong);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) theme->radius_md,
     theme->border_width);
