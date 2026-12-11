@@ -594,189 +594,194 @@ int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output) {
 ** display list
 **============================================================================*/
 
-ta_GpuCommand* ta_push_command(ta_Context *ctx, ta_GpuCommandType type) {
-  int idx;
-  ta_GpuCommand *cmd;
-  if (ctx->failed || ctx->command_count >= ctx->command_capacity) {
-    ctx->failed = 1;
-    memset(&ctx->overflow_command, 0, sizeof(ctx->overflow_command));
-    ctx->overflow_command.type = type;
-    ctx->overflow_command.texture = TA_GPU_NO_TEXTURE;
-    return &ctx->overflow_command;
+ta_GpuCommand* ta_push_command(ta_Context *context, ta_GpuCommandType type) {
+  int index;
+  ta_GpuCommand *command;
+  if (context->failed || context->command_count >= context->command_capacity) {
+    context->failed = 1;
+    memset(&context->overflow_command, 0, sizeof(context->overflow_command));
+    context->overflow_command.type = type;
+    context->overflow_command.texture = TA_GPU_NO_TEXTURE;
+    return &context->overflow_command;
   }
-  idx = ctx->command_count++;
-  cmd = &ctx->commands[idx];
-  memset(cmd, 0, sizeof(*cmd));
-  cmd->type = type;
-  cmd->texture = TA_GPU_NO_TEXTURE;
-  ctx->command_next[idx] = -1;
-  if (ctx->root) {
-    if (ctx->root->head < 0) { ctx->root->head = idx; }
-    else { ctx->command_next[ctx->root->tail] = idx; }
-    ctx->root->tail = idx;
+  index = context->command_count++;
+  command = &context->commands[index];
+  memset(command, 0, sizeof(*command));
+  command->type = type;
+  command->texture = TA_GPU_NO_TEXTURE;
+  context->command_next[index] = -1;
+  if (context->root) {
+    if (context->root->head < 0) { context->root->head = index; }
+    else { context->command_next[context->root->tail] = index; }
+    context->root->tail = index;
   } else {
-    if (ctx->base_head < 0) { ctx->base_head = idx; }
-    else { ctx->command_next[ctx->base_tail] = idx; }
-    ctx->base_tail = idx;
+    if (context->base_head < 0) { context->base_head = index; }
+    else { context->command_next[context->base_tail] = index; }
+    context->base_tail = index;
   }
-  return cmd;
+  return command;
 }
 
 
-ta_GpuCommand* ta_push_glyphs(ta_Context *ctx, ta_Rect bounds,
+ta_GpuCommand* ta_push_glyphs(ta_Context *context, ta_Rect bounds,
   ta_TextureId texture, ta_Color color, const ta_Glyph *glyphs, int count)
 {
-  int first;
-  ta_GpuCommand *cmd;
+  int first_glyph;
+  ta_GpuCommand *command;
   if (count <= 0) { return NULL; }
-  if (ctx->failed || ctx->glyph_count > ctx->glyph_capacity - count) {
-    ctx->failed = 1;
+  if (context->failed || context->glyph_count > context->glyph_capacity - count) {
+    context->failed = 1;
     return NULL;
   }
-  first = ctx->glyph_count;
-  memcpy(&ctx->glyphs[first], glyphs, count * sizeof(*glyphs));
-  ctx->glyph_count += count;
-  cmd = ta_push_command(ctx, TA_GPU_GLYPHS);
-  cmd->x = (float) bounds.x;
-  cmd->y = (float) bounds.y;
-  cmd->w = (float) bounds.w;
-  cmd->h = (float) bounds.h;
-  cmd->texture = texture;
-  cmd->color = color;
-  cmd->data0 = (uint32_t) first;
-  cmd->data1 = (uint32_t) count;
-  return cmd;
+  first_glyph = context->glyph_count;
+  memcpy(&context->glyphs[first_glyph], glyphs, count * sizeof(*glyphs));
+  context->glyph_count += count;
+  command = ta_push_command(context, TA_GPU_GLYPHS);
+  command->x = (float) bounds.x;
+  command->y = (float) bounds.y;
+  command->w = (float) bounds.w;
+  command->h = (float) bounds.h;
+  command->texture = texture;
+  command->color = color;
+  command->data0 = (uint32_t) first_glyph;
+  command->data1 = (uint32_t) count;
+  return command;
 }
 
 
-ta_GpuCommand* ta_push_texture(ta_Context *ctx, ta_Rect rect,
+ta_GpuCommand* ta_push_texture(ta_Context *context, ta_Rect rect,
   ta_TextureId texture, ta_Color tint,
   float u0, float v0, float u1, float v1)
 {
-  ta_GpuCommand *cmd = ta_push_command(ctx, TA_GPU_TEXTURE);
-  cmd->x = (float) rect.x;
-  cmd->y = (float) rect.y;
-  cmd->w = (float) rect.w;
-  cmd->h = (float) rect.h;
-  cmd->texture = texture;
-  cmd->color = tint;
-  cmd->p0 = u0;
-  cmd->p1 = v0;
-  cmd->p2 = u1;
-  cmd->p3 = v1;
-  return cmd;
+  ta_GpuCommand *command = ta_push_command(context, TA_GPU_TEXTURE);
+  command->x = (float) rect.x;
+  command->y = (float) rect.y;
+  command->w = (float) rect.w;
+  command->h = (float) rect.h;
+  command->texture = texture;
+  command->color = tint;
+  command->p0 = u0;
+  command->p1 = v0;
+  command->p2 = u1;
+  command->p3 = v1;
+  return command;
 }
 
 
-void ta_texture_used(ta_Context *ctx, ta_TextureId texture, uint64_t revision) {
-  int i;
-  for (i = 0; i < ctx->texture_count; i++) {
-    if (ctx->textures[i].id == texture) {
-      ctx->textures[i].revision = revision;
+void ta_texture_used(ta_Context *context, ta_TextureId texture, uint64_t revision) {
+  int texture_index;
+  for (texture_index = 0; texture_index < context->texture_count;
+      texture_index++) {
+    if (context->textures[texture_index].id == texture) {
+      context->textures[texture_index].revision = revision;
       return;
     }
   }
-  if (ctx->texture_count >= ctx->texture_capacity) {
-    ctx->failed = 1;
+  if (context->texture_count >= context->texture_capacity) {
+    context->failed = 1;
     return;
   }
-  ctx->textures[ctx->texture_count].id = texture;
-  ctx->textures[ctx->texture_count].revision = revision;
-  ctx->texture_count++;
+  context->textures[context->texture_count].id = texture;
+  context->textures[context->texture_count].revision = revision;
+  context->texture_count++;
 }
 
 
-int ta_next_command(ta_Context *ctx, ta_GpuCommand **cmd) {
-  int idx;
-  if (ctx->display_count == 0) { return 0; }
-  if (*cmd == NULL) {
-    *cmd = &ctx->display[0];
+int ta_next_command(ta_Context *context, ta_GpuCommand **command) {
+  int index;
+  if (context->display_count == 0) { return 0; }
+  if (*command == NULL) {
+    *command = &context->display[0];
     return 1;
   }
-  idx = (int) (*cmd - ctx->display) + 1;
-  if (idx >= ctx->display_count) { return 0; }
-  *cmd = &ctx->display[idx];
+  index = (int) (*command - context->display) + 1;
+  if (index >= context->display_count) { return 0; }
+  *command = &context->display[index];
   return 1;
 }
 
 
-void ta_get_frame(ta_Context *ctx, ta_Frame *frame) {
+void ta_get_frame(ta_Context *context, ta_Frame *frame) {
   memset(frame, 0, sizeof(*frame));
-  frame->commands = ctx->display;
-  frame->command_count = (uint32_t) ctx->display_count;
-  frame->vertices = ctx->vertices;
-  frame->vertex_count = (uint32_t) ctx->vertex_count;
-  frame->glyphs = ctx->glyphs;
-  frame->glyph_count = (uint32_t) ctx->glyph_count;
-  frame->textures = ctx->textures;
-  frame->texture_count = (uint32_t) ctx->texture_count;
-  frame->frame_id = (uint64_t) ctx->frame;
+  frame->commands = context->display;
+  frame->command_count = (uint32_t) context->display_count;
+  frame->vertices = context->vertices;
+  frame->vertex_count = (uint32_t) context->vertex_count;
+  frame->glyphs = context->glyphs;
+  frame->glyph_count = (uint32_t) context->glyph_count;
+  frame->textures = context->textures;
+  frame->texture_count = (uint32_t) context->texture_count;
+  frame->frame_id = (uint64_t) context->frame;
 }
 
 
-static void set_command_rect(ta_GpuCommand *cmd, ta_Rect rect) {
-  cmd->x = (float) rect.x;
-  cmd->y = (float) rect.y;
-  cmd->w = (float) rect.w;
-  cmd->h = (float) rect.h;
+static void set_command_rect(ta_GpuCommand *command, ta_Rect rect) {
+  command->x = (float) rect.x;
+  command->y = (float) rect.y;
+  command->w = (float) rect.w;
+  command->h = (float) rect.h;
 }
 
 
-void ta_set_clip(ta_Context *ctx, ta_Rect rect) {
-  ta_GpuCommand *cmd = ta_push_command(ctx, TA_GPU_CLIP_SET);
-  set_command_rect(cmd, rect);
+void ta_set_clip(ta_Context *context, ta_Rect rect) {
+  ta_GpuCommand *command = ta_push_command(context, TA_GPU_CLIP_SET);
+  set_command_rect(command, rect);
 }
 
 
-void ta_draw_rect(ta_Context *ctx, ta_Rect rect, ta_Color color) {
-  ta_GpuCommand *cmd;
-  rect = intersect_rects(rect, ta_get_clip_rect(ctx));
+void ta_draw_rect(ta_Context *context, ta_Rect rect, ta_Color color) {
+  ta_GpuCommand *command;
+  rect = intersect_rects(rect, ta_get_clip_rect(context));
   if (rect.w > 0 && rect.h > 0) {
-    cmd = ta_push_command(ctx, TA_GPU_RECT);
-    set_command_rect(cmd, rect);
-    cmd->color = color;
-    cmd->p0 = 0.0f;
+    command = ta_push_command(context, TA_GPU_RECT);
+    set_command_rect(command, rect);
+    command->color = color;
+    command->p0 = 0.0f;
   }
 }
 
 
-void ta_draw_box(ta_Context *ctx, ta_Rect rect, ta_Color color) {
-  ta_draw_rect(ctx, ta_rect(rect.x + 1, rect.y, rect.w - 2, 1), color);
-  ta_draw_rect(ctx, ta_rect(rect.x + 1, rect.y + rect.h - 1, rect.w - 2, 1), color);
-  ta_draw_rect(ctx, ta_rect(rect.x, rect.y, 1, rect.h), color);
-  ta_draw_rect(ctx, ta_rect(rect.x + rect.w - 1, rect.y, 1, rect.h), color);
+void ta_draw_box(ta_Context *context, ta_Rect rect, ta_Color color) {
+  ta_draw_rect(context, ta_rect(rect.x + 1, rect.y, rect.w - 2, 1), color);
+  ta_draw_rect(context, ta_rect(rect.x + 1, rect.y + rect.h - 1, rect.w - 2, 1), color);
+  ta_draw_rect(context, ta_rect(rect.x, rect.y, 1, rect.h), color);
+  ta_draw_rect(context, ta_rect(rect.x + rect.w - 1, rect.y, 1, rect.h), color);
 }
 
 
-void ta_draw_text(ta_Context *ctx, ta_Font font, const char *str, int len,
-  ta_Vec2 pos, ta_Color color)
+void ta_draw_text(ta_Context *context, ta_Font font, const char *string, int length,
+  ta_Vec2 position, ta_Color color)
 {
   ta_Rect rect = ta_rect(
-    pos.x, pos.y, ctx->text_width(font, str, len), ctx->text_height(font));
-  int clipped = ta_check_clip(ctx, rect);
-  if (clipped == TA_CLIP_ALL) { return; }
-  if (clipped == TA_CLIP_PART) { ta_set_clip(ctx, ta_get_clip_rect(ctx)); }
-  if (len < 0) { len = (int) strlen(str); }
-  if (ctx->text && ctx->text->draw_text) {
-    ctx->text->draw_text(ctx->text->user, ctx, font, str, len, pos, color, rect);
+    position.x, position.y, context->text_width(font, string, length), context->text_height(font));
+  int clip_result = ta_check_clip(context, rect);
+  if (clip_result == TA_CLIP_ALL) { return; }
+  if (clip_result == TA_CLIP_PART) {
+    ta_set_clip(context, ta_get_clip_rect(context));
+  }
+  if (length < 0) { length = (int) strlen(string); }
+  if (context->text && context->text->draw_text) {
+    context->text->draw_text(context->text->user, context, font, string, length, position, color, rect);
   } else {
     /* no text service: keep layout/commands visible for debugging */
-    ta_draw_rect(ctx, rect, color);
+    ta_draw_rect(context, rect, color);
   }
-  if (clipped) { ta_set_clip(ctx, unclipped_rect); }
+  if (clip_result) { ta_set_clip(context, unclipped_rect); }
 }
 
 
-void ta_draw_icon(ta_Context *ctx, int id, ta_Rect rect, ta_Color color) {
-  int clipped = ta_check_clip(ctx, rect);
-  if (clipped == TA_CLIP_ALL) { return; }
-  if (clipped == TA_CLIP_PART) { ta_set_clip(ctx, ta_get_clip_rect(ctx)); }
-  if (ctx->text && ctx->text->draw_icon) {
-    ctx->text->draw_icon(ctx->text->user, ctx, id, rect, color);
-  } else {
-    ta_draw_rect(ctx, rect, color);
+void ta_draw_icon(ta_Context *context, int id, ta_Rect rect, ta_Color color) {
+  int clip_result = ta_check_clip(context, rect);
+  if (clip_result == TA_CLIP_ALL) { return; }
+  if (clip_result == TA_CLIP_PART) {
+    ta_set_clip(context, ta_get_clip_rect(context));
   }
-  if (clipped) { ta_set_clip(ctx, unclipped_rect); }
+  if (context->text && context->text->draw_icon) {
+    context->text->draw_icon(context->text->user, context, id, rect, color);
+  } else {
+    ta_draw_rect(context, rect, color);
+  }
+  if (clip_result) { ta_set_clip(context, unclipped_rect); }
 }
 
 
@@ -787,26 +792,28 @@ void ta_draw_icon(ta_Context *ctx, int id, ta_Rect rect, ta_Color color) {
 enum { RELATIVE = 1, ABSOLUTE = 2 };
 
 
-void ta_layout_begin_column(ta_Context *ctx) {
-  push_layout(ctx, ta_layout_next(ctx), ta_vec2(0, 0));
+void ta_layout_begin_column(ta_Context *context) {
+  push_layout(context, ta_layout_next(context), ta_vec2(0, 0));
 }
 
 
-void ta_layout_end_column(ta_Context *ctx) {
-  ta_Layout *a, *b;
-  b = get_layout(ctx);
-  pop(ctx->layout_stack);
+void ta_layout_end_column(ta_Context *context) {
+  ta_Layout *parent, *child;
+  child = get_layout(context);
+  pop(context->layout_stack);
   /* inherit position/next_row/max from child layout if they are greater */
-  a = get_layout(ctx);
-  a->position.x = ta_max(a->position.x, b->position.x + b->body.x - a->body.x);
-  a->next_row = ta_max(a->next_row, b->next_row + b->body.y - a->body.y);
-  a->max.x = ta_max(a->max.x, b->max.x);
-  a->max.y = ta_max(a->max.y, b->max.y);
+  parent = get_layout(context);
+  parent->position.x = ta_max(parent->position.x,
+    child->position.x + child->body.x - parent->body.x);
+  parent->next_row = ta_max(parent->next_row,
+    child->next_row + child->body.y - parent->body.y);
+  parent->max.x = ta_max(parent->max.x, child->max.x);
+  parent->max.y = ta_max(parent->max.y, child->max.y);
 }
 
 
-void ta_layout_row(ta_Context *ctx, int items, const int *widths, int height) {
-  ta_Layout *layout = get_layout(ctx);
+void ta_layout_row(ta_Context *context, int items, const int *widths, int height) {
+  ta_Layout *layout = get_layout(context);
   if (widths) {
     expect(items <= TA_MAX_WIDTHS);
     memcpy(layout->widths, widths, items * sizeof(widths[0]));
@@ -818,69 +825,69 @@ void ta_layout_row(ta_Context *ctx, int items, const int *widths, int height) {
 }
 
 
-void ta_layout_width(ta_Context *ctx, int width) {
-  get_layout(ctx)->size.x = width;
+void ta_layout_width(ta_Context *context, int width) {
+  get_layout(context)->size.x = width;
 }
 
 
-void ta_layout_height(ta_Context *ctx, int height) {
-  get_layout(ctx)->size.y = height;
+void ta_layout_height(ta_Context *context, int height) {
+  get_layout(context)->size.y = height;
 }
 
 
-void ta_layout_set_next(ta_Context *ctx, ta_Rect r, int relative) {
-  ta_Layout *layout = get_layout(ctx);
-  layout->next = r;
+void ta_layout_set_next(ta_Context *context, ta_Rect rect, int relative) {
+  ta_Layout *layout = get_layout(context);
+  layout->next = rect;
   layout->next_type = relative ? RELATIVE : ABSOLUTE;
 }
 
 
-ta_Rect ta_layout_next(ta_Context *ctx) {
-  ta_Layout *layout = get_layout(ctx);
-  ta_Style *style = ctx->style;
-  ta_Rect res;
+ta_Rect ta_layout_next(ta_Context *context) {
+  ta_Layout *layout = get_layout(context);
+  ta_Style *style = context->style;
+  ta_Rect result;
 
   if (layout->next_type) {
     /* handle rect set by `ta_layout_set_next` */
-    int type = layout->next_type;
+    int next_type = layout->next_type;
     layout->next_type = 0;
-    res = layout->next;
-    if (type == ABSOLUTE) { return (ctx->last_rect = res); }
+    result = layout->next;
+    if (next_type == ABSOLUTE) { return (context->last_rect = result); }
 
   } else {
     /* handle next row */
     if (layout->item_index == layout->items) {
-      ta_layout_row(ctx, layout->items, NULL, layout->size.y);
+      ta_layout_row(context, layout->items, NULL, layout->size.y);
     }
 
     /* position */
-    res.x = layout->position.x;
-    res.y = layout->position.y;
+    result.x = layout->position.x;
+    result.y = layout->position.y;
 
     /* size */
-    res.w = layout->items > 0 ? layout->widths[layout->item_index] : layout->size.x;
-    res.h = layout->size.y;
-    if (res.w == 0) { res.w = style->size.x + style->padding * 2; }
-    if (res.h == 0) { res.h = style->size.y + style->padding * 2; }
-    if (res.w <  0) { res.w += layout->body.w - res.x + 1; }
-    if (res.h <  0) { res.h += layout->body.h - res.y + 1; }
+    result.w = layout->items > 0 ? layout->widths[layout->item_index] : layout->size.x;
+    result.h = layout->size.y;
+    if (result.w == 0) { result.w = style->size.x + style->padding * 2; }
+    if (result.h == 0) { result.h = style->size.y + style->padding * 2; }
+    if (result.w <  0) { result.w += layout->body.w - result.x + 1; }
+    if (result.h <  0) { result.h += layout->body.h - result.y + 1; }
 
     layout->item_index++;
   }
 
   /* update position */
-  layout->position.x += res.w + style->spacing;
-  layout->next_row = ta_max(layout->next_row, res.y + res.h + style->spacing);
+  layout->position.x += result.w + style->spacing;
+  layout->next_row = ta_max(layout->next_row, result.y + result.h + style->spacing);
 
   /* apply body offset */
-  res.x += layout->body.x;
-  res.y += layout->body.y;
+  result.x += layout->body.x;
+  result.y += layout->body.y;
 
   /* update max position */
-  layout->max.x = ta_max(layout->max.x, res.x + res.w);
-  layout->max.y = ta_max(layout->max.y, res.y + res.h);
+  layout->max.x = ta_max(layout->max.x, result.x + result.w);
+  layout->max.y = ta_max(layout->max.y, result.y + result.h);
 
-  return (ctx->last_rect = res);
+  return (context->last_rect = result);
 }
 
 
@@ -888,13 +895,13 @@ ta_Rect ta_layout_next(ta_Context *ctx) {
 ** controls
 **============================================================================*/
 
-static int in_hover_root(ta_Context *ctx) {
-  int i = ctx->container_stack.idx;
+static int in_hover_root(ta_Context *context) {
+  int i = context->container_stack.idx;
   while (i--) {
-    if (ctx->container_stack.items[i] == ctx->hover_root) { return 1; }
+    if (context->container_stack.items[i] == context->hover_root) { return 1; }
     /* stop searching when the current root container is reached; panels are
     ** part of the root's command stream, not separate roots */
-    if (ctx->container_stack.items[i]->is_root) { break; }
+    if (context->container_stack.items[i]->is_root) { break; }
   }
   return 0;
 }
