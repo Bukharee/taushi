@@ -157,6 +157,10 @@ enum {
 #define TA_TEXTBOX_HISTORY_CAPACITY 32
 #define TA_TEXTBOX_HISTORY_TEXT_CAPACITY 1024
 #define TA_TEXTBOX_HISTORY_COALESCE_LIMIT 64
+#define TA_ACCESSIBILITY_NODE_CAPACITY 256
+#define TA_ACCESSIBILITY_LABEL_CAPACITY 128
+#define TA_ACCESSIBILITY_VALUE_CAPACITY 128
+#define TA_ACCESSIBILITY_ACTION_CAPACITY 8
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -209,6 +213,53 @@ typedef struct ta_Context ta_Context;
 typedef unsigned ta_Id;
 typedef TA_REAL ta_Real;
 typedef void* ta_Font;
+
+/*
+** Portable accessibility roles. The core only describes roles, bounds, labels,
+** values and states; each platform host maps them to its native objects.
+*/
+enum {
+  TA_ACCESSIBILITY_ROLE_NONE = 0,
+  TA_ACCESSIBILITY_ROLE_BUTTON,
+  TA_ACCESSIBILITY_ROLE_CHECKBOX,
+  TA_ACCESSIBILITY_ROLE_RADIO_BUTTON,
+  TA_ACCESSIBILITY_ROLE_TEXT_FIELD,
+  TA_ACCESSIBILITY_ROLE_SLIDER,
+  TA_ACCESSIBILITY_ROLE_TAB,
+  TA_ACCESSIBILITY_ROLE_DISCLOSURE,
+  TA_ACCESSIBILITY_ROLE_POPUP_BUTTON,
+  TA_ACCESSIBILITY_ROLE_OPTION
+};
+
+/*
+** One node in the per-frame accessibility registry. Storage is fixed in
+** `ta_Context`; registration never allocates. Strings are UTF-8, truncated at
+** a code-point boundary to their fixed capacities.
+*/
+typedef struct {
+  ta_Id id;
+  int role;
+  ta_Rect bounds;
+  char label[TA_ACCESSIBILITY_LABEL_CAPACITY];
+  char value[TA_ACCESSIBILITY_VALUE_CAPACITY];
+  int is_focused;
+  int is_disabled;
+  int is_checked;
+  int is_selected;
+  int is_expanded;
+  int has_numeric_value;
+  double numeric_value;
+  double numeric_minimum;
+  double numeric_maximum;
+} ta_AccessibilityNode;
+
+/* A host action waiting for the next frame to consume. */
+typedef struct {
+  ta_Id id;
+  int kind;
+  char value[TA_ACCESSIBILITY_VALUE_CAPACITY];
+} ta_AccessibilityAction;
+
 
 typedef struct {
   uint32_t command_capacity;
@@ -436,6 +487,13 @@ struct ta_Context {
   ta_Container containers[TA_CONTAINERPOOL_SIZE];
   ta_PoolItem treenode_pool[TA_TREENODEPOOL_SIZE];
 
+  /* per-frame accessibility description; rebuilt during every frame */
+  ta_AccessibilityNode accessibility_nodes[TA_ACCESSIBILITY_NODE_CAPACITY];
+  int accessibility_node_count;
+  int accessibility_truncated;
+  ta_AccessibilityAction accessibility_actions[TA_ACCESSIBILITY_ACTION_CAPACITY];
+  int accessibility_action_count;
+
   /* input state */
   ta_Vec2 mouse_pos;
   ta_Vec2 last_mouse_pos;
@@ -549,6 +607,34 @@ int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output);
 ** the count. */
 int ta_textbox_spellcheck_ranges(const ta_Context *context,
   ta_SpellRange *output, int capacity);
+
+/*
+** Accessibility registry. Widgets register one node per control while they
+** draw; the registry is reset in `ta_begin` and remains readable after
+** `ta_end` until the next frame. Registration is fixed-capacity and never
+** allocates. A repeated id updates the existing node in place.
+*/
+ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
+  int role, ta_Rect bounds, const char *label, const char *value);
+int ta_accessibility_node_count(const ta_Context *context);
+const ta_AccessibilityNode* ta_accessibility_node_at(const ta_Context *context,
+  int index);
+const ta_AccessibilityNode* ta_accessibility_find_node(const ta_Context *context,
+  ta_Id id);
+int ta_accessibility_is_truncated(const ta_Context *context);
+
+/*
+** Host actions. The macOS bridge calls the request functions from AppKit;
+** the matching widget consumes them during the next frame. Unconsumed actions
+** are discarded in `ta_end` so a stale press cannot fire on a later frame.
+*/
+void ta_accessibility_request_press(ta_Context *context, ta_Id id);
+int ta_accessibility_consume_press(ta_Context *context, ta_Id id);
+void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
+  const char *value);
+/* Returns 1 and copies the requested value when an action was waiting. */
+int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
+  char *value, int capacity);
 
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */

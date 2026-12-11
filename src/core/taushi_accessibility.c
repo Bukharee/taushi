@@ -1,0 +1,201 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#include <string.h>
+#include "taushi.h"
+
+enum {
+  TA_ACCESSIBILITY_ACTION_PRESS = 1,
+  TA_ACCESSIBILITY_ACTION_SET_VALUE
+};
+
+/*
+** Copy a UTF-8 string into fixed storage without splitting a code point.
+** Accessibility labels are display-only, so truncation is preferable to
+** rejecting the node or allocating a larger buffer.
+*/
+static void copy_text(char *destination, int capacity, const char *source) {
+  size_t length = 0;
+  if (!destination || capacity <= 0) { return; }
+  if (!source) {
+    destination[0] = '\0';
+    return;
+  }
+  while (length < (size_t) (capacity - 1) && source[length]) { length++; }
+  if (source[length]) {
+    while (length > 0 && ((unsigned char) source[length] & 0xc0u) == 0x80u) {
+      length--;
+    }
+  }
+  memcpy(destination, source, length);
+  destination[length] = '\0';
+}
+
+
+ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
+  int role, ta_Rect bounds, const char *label, const char *value)
+{
+  ta_AccessibilityNode *node = NULL;
+  int index;
+  if (!context) { return NULL; }
+  for (index = 0; index < context->accessibility_node_count; index++) {
+    if (context->accessibility_nodes[index].id == id) {
+      node = &context->accessibility_nodes[index];
+      break;
+    }
+  }
+  if (!node) {
+    if (context->accessibility_node_count >= TA_ACCESSIBILITY_NODE_CAPACITY) {
+      context->accessibility_truncated = 1;
+      return NULL;
+    }
+    node = &context->accessibility_nodes[context->accessibility_node_count++];
+    memset(node, 0, sizeof(*node));
+  }
+  node->id = id;
+  node->role = role;
+  node->bounds = bounds;
+  copy_text(node->label, (int) sizeof(node->label), label);
+  copy_text(node->value, (int) sizeof(node->value), value);
+  node->is_focused = 0;
+  node->is_disabled = 0;
+  node->is_checked = 0;
+  node->is_selected = 0;
+  node->is_expanded = 0;
+  node->has_numeric_value = 0;
+  node->numeric_value = 0.0;
+  node->numeric_minimum = 0.0;
+  node->numeric_maximum = 0.0;
+  return node;
+}
+
+
+int ta_accessibility_node_count(const ta_Context *context) {
+  return context ? context->accessibility_node_count : 0;
+}
+
+
+const ta_AccessibilityNode* ta_accessibility_node_at(const ta_Context *context,
+  int index)
+{
+  if (!context || index < 0 || index >= context->accessibility_node_count) {
+    return NULL;
+  }
+  return &context->accessibility_nodes[index];
+}
+
+
+const ta_AccessibilityNode* ta_accessibility_find_node(const ta_Context *context,
+  ta_Id id)
+{
+  int index;
+  if (!context) { return NULL; }
+  for (index = 0; index < context->accessibility_node_count; index++) {
+    if (context->accessibility_nodes[index].id == id) {
+      return &context->accessibility_nodes[index];
+    }
+  }
+  return NULL;
+}
+
+
+int ta_accessibility_is_truncated(const ta_Context *context) {
+  return context ? context->accessibility_truncated : 0;
+}
+
+
+static ta_AccessibilityAction *find_action(ta_Context *context, ta_Id id,
+  int kind)
+{
+  int index;
+  for (index = 0; index < context->accessibility_action_count; index++) {
+    ta_AccessibilityAction *action = &context->accessibility_actions[index];
+    if (action->id == id && action->kind == kind) { return action; }
+  }
+  return NULL;
+}
+
+
+static void remove_action(ta_Context *context, int index) {
+  if (index < 0 || index >= context->accessibility_action_count) { return; }
+  if (index + 1 < context->accessibility_action_count) {
+    memmove(&context->accessibility_actions[index],
+      &context->accessibility_actions[index + 1],
+      (size_t) (context->accessibility_action_count - index - 1) *
+        sizeof(context->accessibility_actions[0]));
+  }
+  context->accessibility_action_count--;
+}
+
+
+void ta_accessibility_request_press(ta_Context *context, ta_Id id) {
+  ta_AccessibilityAction *action;
+  if (!context) { return; }
+  action = find_action(context, id, TA_ACCESSIBILITY_ACTION_PRESS);
+  if (action) { return; }
+  if (context->accessibility_action_count >=
+      TA_ACCESSIBILITY_ACTION_CAPACITY) {
+    return;
+  }
+  action = &context->accessibility_actions[
+    context->accessibility_action_count++];
+  action->id = id;
+  action->kind = TA_ACCESSIBILITY_ACTION_PRESS;
+  action->value[0] = '\0';
+}
+
+
+int ta_accessibility_consume_press(ta_Context *context, ta_Id id) {
+  int index;
+  if (!context) { return 0; }
+  for (index = 0; index < context->accessibility_action_count; index++) {
+    ta_AccessibilityAction *action = &context->accessibility_actions[index];
+    if (action->id == id && action->kind == TA_ACCESSIBILITY_ACTION_PRESS) {
+      remove_action(context, index);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+
+void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
+  const char *value)
+{
+  ta_AccessibilityAction *action;
+  if (!context || !value) { return; }
+  action = find_action(context, id, TA_ACCESSIBILITY_ACTION_SET_VALUE);
+  if (!action) {
+    if (context->accessibility_action_count >=
+        TA_ACCESSIBILITY_ACTION_CAPACITY) {
+      return;
+    }
+    action = &context->accessibility_actions[
+      context->accessibility_action_count++];
+    action->id = id;
+    action->kind = TA_ACCESSIBILITY_ACTION_SET_VALUE;
+  }
+  copy_text(action->value, (int) sizeof(action->value), value);
+}
+
+
+int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
+  char *value, int capacity)
+{
+  int index;
+  if (!context || !value || capacity <= 0) { return 0; }
+  for (index = 0; index < context->accessibility_action_count; index++) {
+    ta_AccessibilityAction *action = &context->accessibility_actions[index];
+    if (action->id == id &&
+        action->kind == TA_ACCESSIBILITY_ACTION_SET_VALUE) {
+      copy_text(value, capacity, action->value);
+      remove_action(context, index);
+      return 1;
+    }
+  }
+  return 0;
+}

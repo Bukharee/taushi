@@ -59,6 +59,7 @@ endfunction()
 
 add_library(taushi_core STATIC
   src/core/taushi.c
+  src/core/taushi_accessibility.c
   src/core/taushi_memory.c
   src/core/taushi_cache.c
   src/core/taushi_utf8.c)
@@ -255,6 +256,10 @@ if(TAUSHI_BUILD_TESTS)
   taushi_test(spellcheck_test test/spellcheck_test.c)
   target_link_libraries(spellcheck_test PRIVATE taushi_core)
   add_test(NAME spellcheck_test COMMAND spellcheck_test)
+
+  taushi_test(accessibility_test test/accessibility_test.c)
+  target_link_libraries(accessibility_test PRIVATE taushi_components)
+  add_test(NAME accessibility_test COMMAND accessibility_test)
 
   taushi_test(cache_test test/cache_test.c)
   target_link_libraries(cache_test PRIVATE taushi_core)
