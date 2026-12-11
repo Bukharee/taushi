@@ -83,6 +83,28 @@ int main(void) {
   ctx->key_down = 0;
   ctx->edit_event_count = 0;
 
+  /* Undo/redo are semantic commands too. Shift turns an undo request into a
+  ** redo, so a host with only Cmd/Ctrl+Z still gets both directions. */
+  ta_input_edit(ctx, TA_EDIT_UNDO);
+  assert(ctx->edit_event_count == 1);
+  assert(ctx->edit_events[0].command == TA_EDIT_UNDO);
+  ctx->key_down |= TA_KEY_SHIFT;
+  ta_input_edit(ctx, TA_EDIT_UNDO);
+  assert(ctx->edit_event_count == 2);
+  assert(ctx->edit_events[1].command == TA_EDIT_REDO);
+  ta_input_keydown(ctx, TA_KEY_UNDO);
+  assert(ctx->edit_event_count == 3);
+  assert(ctx->edit_events[2].command == TA_EDIT_REDO);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_UNDO);
+  assert(ctx->edit_event_count == 4);
+  assert(ctx->edit_events[3].command == TA_EDIT_UNDO);
+  ta_input_keydown(ctx, TA_KEY_REDO);
+  assert(ctx->edit_event_count == 5);
+  assert(ctx->edit_events[4].command == TA_EDIT_REDO);
+  ctx->key_down = 0;
+  ctx->edit_event_count = 0;
+
   /* A host may draw controls without opening a container first. */
   ta_input_mousemove(ctx, 4, 4);
   assert(ta_mouse_over(ctx, ta_rect(0, 0, 8, 8)));

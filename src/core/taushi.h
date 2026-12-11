@@ -141,7 +141,9 @@ enum {
   TA_KEY_DOWN         = (1 << 18),
   TA_KEY_SPACE        = (1 << 19),
   TA_KEY_PAGE_UP      = (1 << 20),
-  TA_KEY_PAGE_DOWN    = (1 << 21)
+  TA_KEY_PAGE_DOWN    = (1 << 21),
+  TA_KEY_UNDO         = (1 << 22),
+  TA_KEY_REDO         = (1 << 23)
 };
 
 #define TA_INPUT_TEXT_CAPACITY 256
@@ -176,6 +178,8 @@ typedef enum {
   TA_EDIT_COPY,
   TA_EDIT_CUT,
   TA_EDIT_PASTE,
+  TA_EDIT_UNDO,
+  TA_EDIT_REDO,
   TA_EDIT_SUBMIT,
   TA_EDIT_CANCEL,
   TA_EDIT_TAB,

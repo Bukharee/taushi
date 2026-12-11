@@ -600,6 +600,11 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command) {
   if (!context || command <= 0) { return; }
   if (context->key_down & TA_KEY_SHIFT) { flags |= TA_EDIT_FLAG_SHIFT; }
   if (context->key_down & TA_KEY_ALT) { flags |= TA_EDIT_FLAG_ALT; }
+  /* A host that only knows Cmd/Ctrl+Z can keep sending UNDO; Shift turns the
+  ** same semantic request into a redo. Native hosts should prefer REDO. */
+  if (command == TA_EDIT_UNDO && (flags & TA_EDIT_FLAG_SHIFT)) {
+    command = TA_EDIT_REDO;
+  }
   if (command == TA_EDIT_TAB) {
     context->focus_move += (flags & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
   }
@@ -612,7 +617,7 @@ void ta_input_keydown(ta_Context *context, int key) {
   if (!context) { return; }
   context->key_pressed |= key;
   if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
-      TA_KEY_PASTE))) {
+      TA_KEY_PASTE | TA_KEY_UNDO | TA_KEY_REDO))) {
     context->key_down |= key;
   }
   edit_flags = 0;
@@ -630,6 +635,13 @@ void ta_input_keydown(ta_Context *context, int key) {
   }
   if (key & TA_KEY_PASTE) {
     ta_input_push_edit(context, TA_EDIT_PASTE, edit_flags);
+  }
+  if (key & TA_KEY_UNDO) {
+    ta_input_push_edit(context,
+      (shift & TA_EDIT_FLAG_SHIFT) ? TA_EDIT_REDO : TA_EDIT_UNDO, shift);
+  }
+  if (key & TA_KEY_REDO) {
+    ta_input_push_edit(context, TA_EDIT_REDO, shift);
   }
   if (key & TA_KEY_BACKSPACE) {
     if (context->key_down & TA_KEY_SUPER) {
