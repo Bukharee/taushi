@@ -162,6 +162,7 @@ enum {
 #define TA_ACCESSIBILITY_VALUE_CAPACITY 128
 #define TA_ACCESSIBILITY_ACTION_CAPACITY 8
 #define TA_TAB_MOTION_CAPACITY 8
+#define TA_SLIDER_MOTION_CAPACITY 16
 
 typedef struct {
   const void *key;
@@ -172,6 +173,15 @@ typedef struct {
   double start_time;
   double duration;
 } ta_TabMotionState;
+
+typedef struct {
+  const void *key;
+  float from_pct;
+  float to_pct;
+  float current_pct;
+  double start_time;
+  double duration;
+} ta_SliderMotionState;
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -534,6 +544,8 @@ struct ta_Context {
   int popup_modal;
   ta_TabMotionState tab_motions[TA_TAB_MOTION_CAPACITY];
   int tab_motion_count;
+  ta_SliderMotionState slider_motions[TA_SLIDER_MOTION_CAPACITY];
+  int slider_motion_count;
   /* Themed select popup: keyboard-active option, distinct from the committed
   ** caller value, plus fixed type-ahead text. */
   int ui_select_active;
