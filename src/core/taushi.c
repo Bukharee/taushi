@@ -77,23 +77,23 @@ static ta_Style default_style = {
 
 
 ta_Vec2 ta_vec2(int x, int y) {
-  ta_Vec2 res;
-  res.x = x; res.y = y;
-  return res;
+  ta_Vec2 result;
+  result.x = x; result.y = y;
+  return result;
 }
 
 
 ta_Rect ta_rect(int x, int y, int w, int h) {
-  ta_Rect res;
-  res.x = x; res.y = y; res.w = w; res.h = h;
-  return res;
+  ta_Rect result;
+  result.x = x; result.y = y; result.w = w; result.h = h;
+  return result;
 }
 
 
 ta_Color ta_color(int r, int g, int b, int a) {
-  ta_Color res;
-  res.r = r; res.g = g; res.b = b; res.a = a;
-  return res;
+  ta_Color result;
+  result.r = r; result.g = g; result.b = b; result.a = a;
+  return result;
 }
 
 
@@ -118,14 +118,14 @@ static int rect_overlaps_vec2(ta_Rect r, ta_Vec2 p) {
 }
 
 
-static void draw_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
-  ta_draw_rect(ctx, rect, ctx->style->colors[colorid]);
-  if (colorid == TA_COLOR_SCROLLBASE  ||
-      colorid == TA_COLOR_SCROLLTHUMB ||
-      colorid == TA_COLOR_TITLEBG) { return; }
+static void draw_frame(ta_Context *context, ta_Rect rect, int color_index) {
+  ta_draw_rect(context, rect, context->style->colors[color_index]);
+  if (color_index == TA_COLOR_SCROLLBASE  ||
+      color_index == TA_COLOR_SCROLLTHUMB ||
+      color_index == TA_COLOR_TITLEBG) { return; }
   /* draw border */
-  if (ctx->style->colors[TA_COLOR_BORDER].a) {
-    ta_draw_box(ctx, expand_rect(rect, 1), ctx->style->colors[TA_COLOR_BORDER]);
+  if (context->style->colors[TA_COLOR_BORDER].a) {
+    ta_draw_box(context, expand_rect(rect, 1), context->style->colors[TA_COLOR_BORDER]);
   }
 }
 
@@ -168,7 +168,7 @@ ta_Context* ta_context_create(ta_MemoryArena *arena,
 {
   ta_ContextConfig cfg;
   ta_TempMemory temp;
-  ta_Context *ctx;
+  ta_Context *context;
   if (!arena) { return NULL; }
   if (config) { cfg = *config; } else { default_context_config(&cfg); }
   if (cfg.command_capacity == 0 || cfg.glyph_capacity == 0 ||
@@ -180,267 +180,274 @@ ta_Context* ta_context_create(ta_MemoryArena *arena,
     return NULL;
   }
   temp = ta_temp_begin(arena);
-  ctx = ta_arena_push_zero(arena, sizeof(*ctx), TA_ARENA_DEFAULT_ALIGN);
-  if (!ctx) { ta_temp_end(temp); return NULL; }
-  ctx->commands = ta_arena_push_zero(arena,
+  context = ta_arena_push_zero(arena, sizeof(*context), TA_ARENA_DEFAULT_ALIGN);
+  if (!context) { ta_temp_end(temp); return NULL; }
+  context->commands = ta_arena_push_zero(arena,
     (size_t) cfg.command_capacity * sizeof(ta_GpuCommand),
     TA_ARENA_DEFAULT_ALIGN);
-  ctx->command_next = ta_arena_push_zero(arena,
+  context->command_next = ta_arena_push_zero(arena,
     (size_t) cfg.command_capacity * sizeof(int), TA_ARENA_DEFAULT_ALIGN);
-  ctx->display = ta_arena_push_zero(arena,
+  context->display = ta_arena_push_zero(arena,
     (size_t) cfg.command_capacity * sizeof(ta_GpuCommand),
     TA_ARENA_DEFAULT_ALIGN);
-  ctx->glyphs = ta_arena_push_zero(arena,
+  context->glyphs = ta_arena_push_zero(arena,
     (size_t) cfg.glyph_capacity * sizeof(ta_Glyph), TA_ARENA_DEFAULT_ALIGN);
-  ctx->vertices = ta_arena_push_zero(arena,
+  context->vertices = ta_arena_push_zero(arena,
     (size_t) cfg.vertex_capacity * sizeof(ta_Vertex), TA_ARENA_DEFAULT_ALIGN);
-  ctx->textures = ta_arena_push_zero(arena,
+  context->textures = ta_arena_push_zero(arena,
     (size_t) cfg.texture_capacity * sizeof(ta_TextureRevision),
     TA_ARENA_DEFAULT_ALIGN);
-  if (!ctx->commands || !ctx->command_next || !ctx->display ||
-      !ctx->glyphs || !ctx->vertices || !ctx->textures) {
+  if (!context->commands || !context->command_next || !context->display ||
+      !context->glyphs || !context->vertices || !context->textures) {
     ta_temp_end(temp);
     return NULL;
   }
-  ctx->command_capacity = (int) cfg.command_capacity;
-  ctx->display_capacity = (int) cfg.command_capacity;
-  ctx->glyph_capacity = (int) cfg.glyph_capacity;
-  ctx->vertex_capacity = (int) cfg.vertex_capacity;
-  ctx->texture_capacity = (int) cfg.texture_capacity;
-  ctx->draw_frame = draw_frame;
-  ctx->_style = default_style;
-  ctx->style = &ctx->_style;
-  return ctx;
+  context->command_capacity = (int) cfg.command_capacity;
+  context->display_capacity = (int) cfg.command_capacity;
+  context->glyph_capacity = (int) cfg.glyph_capacity;
+  context->vertex_capacity = (int) cfg.vertex_capacity;
+  context->texture_capacity = (int) cfg.texture_capacity;
+  context->draw_frame = draw_frame;
+  context->_style = default_style;
+  context->style = &context->_style;
+  return context;
 }
 
 
-int ta_failed(const ta_Context *ctx) {
-  return ctx && ctx->failed;
+int ta_failed(const ta_Context *context) {
+  return context && context->failed;
 }
 
 
-void ta_begin(ta_Context *ctx) {
-  expect(ctx->text_width && ctx->text_height);
-  ctx->failed = 0;
-  ctx->command_count = 0;
-  ctx->display_count = 0;
-  ctx->glyph_count = 0;
-  ctx->vertex_count = 0;
-  ctx->texture_count = 0;
-  ctx->base_head = ctx->base_tail = -1;
-  ctx->root = NULL;
-  ctx->root_stack.idx = 0;
-  ctx->root_list.idx = 0;
-  ctx->scroll_target = NULL;
-  ctx->textbox_caret_rect = ta_rect(0, 0, 0, 0);
-  ctx->hover_root = ctx->next_hover_root;
-  ctx->next_hover_root = NULL;
-  ctx->mouse_delta.x = ctx->mouse_pos.x - ctx->last_mouse_pos.x;
-  ctx->mouse_delta.y = ctx->mouse_pos.y - ctx->last_mouse_pos.y;
-  ctx->frame++;
+void ta_begin(ta_Context *context) {
+  expect(context->text_width && context->text_height);
+  context->failed = 0;
+  context->command_count = 0;
+  context->display_count = 0;
+  context->glyph_count = 0;
+  context->vertex_count = 0;
+  context->texture_count = 0;
+  context->base_head = context->base_tail = -1;
+  context->root = NULL;
+  context->root_stack.idx = 0;
+  context->root_list.idx = 0;
+  context->scroll_target = NULL;
+  context->textbox_caret_rect = ta_rect(0, 0, 0, 0);
+  context->hover_root = context->next_hover_root;
+  context->next_hover_root = NULL;
+  context->mouse_delta.x = context->mouse_pos.x - context->last_mouse_pos.x;
+  context->mouse_delta.y = context->mouse_pos.y - context->last_mouse_pos.y;
+  context->frame++;
 }
 
 
-static int compare_zindex(const void *a, const void *b) {
-  return (*(ta_Container**) a)->zindex - (*(ta_Container**) b)->zindex;
+static int compare_zindex(const void *first, const void *second) {
+  return (*(ta_Container**) first)->zindex -
+    (*(ta_Container**) second)->zindex;
 }
 
 
-static void copy_command_list(ta_Context *ctx, int head) {
-  int idx;
-  for (idx = head; idx >= 0; idx = ctx->command_next[idx]) {
-    if (ctx->display_count >= ctx->display_capacity) {
-      ctx->failed = 1;
+static void copy_command_list(ta_Context *context, int head) {
+  int index;
+  for (index = head; index >= 0; index = context->command_next[index]) {
+    if (context->display_count >= context->display_capacity) {
+      context->failed = 1;
       return;
     }
-    ctx->display[ctx->display_count++] = ctx->commands[idx];
+    context->display[context->display_count++] = context->commands[index];
   }
 }
 
 
-void ta_end(ta_Context *ctx) {
-  int i, n;
+void ta_end(ta_Context *context) {
+  int root_index, root_count;
   /* check stacks */
-  expect(ctx->container_stack.idx == 0);
-  expect(ctx->clip_stack.idx      == 0);
-  expect(ctx->id_stack.idx        == 0);
-  expect(ctx->layout_stack.idx    == 0);
-  expect(ctx->root_stack.idx      == 0);
+  expect(context->container_stack.idx == 0);
+  expect(context->clip_stack.idx      == 0);
+  expect(context->id_stack.idx        == 0);
+  expect(context->layout_stack.idx    == 0);
+  expect(context->root_stack.idx      == 0);
 
   /* handle scroll input */
-  if (ctx->scroll_target) {
-    ctx->scroll_target->scroll.x += ctx->scroll_delta.x;
-    ctx->scroll_target->scroll.y += ctx->scroll_delta.y;
+  if (context->scroll_target) {
+    context->scroll_target->scroll.x += context->scroll_delta.x;
+    context->scroll_target->scroll.y += context->scroll_delta.y;
   }
 
   /* unset focus if focus id was not touched this frame */
-  if (!ctx->updated_focus) { ctx->focus = 0; }
-  ctx->updated_focus = 0;
+  if (!context->updated_focus) { context->focus = 0; }
+  context->updated_focus = 0;
 
   /* bring hover root to front if mouse was pressed */
-  if (ctx->mouse_pressed && ctx->next_hover_root &&
-      ctx->next_hover_root->zindex < ctx->last_zindex &&
-      ctx->next_hover_root->zindex >= 0
+  if (context->mouse_pressed && context->next_hover_root &&
+      context->next_hover_root->zindex < context->last_zindex &&
+      context->next_hover_root->zindex >= 0
   ) {
-    ta_bring_to_front(ctx, ctx->next_hover_root);
+    ta_bring_to_front(context, context->next_hover_root);
   }
 
   /* reset input state */
-  ctx->key_pressed = 0;
-  ctx->input_text[0] = '\0';
-  if (ctx->textbox.id && ctx->focus != ctx->textbox.id) {
-    memset(&ctx->textbox, 0, sizeof(ctx->textbox));
-    ctx->composition_text[0] = '\0';
-    ctx->composition_cursor = 0;
+  context->key_pressed = 0;
+  context->input_text[0] = '\0';
+  if (context->textbox.id && context->focus != context->textbox.id) {
+    memset(&context->textbox, 0, sizeof(context->textbox));
+    context->composition_text[0] = '\0';
+    context->composition_cursor = 0;
   }
-  ctx->mouse_pressed = 0;
-  ctx->scroll_delta = ta_vec2(0, 0);
-  ctx->last_mouse_pos = ctx->mouse_pos;
+  context->mouse_pressed = 0;
+  context->scroll_delta = ta_vec2(0, 0);
+  context->last_mouse_pos = context->mouse_pos;
 
   /* sort root containers by zindex */
-  n = ctx->root_list.idx;
-  qsort(ctx->root_list.items, n, sizeof(ta_Container*), compare_zindex);
+  root_count = context->root_list.idx;
+  qsort(context->root_list.items, root_count, sizeof(ta_Container*),
+    compare_zindex);
 
   /* Flatten the per-root command lists into one linear display list. Base
   ** commands (a background, for example) come first, then roots in z order.
   ** This is the only ordering step; the painter never sees jumps. */
-  ctx->display_count = 0;
-  copy_command_list(ctx, ctx->base_head);
-  for (i = 0; i < n; i++) {
-    copy_command_list(ctx, ctx->root_list.items[i]->head);
+  context->display_count = 0;
+  copy_command_list(context, context->base_head);
+  for (root_index = 0; root_index < root_count; root_index++) {
+    copy_command_list(context, context->root_list.items[root_index]->head);
   }
 }
 
 
-void ta_set_focus(ta_Context *ctx, ta_Id id) {
-  ctx->focus = id;
-  ctx->updated_focus = 1;
+void ta_set_focus(ta_Context *context, ta_Id id) {
+  context->focus = id;
+  context->updated_focus = 1;
 }
 
 
 /* 32bit fnv-1a hash */
 #define HASH_INITIAL 2166136261
 
-static void hash(ta_Id *hash, const void *data, int size) {
-  const unsigned char *p = data;
-  while (size--) {
-    *hash = (*hash ^ *p++) * 16777619;
+static void hash_bytes(ta_Id *hash_value, const void *data, int byte_count) {
+  const unsigned char *bytes = data;
+  while (byte_count--) {
+    *hash_value = (*hash_value ^ *bytes++) * 16777619;
   }
 }
 
 
-ta_Id ta_get_id(ta_Context *ctx, const void *data, int size) {
-  int idx = ctx->id_stack.idx;
-  ta_Id res = (idx > 0) ? ctx->id_stack.items[idx - 1] : HASH_INITIAL;
-  hash(&res, data, size);
-  ctx->last_id = res;
-  return res;
+ta_Id ta_get_id(ta_Context *context, const void *data, int size) {
+  int stack_index = context->id_stack.idx;
+  ta_Id id = (stack_index > 0) ?
+    context->id_stack.items[stack_index - 1] : HASH_INITIAL;
+  hash_bytes(&id, data, size);
+  context->last_id = id;
+  return id;
 }
 
 
-void ta_push_id(ta_Context *ctx, const void *data, int size) {
-  push(ctx->id_stack, ta_get_id(ctx, data, size));
+void ta_push_id(ta_Context *context, const void *data, int size) {
+  push(context->id_stack, ta_get_id(context, data, size));
 }
 
 
-void ta_pop_id(ta_Context *ctx) {
-  pop(ctx->id_stack);
+void ta_pop_id(ta_Context *context) {
+  pop(context->id_stack);
 }
 
 
-void ta_push_clip_rect(ta_Context *ctx, ta_Rect rect) {
-  ta_Rect last = ta_get_clip_rect(ctx);
-  push(ctx->clip_stack, intersect_rects(rect, last));
+void ta_push_clip_rect(ta_Context *context, ta_Rect rect) {
+  ta_Rect previous_clip = ta_get_clip_rect(context);
+  push(context->clip_stack, intersect_rects(rect, previous_clip));
 }
 
 
-void ta_pop_clip_rect(ta_Context *ctx) {
-  pop(ctx->clip_stack);
+void ta_pop_clip_rect(ta_Context *context) {
+  pop(context->clip_stack);
 }
 
 
-ta_Rect ta_get_clip_rect(ta_Context *ctx) {
+ta_Rect ta_get_clip_rect(ta_Context *context) {
   /* outside of any container the clip rect is unconstrained; this allows
   ** commands to be drawn before the first window (a background, for example) */
-  if (ctx->clip_stack.idx == 0) { return unclipped_rect; }
-  return ctx->clip_stack.items[ctx->clip_stack.idx - 1];
+  if (context->clip_stack.idx == 0) { return unclipped_rect; }
+  return context->clip_stack.items[context->clip_stack.idx - 1];
 }
 
 
-int ta_check_clip(ta_Context *ctx, ta_Rect r) {
-  ta_Rect cr = ta_get_clip_rect(ctx);
-  if (r.x > cr.x + cr.w || r.x + r.w < cr.x ||
-      r.y > cr.y + cr.h || r.y + r.h < cr.y   ) { return TA_CLIP_ALL; }
-  if (r.x >= cr.x && r.x + r.w <= cr.x + cr.w &&
-      r.y >= cr.y && r.y + r.h <= cr.y + cr.h ) { return 0; }
+int ta_check_clip(ta_Context *context, ta_Rect rect) {
+  ta_Rect clip_rect = ta_get_clip_rect(context);
+  if (rect.x > clip_rect.x + clip_rect.w ||
+      rect.x + rect.w < clip_rect.x ||
+      rect.y > clip_rect.y + clip_rect.h ||
+      rect.y + rect.h < clip_rect.y) { return TA_CLIP_ALL; }
+  if (rect.x >= clip_rect.x && rect.x + rect.w <= clip_rect.x + clip_rect.w &&
+      rect.y >= clip_rect.y && rect.y + rect.h <= clip_rect.y + clip_rect.h) {
+    return 0;
+  }
   return TA_CLIP_PART;
 }
 
 
-static void push_layout(ta_Context *ctx, ta_Rect body, ta_Vec2 scroll) {
+static void push_layout(ta_Context *context, ta_Rect body, ta_Vec2 scroll) {
   ta_Layout layout;
   int width = 0;
   memset(&layout, 0, sizeof(layout));
   layout.body = ta_rect(body.x - scroll.x, body.y - scroll.y, body.w, body.h);
   layout.max = ta_vec2(-0x1000000, -0x1000000);
-  push(ctx->layout_stack, layout);
-  ta_layout_row(ctx, 1, &width, 0);
+  push(context->layout_stack, layout);
+  ta_layout_row(context, 1, &width, 0);
 }
 
 
-static ta_Layout* get_layout(ta_Context *ctx) {
-  return &ctx->layout_stack.items[ctx->layout_stack.idx - 1];
+static ta_Layout* get_layout(ta_Context *context) {
+  return &context->layout_stack.items[context->layout_stack.idx - 1];
 }
 
 
-static void pop_container(ta_Context *ctx) {
-  ta_Container *cnt = ta_get_current_container(ctx);
-  ta_Layout *layout = get_layout(ctx);
-  cnt->content_size.x = layout->max.x - layout->body.x;
-  cnt->content_size.y = layout->max.y - layout->body.y;
+static void pop_container(ta_Context *context) {
+  ta_Container *container = ta_get_current_container(context);
+  ta_Layout *layout = get_layout(context);
+  container->content_size.x = layout->max.x - layout->body.x;
+  container->content_size.y = layout->max.y - layout->body.y;
   /* pop container, layout and id */
-  pop(ctx->container_stack);
-  pop(ctx->layout_stack);
-  ta_pop_id(ctx);
+  pop(context->container_stack);
+  pop(context->layout_stack);
+  ta_pop_id(context);
 }
 
 
-ta_Container* ta_get_current_container(ta_Context *ctx) {
-  expect(ctx->container_stack.idx > 0);
-  return ctx->container_stack.items[ ctx->container_stack.idx - 1 ];
+ta_Container* ta_get_current_container(ta_Context *context) {
+  expect(context->container_stack.idx > 0);
+  return context->container_stack.items[ context->container_stack.idx - 1 ];
 }
 
 
-static ta_Container* get_container(ta_Context *ctx, ta_Id id, int opt) {
-  ta_Container *cnt;
+static ta_Container* get_container(ta_Context *context, ta_Id id, int options) {
+  ta_Container *container;
   /* try to get existing container from pool */
-  int idx = ta_pool_get(ctx, ctx->container_pool, TA_CONTAINERPOOL_SIZE, id);
-  if (idx >= 0) {
-    if (ctx->containers[idx].open || ~opt & TA_OPT_CLOSED) {
-      ta_pool_update(ctx, ctx->container_pool, idx);
+  int index = ta_pool_get(context, context->container_pool, TA_CONTAINERPOOL_SIZE, id);
+  if (index >= 0) {
+    if (context->containers[index].open || ~options & TA_OPT_CLOSED) {
+      ta_pool_update(context, context->container_pool, index);
     }
-    return &ctx->containers[idx];
+    return &context->containers[index];
   }
-  if (opt & TA_OPT_CLOSED) { return NULL; }
+  if (options & TA_OPT_CLOSED) { return NULL; }
   /* container not found in pool: init new container */
-  idx = ta_pool_init(ctx, ctx->container_pool, TA_CONTAINERPOOL_SIZE, id);
-  cnt = &ctx->containers[idx];
-  memset(cnt, 0, sizeof(*cnt));
-  cnt->head = cnt->tail = -1;
-  cnt->open = 1;
-  ta_bring_to_front(ctx, cnt);
-  return cnt;
+  index = ta_pool_init(context, context->container_pool, TA_CONTAINERPOOL_SIZE, id);
+  container = &context->containers[index];
+  memset(container, 0, sizeof(*container));
+  container->head = container->tail = -1;
+  container->open = 1;
+  ta_bring_to_front(context, container);
+  return container;
 }
 
 
-ta_Container* ta_get_container(ta_Context *ctx, const char *name) {
-  ta_Id id = ta_get_id(ctx, name, strlen(name));
-  return get_container(ctx, id, 0);
+ta_Container* ta_get_container(ta_Context *context, const char *name) {
+  ta_Id id = ta_get_id(context, name, strlen(name));
+  return get_container(context, id, 0);
 }
 
 
-void ta_bring_to_front(ta_Context *ctx, ta_Container *cnt) {
-  cnt->zindex = ++ctx->last_zindex;
+void ta_bring_to_front(ta_Context *context, ta_Container *container) {
+  container->zindex = ++context->last_zindex;
 }
 
 
@@ -448,33 +455,33 @@ void ta_bring_to_front(ta_Context *ctx, ta_Container *cnt) {
 ** pool
 **============================================================================*/
 
-int ta_pool_init(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id) {
-  int i, n = -1, f = ctx->frame;
-  for (i = 0; i < len; i++) {
-    if (items[i].last_update < f) {
-      f = items[i].last_update;
-      n = i;
+int ta_pool_init(ta_Context *context, ta_PoolItem *items, int length, ta_Id id) {
+  int index, oldest_index = -1, oldest_frame = context->frame;
+  for (index = 0; index < length; index++) {
+    if (items[index].last_update < oldest_frame) {
+      oldest_frame = items[index].last_update;
+      oldest_index = index;
     }
   }
-  expect(n > -1);
-  items[n].id = id;
-  ta_pool_update(ctx, items, n);
-  return n;
+  expect(oldest_index > -1);
+  items[oldest_index].id = id;
+  ta_pool_update(context, items, oldest_index);
+  return oldest_index;
 }
 
 
-int ta_pool_get(ta_Context *ctx, ta_PoolItem *items, int len, ta_Id id) {
-  int i;
-  unused(ctx);
-  for (i = 0; i < len; i++) {
-    if (items[i].id == id) { return i; }
+int ta_pool_get(ta_Context *context, ta_PoolItem *items, int length, ta_Id id) {
+  int index;
+  unused(context);
+  for (index = 0; index < length; index++) {
+    if (items[index].id == id) { return index; }
   }
   return -1;
 }
 
 
-void ta_pool_update(ta_Context *ctx, ta_PoolItem *items, int idx) {
-  items[idx].last_update = ctx->frame;
+void ta_pool_update(ta_Context *context, ta_PoolItem *items, int index) {
+  items[index].last_update = context->frame;
 }
 
 
@@ -482,103 +489,103 @@ void ta_pool_update(ta_Context *ctx, ta_PoolItem *items, int idx) {
 ** input handlers
 **============================================================================*/
 
-void ta_input_mousemove(ta_Context *ctx, int x, int y) {
-  ctx->mouse_pos = ta_vec2(x, y);
+void ta_input_mousemove(ta_Context *context, int x, int y) {
+  context->mouse_pos = ta_vec2(x, y);
 }
 
 
-void ta_input_mousedown(ta_Context *ctx, int x, int y, int btn) {
-  ta_input_mousemove(ctx, x, y);
-  ctx->mouse_down |= btn;
-  ctx->mouse_pressed |= btn;
+void ta_input_mousedown(ta_Context *context, int x, int y, int button) {
+  ta_input_mousemove(context, x, y);
+  context->mouse_down |= button;
+  context->mouse_pressed |= button;
 }
 
 
-void ta_input_mouseup(ta_Context *ctx, int x, int y, int btn) {
-  ta_input_mousemove(ctx, x, y);
-  ctx->mouse_down &= ~btn;
+void ta_input_mouseup(ta_Context *context, int x, int y, int button) {
+  ta_input_mousemove(context, x, y);
+  context->mouse_down &= ~button;
 }
 
 
-void ta_input_scroll(ta_Context *ctx, int x, int y) {
-  ctx->scroll_delta.x += x;
-  ctx->scroll_delta.y += y;
+void ta_input_scroll(ta_Context *context, int x, int y) {
+  context->scroll_delta.x += x;
+  context->scroll_delta.y += y;
 }
 
 
-void ta_input_keydown(ta_Context *ctx, int key) {
-  ctx->key_pressed |= key;
+void ta_input_keydown(ta_Context *context, int key) {
+  context->key_pressed |= key;
   if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
       TA_KEY_PASTE))) {
-    ctx->key_down |= key;
+    context->key_down |= key;
   }
 }
 
 
-void ta_input_keyup(ta_Context *ctx, int key) {
-  ctx->key_down &= ~key;
+void ta_input_keyup(ta_Context *context, int key) {
+  context->key_down &= ~key;
 }
 
 
-void ta_input_text(ta_Context *ctx, const char *text) {
+void ta_input_text(ta_Context *context, const char *text) {
   size_t current;
   size_t length;
   size_t offset = 0;
-  size_t add = 0;
+  size_t added_bytes = 0;
   size_t capacity;
-  if (!ctx) { return; }
-  ctx->composition_text[0] = '\0';
-  ctx->composition_cursor = 0;
+  if (!context) { return; }
+  context->composition_text[0] = '\0';
+  context->composition_cursor = 0;
   if (!text || !text[0]) { return; }
-  current = strlen(ctx->input_text);
+  current = strlen(context->input_text);
   length = strlen(text);
-  capacity = sizeof(ctx->input_text) - 1;
+  capacity = sizeof(context->input_text) - 1;
   if (current > capacity) { current = capacity; }
   while (offset < length) {
-    ta_Utf8Codepoint cp;
-    if (!ta_utf8_decode(text, length, offset, &cp)) { break; }
-    if (cp.size > capacity - current - add) { break; }
-    add += cp.size;
-    offset += cp.size;
+    ta_Utf8Codepoint decoded;
+    if (!ta_utf8_decode(text, length, offset, &decoded)) { break; }
+    if (decoded.size > capacity - current - added_bytes) { break; }
+    added_bytes += decoded.size;
+    offset += decoded.size;
   }
-  if (add == 0) { return; }
-  memcpy(ctx->input_text + current, text, add);
-  ctx->input_text[current + add] = '\0';
+  if (added_bytes == 0) { return; }
+  memcpy(context->input_text + current, text, added_bytes);
+  context->input_text[current + added_bytes] = '\0';
 }
 
 
-void ta_input_composition(ta_Context *ctx, const char *text, int cursor) {
+void ta_input_composition(ta_Context *context, const char *text, int cursor) {
   size_t length;
   size_t offset = 0;
-  size_t add = 0;
+  size_t added_bytes = 0;
   size_t capacity;
-  if (!ctx) { return; }
+  if (!context) { return; }
   if (!text || !text[0]) {
-    ctx->composition_text[0] = '\0';
-    ctx->composition_cursor = 0;
+    context->composition_text[0] = '\0';
+    context->composition_cursor = 0;
     return;
   }
   length = strlen(text);
-  capacity = sizeof(ctx->composition_text) - 1;
+  capacity = sizeof(context->composition_text) - 1;
   while (offset < length) {
-    ta_Utf8Codepoint cp;
-    if (!ta_utf8_decode(text, length, offset, &cp)) { break; }
-    if (cp.size > capacity - add) { break; }
-    add += cp.size;
-    offset += cp.size;
+    ta_Utf8Codepoint decoded;
+    if (!ta_utf8_decode(text, length, offset, &decoded)) { break; }
+    if (decoded.size > capacity - added_bytes) { break; }
+    added_bytes += decoded.size;
+    offset += decoded.size;
   }
-  memcpy(ctx->composition_text, text, add);
-  ctx->composition_text[add] = '\0';
+  memcpy(context->composition_text, text, added_bytes);
+  context->composition_text[added_bytes] = '\0';
   if (cursor < 0) { cursor = 0; }
-  if ((size_t) cursor > add) { cursor = (int) add; }
-  ctx->composition_cursor = (uint32_t) cursor;
+  if ((size_t) cursor > added_bytes) { cursor = (int) added_bytes; }
+  context->composition_cursor = (uint32_t) cursor;
 }
 
 
-int ta_textbox_caret_rect(const ta_Context *ctx, ta_Rect *out) {
-  if (!ctx || !out) { return 0; }
-  *out = ctx->textbox_caret_rect;
-  return out->w > 0 && out->h > 0;
+int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output) {
+  if (!context || !output) { return 0; }
+  *output = context->textbox_caret_rect;
+  return output->w > 0 && output->h > 0;
 }
 
 
