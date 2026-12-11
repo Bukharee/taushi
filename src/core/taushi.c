@@ -923,9 +923,15 @@ void ta_draw_control_text(ta_Context *ctx, const char *str, ta_Rect rect,
 
 
 int ta_mouse_over(ta_Context *ctx, ta_Rect rect) {
-  return rect_overlaps_vec2(rect, ctx->mouse_pos) &&
-    rect_overlaps_vec2(ta_get_clip_rect(ctx), ctx->mouse_pos) &&
-    in_hover_root(ctx);
+  if (!rect_overlaps_vec2(rect, ctx->mouse_pos) ||
+      !rect_overlaps_vec2(ta_get_clip_rect(ctx), ctx->mouse_pos)) {
+    return 0;
+  }
+  /* A host may paint a full-window UI without opening a container first.
+  ** In that case there is no hover root to gate against, so the clip rect
+  ** is the only authority. Windowed UI keeps the existing root rule. */
+  if (ctx->root_list.idx == 0) { return 1; }
+  return in_hover_root(ctx);
 }
 
 

@@ -60,6 +60,11 @@ int main(void) {
   assert((ctx->key_pressed & TA_KEY_COPY) != 0);
   assert((ctx->key_down & TA_KEY_COPY) == 0);
 
+  /* A host may draw controls without opening a container first. */
+  ta_input_mousemove(ctx, 4, 4);
+  assert(ta_mouse_over(ctx, ta_rect(0, 0, 8, 8)));
+  assert(!ta_mouse_over(ctx, ta_rect(8, 8, 8, 8)));
+
   printf("input text ok: capacity=%d\n", TA_INPUT_TEXT_CAPACITY);
   return 0;
 }
