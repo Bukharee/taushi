@@ -65,3 +65,9 @@ fi
   "$DIR/src/core/taushi_memory.c" \
   -o "$OUT/text_layout_test"
 "$OUT/text_layout_test"
+
+"$CC" "${CFLAGS[@]}" "$DIR/test/glyph_cache_test.c" \
+  "$DIR/src/text/taushi_text.c" "$DIR/src/text/taushi_utf8.c" \
+  "$DIR/src/text/taushi_glyph_cache.c" "$DIR/src/core/taushi_memory.c" \
+  -o "$OUT/glyph_cache_test"
+"$OUT/glyph_cache_test"

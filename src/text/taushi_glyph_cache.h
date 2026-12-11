@@ -1,0 +1,101 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#ifndef TAUSHI_GLYPH_CACHE_H
+#define TAUSHI_GLYPH_CACHE_H
+
+#include "taushi_text.h"
+#include "taushi_text_backend.h"
+
+/*
+** Fixed-budget CPU glyph atlas.
+**
+** This is a resource cache, not a frame allocator. Glyphs are rasterized when
+** a layout is prepared or when new text first needs them. The painter uploads
+** dirty page rectangles to its backend textures; the frame path only reads
+** UVs and revisions.
+**
+** Pages are A8 coverage in this version. Color-font/RGBA pages are a separate
+** backend capability, not silently converted to alpha.
+**
+** There is no eviction yet: the application sizes the cache for its working
+** set. If the budget is exhausted, glyph_cache_get fails explicitly instead of
+** overwriting a glyph the GPU may still be sampling.
+*/
+
+#define TA_GLYPH_PAGE_NONE 0xffffffffu
+
+typedef struct ta_GlyphCache ta_GlyphCache;
+
+typedef struct {
+  uint32_t glyph_capacity;   /* rounded up to a power of two internally */
+  uint32_t page_capacity;
+  uint32_t page_width;
+  uint32_t page_height;
+  uint32_t scratch_pixels;   /* largest single rasterized glyph */
+} ta_GlyphCacheConfig;
+
+#define TA_GLYPH_CACHE_DEFAULT_GLYPHS       2048
+#define TA_GLYPH_CACHE_DEFAULT_PAGES        4
+#define TA_GLYPH_CACHE_DEFAULT_PAGE_SIZE    1024
+#define TA_GLYPH_CACHE_DEFAULT_SCRATCH      (256u * 256u)
+
+typedef struct {
+  uint32_t page;             /* TA_GLYPH_PAGE_NONE for empty glyphs */
+  float u0, v0, u1, v1;
+  int32_t bearing_x;
+  int32_t bearing_y;
+  float advance;             /* device pixels */
+  uint32_t width;
+  uint32_t height;
+} ta_GlyphQuad;
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  uint32_t pitch;
+  const unsigned char *pixels; /* A8 */
+  uint32_t revision;
+  int dirty;
+  int32_t dirty_x;
+  int32_t dirty_y;
+  int32_t dirty_w;
+  int32_t dirty_h;
+} ta_GlyphPageInfo;
+
+typedef struct {
+  uint32_t hits;
+  uint32_t misses;
+  uint32_t page_count;
+  uint32_t entry_count;
+  uint32_t failures;
+} ta_GlyphCacheStats;
+
+size_t ta_glyph_cache_memory_required(const ta_GlyphCacheConfig *config);
+ta_GlyphCache *ta_glyph_cache_create(ta_MemoryArena *arena,
+  ta_TextEngine *engine, const ta_GlyphCacheConfig *config);
+
+/*
+** Fetch or rasterize one glyph. `size` is logical points and `scale` is the
+** device pixels per point. The returned UVs are normalized page coordinates.
+** The caller must batch by page and use the page's current revision.
+*/
+int ta_glyph_cache_get(ta_GlyphCache *cache, ta_FontFaceId face,
+  uint32_t glyph, float size, float scale, ta_GlyphQuad *out);
+
+int ta_glyph_cache_last_error(const ta_GlyphCache *cache);
+const ta_GlyphCacheStats *ta_glyph_cache_stats(const ta_GlyphCache *cache);
+
+uint32_t ta_glyph_cache_page_count(const ta_GlyphCache *cache);
+uint32_t ta_glyph_cache_page_revision(const ta_GlyphCache *cache,
+  uint32_t page);
+int ta_glyph_cache_page_info(const ta_GlyphCache *cache, uint32_t page,
+  ta_GlyphPageInfo *out);
+/* Call after the painter has uploaded the dirty rectangle. */
+void ta_glyph_cache_page_clean(ta_GlyphCache *cache, uint32_t page);
+
+#endif
