@@ -99,13 +99,19 @@ static int show_appearance = 1;
 static int show_crop;
 static int show_text = 1;
 static int show_audio = 1;
-static char position_x[16] = "0.0";
-static char position_y[16] = "0.0";
+static float position_x;
+static float position_y;
+static char position_x_text[16] = "";
+static char position_y_text[16] = "";
 static char blend_text[32] = "Normal";
-static char crop_left[8] = "0";
-static char crop_right[8] = "0";
-static char crop_top[8] = "0";
-static char crop_bottom[8] = "0";
+static float crop_left;
+static float crop_right;
+static float crop_top;
+static float crop_bottom;
+static char crop_left_text[8] = "";
+static char crop_right_text[8] = "";
+static char crop_top_text[8] = "";
+static char crop_bottom_text[8] = "";
 static float scale_value = 100.0f;
 static float text_size_value = 48.0f;
 static float rotation_value = 0.0f;
@@ -353,12 +359,12 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
     y = section_bar(ctx, ui, x, y, w, "Transform", &show_transform, 1);
     if (show_transform) {
       prop_label(ctx, ui, x, y + 8, w, "Position");
-      ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, (w - 8) / 2, 28),
-        position_x, sizeof(position_x), ID_POS_X, "X",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
-      ta_ui_text_input(ctx, ui, ta_rect(x + (w - 8) / 2 + 8, y + 24,
-        (w - 8) / 2, 28), position_y, sizeof(position_y), ID_POS_Y, "Y",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
+      ta_ui_number_input(ctx, ui, ta_rect(x, y + 24, (w - 8) / 2, 28),
+        &position_x, -100000.0f, 100000.0f, 1.0f, 1,
+        position_x_text, sizeof(position_x_text), ID_POS_X, TA_UI_PLAIN);
+      ta_ui_number_input(ctx, ui, ta_rect(x + (w - 8) / 2 + 8, y + 24,
+        (w - 8) / 2, 28), &position_y, -100000.0f, 100000.0f, 1.0f, 1,
+        position_y_text, sizeof(position_y_text), ID_POS_Y, TA_UI_PLAIN);
       prop_label(ctx, ui, x, y + 60, w, "Scale");
       ta_ui_slider(ctx, ui, ta_rect(x, y + 76, w, 28), "Scale",
         &scale_value, 0.0f, 200.0f, "%", 0);
@@ -393,21 +399,22 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
     if (show_crop) {
       int cw = (w - 8) / 2;
       prop_label(ctx, ui, x, y + 8, cw, "Left");
-      ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, cw, 28),
-        crop_left, sizeof(crop_left), ID_CROP_LEFT, "0",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
+      ta_ui_number_input(ctx, ui, ta_rect(x, y + 24, cw, 28),
+        &crop_left, 0.0f, 100.0f, 1.0f, 0,
+        crop_left_text, sizeof(crop_left_text), ID_CROP_LEFT, TA_UI_PLAIN);
       prop_label(ctx, ui, x + cw + 8, y + 8, cw, "Right");
-      ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 24, cw, 28),
-        crop_right, sizeof(crop_right), ID_CROP_RIGHT, "0",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
+      ta_ui_number_input(ctx, ui, ta_rect(x + cw + 8, y + 24, cw, 28),
+        &crop_right, 0.0f, 100.0f, 1.0f, 0,
+        crop_right_text, sizeof(crop_right_text), ID_CROP_RIGHT, TA_UI_PLAIN);
       prop_label(ctx, ui, x, y + 60, cw, "Top");
-      ta_ui_text_input(ctx, ui, ta_rect(x, y + 76, cw, 28),
-        crop_top, sizeof(crop_top), ID_CROP_TOP, "0",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
+      ta_ui_number_input(ctx, ui, ta_rect(x, y + 76, cw, 28),
+        &crop_top, 0.0f, 100.0f, 1.0f, 0,
+        crop_top_text, sizeof(crop_top_text), ID_CROP_TOP, TA_UI_PLAIN);
       prop_label(ctx, ui, x + cw + 8, y + 60, cw, "Bottom");
-      ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 76, cw, 28),
-        crop_bottom, sizeof(crop_bottom), ID_CROP_BOTTOM, "0",
-        TA_UI_PLAIN | TA_UI_NUMERIC);
+      ta_ui_number_input(ctx, ui, ta_rect(x + cw + 8, y + 76, cw, 28),
+        &crop_bottom, 0.0f, 100.0f, 1.0f, 0,
+        crop_bottom_text, sizeof(crop_bottom_text), ID_CROP_BOTTOM,
+        TA_UI_PLAIN);
     }
   } else if (inspector_tab == 1) {
     y = section_bar(ctx, ui, x, y, w, "Rich Text", &show_text, 1);
