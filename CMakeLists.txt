@@ -119,7 +119,8 @@ add_library(taushi_components STATIC
   src/components/taushi_ui.c
   src/components/taushi_button.c
   src/components/taushi_input.c
-  src/components/taushi_nav.c)
+  src/components/taushi_nav.c
+  src/components/taushi_select.c)
 taushi_target(taushi_components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core)

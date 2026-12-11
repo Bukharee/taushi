@@ -126,6 +126,8 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *checked);
 int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active);
+int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id);
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *title, int *open, ta_Id id);
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
