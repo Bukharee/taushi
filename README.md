@@ -95,10 +95,12 @@ The CPU reference demo and the Metal demo both settle to
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
-  selects and badges. Tab order is explicit through `TA_OPT_FOCUSABLE`; buttons,
-  checkboxes, radio groups, tabs, sliders and sections have keyboard
-  activation/navigation. A radio group is one Tab stop with arrow-key selection
-  over its caller-laid-out rows.
+  selects and badges. Number fields step with Up/Down, Page Up/Page Down (10x)
+  and an Alt/Option fine step, and can format with a locale decimal separator
+  through `ta_ui_number_input_ex`. Tab order is explicit through
+  `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
+  sections have keyboard activation/navigation. A radio group is one Tab stop
+  with arrow-key selection over its caller-laid-out rows.
   Select popups use core popup roots, so they draw above panel clips and block
   input underneath while open. An active option is separate from the committed
   value: Up/Down wrap, Home/End jump, printable input types ahead, Enter

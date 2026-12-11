@@ -194,21 +194,27 @@ keymap.
 Numeric fields are text fields with a constrained grammar:
 
 ```text
-sign? ( digits ( "." digits? )? | "." digits )
+sign? ( digits ( decimal digits? )? | decimal digits )
 ```
 
-Accepted while editing: empty string, `-`, `+`, `.`, `-.`, `1`, `1.`, `1.5`.
-Rejected: letters, spaces, a second decimal point, a sign anywhere except the
-first byte.
+`decimal` is `.` and, when the field is configured with one, its locale
+decimal separator. Both forms are accepted while editing. Intermediate values
+such as `""`, `"-"`, `"+"`, `"."`, `"1."` and `"1,"` (comma locale) stay valid.
+Rejected: letters, spaces, a second decimal point of either form, a sign
+anywhere except the first byte.
 
 - Invalid typed characters are ignored; the caret does not move for them.
-- Pasted text is sanitized with the same rule. For example `1,234.50` becomes
-  `1234.50`.
+- Pasted text is sanitized with the same rule. With the default `.` separator,
+  for example `1,234.50` becomes `1234.50`.
 - The caller parses and clamps on commit. A numeric text field must never write
   a value outside its declared range into the model.
+- The portable numeric text box API accepts '.' plus an optional configured
+  separator (`ta_textbox_raw_ex`); the component kit exposes it through
+  `ta_ui_number_input_ex` and `ta_UiNumberInputConfig.decimal_separator`.
 - Implemented: character filtering, paste sanitization, range clamping,
-  Up/Down step, Shift for 10x step, commit-on-blur and revert-on-invalid.
-- Not implemented yet: locale decimal separator and Page Up/Page Down steps.
+  Up/Down step, Shift for 10x step, Alt/Option for a 0.1x fine step,
+  Page Up/Page Down for a 10x step, locale decimal separators,
+  commit-on-blur and revert-on-invalid.
 
 ### Rendering
 
@@ -221,16 +227,22 @@ first byte.
 
 ## Number field / spin box
 
-`ta_ui_number_input` implements the core behavior:
+`ta_ui_number_input` implements the core behavior; `ta_ui_number_input_ex`
+takes a `ta_UiNumberInputConfig` for locale-aware fields.
 
-- Allowed grammar as in numeric mode. Locale decimal separators are still a
-  gap.
-- Up/Down increments by `step`; Shift+Up/Down by 10x.
+- Allowed grammar as in numeric mode. Set
+  `ta_UiNumberInputConfig.decimal_separator` to `','` (or another one-byte
+  separator) to format with it. Both `.` and the configured separator are
+  accepted while editing; parsing normalizes to `.` first.
+- Up/Down increments by `step`; Shift+Up/Down by 10x; Alt/Option+Up/Down by
+  0.1x; Page Up/Page Down by 10x. Modifiers compose: Shift+Page Up is 100x,
+  Alt+Page Up is 1x, and Shift+Alt+Up is 1x.
 - On focus, select all so typing replaces the current value.
 - On Enter or blur, parse, clamp to `[min, max]`, format with precision and
-  write back. Invalid text reverts to the last valid value on blur.
-- Up/Down and typed edits update the model immediately; the displayed buffer is
-  normalized on commit.
+  the configured separator, then write back. Invalid text reverts to the last
+  valid value on blur.
+- Up/Down, Page Up/Page Down and typed edits update the model immediately; the
+  displayed buffer is normalized on commit.
 - Never allow a model value that is not representable by the configured range.
 - Optional drag-to-scrub belongs to the editor, not to every field.
 
@@ -347,6 +359,8 @@ Still a gap:
 | Text: IME marked text | implemented |
 | Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
 | Number field: range, step, commit/clamp | implemented |
+| Number field: Page Up/Down, Shift 10x, Alt 0.1x | implemented |
+| Number field: locale decimal separator | implemented |
 | Button: release semantics and Space activation | implemented |
 | Slider keyboard control | implemented |
 | Tabs keyboard navigation | implemented |
@@ -368,6 +382,8 @@ public input API. At minimum:
 - typing replaces a selection; Backspace/Delete remove a selection in one step,
 - word/line movement and deletion use grapheme boundaries,
 - numeric mode rejects invalid characters and sanitizes paste,
+- number fields step by page, fine-step with Alt and format with the
+  configured decimal separator,
 - focus ring renders without changing the fill,
 - disabled controls never take focus,
 - select popups keep the active and committed values separate, wrap with
