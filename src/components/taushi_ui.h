@@ -95,6 +95,13 @@ typedef struct {
   char decimal_separator;
 } ta_UiNumberInputConfig;
 
+/* One row in a menu popup. `value` is the caller's option id; the menu
+** commits it when the row is clicked or activated with Enter. */
+typedef struct {
+  const char *label;
+  int value;
+} ta_UiMenuItem;
+
 void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
   ta_UiIconFn draw_icon, void *icon_user);
 
@@ -159,6 +166,12 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active);
 int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *selected, ta_Id id);
+/* A labelled menu button with a modal popup list. Returns nonzero when an item
+** commits and writes its value to `chosen`; returns zero when cancelled or
+** still open. The popup is a core root, so panels cannot clip it. */
+int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const ta_UiMenuItem *items, int count, int *chosen,
+  ta_Id id);
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *title, int *open, ta_Id id);
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

@@ -383,6 +383,8 @@ struct ta_Context {
   int ui_select_active;
   int ui_select_type_ahead_frame;
   char ui_select_type_ahead[TA_SELECT_TYPE_AHEAD_CAPACITY];
+  /* Active row of the open themed menu. Only one menu popup can be open. */
+  int ui_menu_active;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
