@@ -25,6 +25,8 @@ typedef struct {
   ta_Font label;
   ta_Font title;
   ta_Font mono;
+  /* 8px-class face for dense tab strips and captions. Falls back to label. */
+  ta_Font caption;
 } ta_UiFonts;
 
 typedef void (*ta_UiIconFn)(void *user, ta_Context *ctx, int icon,

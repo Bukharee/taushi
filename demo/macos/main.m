@@ -37,6 +37,7 @@ static ta_FontFaceId text_face_mono;
 static EditorFont font_body;
 static EditorFont font_small;
 static EditorFont font_label;
+static EditorFont font_caption;
 static EditorFont font_title;
 static EditorFont font_mono;
 static SfIcons *icons;
@@ -55,6 +56,7 @@ static double scroll_accum;
 static EditorFont *font_for(ta_Font font) {
   if (font == &font_small) { return &font_small; }
   if (font == &font_label) { return &font_label; }
+  if (font == &font_caption) { return &font_caption; }
   if (font == &font_title) { return &font_title; }
   if (font == &font_mono) { return &font_mono; }
   return &font_body;
@@ -181,6 +183,7 @@ static int create_text_ui(void) {
   if (!create_editor_font(&font_body, text_face_ui, 11.0f, scale) ||
       !create_editor_font(&font_small, text_face_ui, 10.0f, scale) ||
       !create_editor_font(&font_label, text_face_ui, 10.0f, scale) ||
+      !create_editor_font(&font_caption, text_face_ui, 8.0f, scale) ||
       !create_editor_font(&font_title, text_face_ui, 28.0f, scale) ||
       !create_editor_font(&font_mono, text_face_mono, 10.0f, scale)) {
     return 0;
@@ -191,6 +194,7 @@ static int create_text_ui(void) {
   fonts.label = &font_label;
   fonts.title = &font_title;
   fonts.mono = &font_mono;
+  fonts.caption = &font_caption;
   ta_ui_init(&ui, &theme, fonts, editor_draw_icon, icons);
   if (ctx) {
     text_service.user = NULL;
@@ -267,6 +271,7 @@ static void render_frame(void) {
   if (font_body.ui) { ta_text_ui_begin_frame(font_body.ui); }
   if (font_small.ui) { ta_text_ui_begin_frame(font_small.ui); }
   if (font_label.ui) { ta_text_ui_begin_frame(font_label.ui); }
+  if (font_caption.ui) { ta_text_ui_begin_frame(font_caption.ui); }
   if (font_title.ui) { ta_text_ui_begin_frame(font_title.ui); }
   if (font_mono.ui) { ta_text_ui_begin_frame(font_mono.ui); }
 
@@ -863,6 +868,7 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   destroy_editor_font(&font_body);
   destroy_editor_font(&font_small);
   destroy_editor_font(&font_label);
+  destroy_editor_font(&font_caption);
   destroy_editor_font(&font_title);
   destroy_editor_font(&font_mono);
   if (icons) {
