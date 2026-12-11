@@ -6,3 +6,4 @@ demo/macos/*.dSYM/
 doc/
 .DS_Store
 build/
+*.ppm
