@@ -29,79 +29,85 @@
 static ta_Rect cache_unclipped_rect = { 0, 0, 0x1000000, 0x1000000 };
 
 
-static void cache_hash(unsigned *hash, const void *data, int size) {
-  const unsigned char *p = data;
+static void cache_hash(unsigned *hash_value, const void *data, int size) {
+  const unsigned char *bytes = data;
   while (size--) {
-    *hash = (*hash ^ *p++) * 16777619u;
+    *hash_value = (*hash_value ^ *bytes++) * 16777619u;
   }
 }
 
 
-static ta_Rect intersect_rects(ta_Rect r1, ta_Rect r2) {
-  int x1 = ta_max(r1.x, r2.x);
-  int y1 = ta_max(r1.y, r2.y);
-  int x2 = ta_min(r1.x + r1.w, r2.x + r2.w);
-  int y2 = ta_min(r1.y + r1.h, r2.y + r2.h);
-  if (x2 < x1) { x2 = x1; }
-  if (y2 < y1) { y2 = y1; }
-  return ta_rect(x1, y1, x2 - x1, y2 - y1);
+static ta_Rect intersect_rects(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x = ta_max(first_rect.x, second_rect.x);
+  int min_y = ta_max(first_rect.y, second_rect.y);
+  int max_x = ta_min(first_rect.x + first_rect.w,
+    second_rect.x + second_rect.w);
+  int max_y = ta_min(first_rect.y + first_rect.h,
+    second_rect.y + second_rect.h);
+  if (max_x < min_x) { max_x = min_x; }
+  if (max_y < min_y) { max_y = min_y; }
+  return ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
 }
 
 
-static ta_Rect union_rects(ta_Rect a, ta_Rect b) {
-  int x1, y1, x2, y2;
-  if (a.w <= 0 || a.h <= 0) { return b; }
-  if (b.w <= 0 || b.h <= 0) { return a; }
-  x1 = ta_min(a.x, b.x);
-  y1 = ta_min(a.y, b.y);
-  x2 = ta_max(a.x + a.w, b.x + b.w);
-  y2 = ta_max(a.y + a.h, b.y + b.h);
-  return ta_rect(x1, y1, x2 - x1, y2 - y1);
+static ta_Rect union_rects(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
+  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+  min_x = ta_min(first_rect.x, second_rect.x);
+  min_y = ta_min(first_rect.y, second_rect.y);
+  max_x = ta_max(first_rect.x + first_rect.w, second_rect.x + second_rect.w);
+  max_y = ta_max(first_rect.y + first_rect.h, second_rect.y + second_rect.h);
+  return ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
 }
 
 
-static void reset_tiles(ta_Cache *cache, int force) {
-  int i, n = cache->cols * cache->rows;
-  for (i = 0; i < n; i++) {
-    cache->tiles[i].hash = 0;
-    cache->tiles[i].prev = 0;
-    cache->tiles[i].seen = 0;
-    cache->tiles[i].dirty = 0;
-    cache->tiles[i].forced = force ? 1 : 0;
+static void reset_tiles(ta_Cache *cache, int make_forced) {
+  int index;
+  int tile_count = cache->cols * cache->rows;
+  for (index = 0; index < tile_count; index++) {
+    cache->tiles[index].hash = 0;
+    cache->tiles[index].prev = 0;
+    cache->tiles[index].seen = 0;
+    cache->tiles[index].dirty = 0;
+    cache->tiles[index].forced = make_forced ? 1 : 0;
   }
   cache->iter_serial = 0;
 }
 
 
 static int grid_size(int width, int height, int tile_size,
-  int *cols, int *rows)
+  int *column_count, int *row_count)
 {
-  int c, r;
+  int columns, rows;
   if (width <= 0 || height <= 0) { return 0; }
   if (tile_size <= 0) { tile_size = TA_CACHE_TILE_SIZE; }
-  c = (width + tile_size - 1) / tile_size;
-  r = (height + tile_size - 1) / tile_size;
-  if (c <= 0 || r <= 0 || c > 0x10000 || r > 0x10000) { return 0; }
-  if (c > 0x7fffffff / r) { return 0; }
-  *cols = c;
-  *rows = r;
+  columns = (width + tile_size - 1) / tile_size;
+  rows = (height + tile_size - 1) / tile_size;
+  if (columns <= 0 || rows <= 0 ||
+      columns > 0x10000 || rows > 0x10000) { return 0; }
+  if (columns > 0x7fffffff / rows) { return 0; }
+  *column_count = columns;
+  *row_count = rows;
   return 1;
 }
 
 
-static ta_Rect command_rect(const ta_GpuCommand *cmd) {
-  return ta_rect((int) cmd->x, (int) cmd->y, (int) cmd->w, (int) cmd->h);
+static ta_Rect command_rect(const ta_GpuCommand *command) {
+  return ta_rect((int) command->x, (int) command->y,
+    (int) command->w, (int) command->h);
 }
 
 
-static void hash_texture_revision(unsigned *hash, const ta_Frame *frame,
-  ta_TextureId texture)
+static void hash_texture_revision(unsigned *hash_value, const ta_Frame *frame,
+  ta_TextureId texture_id)
 {
-  uint32_t i;
-  for (i = 0; i < frame->texture_count; i++) {
-    if (frame->textures[i].id == texture) {
-      cache_hash(hash, &frame->textures[i].revision,
-        sizeof(frame->textures[i].revision));
+  uint32_t texture_index;
+  for (texture_index = 0; texture_index < frame->texture_count;
+      texture_index++) {
+    if (frame->textures[texture_index].id == texture_id) {
+      cache_hash(hash_value, &frame->textures[texture_index].revision,
+        sizeof(frame->textures[texture_index].revision));
       return;
     }
   }
@@ -109,93 +115,101 @@ static void hash_texture_revision(unsigned *hash, const ta_Frame *frame,
 
 
 /* Hash the parts of a command which can affect the pixels it covers. The
-** command's raw bounding rect is replaced by `rect`, the part which survives
-** clipping, so changes to fully clipped-away geometry do not invalidate the
-** tile. Glyph/vertex payloads and texture revisions are dependencies too. */
-static unsigned hash_command(const ta_GpuCommand *cmd, ta_Rect rect,
+** command's raw bounding rect is replaced by `visible_rect`, the part which
+** survives clipping, so changes to fully clipped-away geometry do not
+** invalidate the tile. Glyph/vertex payloads and texture revisions are
+** dependencies too. */
+static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
   const ta_Frame *frame)
 {
-  unsigned hash = CACHE_HASH_INITIAL;
-  ta_GpuCommand tmp = *cmd;
+  unsigned hash_value = CACHE_HASH_INITIAL;
+  ta_GpuCommand clipped_command = *command;
   /* Geometry matters even when clipping leaves the same visible rectangle:
   ** texture UVs, SDF radii/centers and rounded-corner extents derive from the
   ** original rect. Hash it in addition to the effective clipped rect. */
-  cache_hash(&hash, &cmd->x, sizeof(float) * 4);
-  tmp.x = (float) rect.x;
-  tmp.y = (float) rect.y;
-  tmp.w = (float) rect.w;
-  tmp.h = (float) rect.h;
-  cache_hash(&hash, &tmp, sizeof(tmp));
+  cache_hash(&hash_value, &command->x, sizeof(float) * 4);
+  clipped_command.x = (float) visible_rect.x;
+  clipped_command.y = (float) visible_rect.y;
+  clipped_command.w = (float) visible_rect.w;
+  clipped_command.h = (float) visible_rect.h;
+  cache_hash(&hash_value, &clipped_command, sizeof(clipped_command));
 
-  if (cmd->type == TA_GPU_GLYPHS && frame->glyphs) {
-    uint32_t first = cmd->data0;
-    uint32_t count = cmd->data1;
-    if (first <= frame->glyph_count && count <= frame->glyph_count - first) {
-      cache_hash(&hash, &frame->glyphs[first], count * sizeof(ta_Glyph));
+  if (command->type == TA_GPU_GLYPHS && frame->glyphs) {
+    uint32_t first_glyph = command->data0;
+    uint32_t glyph_count = command->data1;
+    if (first_glyph <= frame->glyph_count &&
+        glyph_count <= frame->glyph_count - first_glyph) {
+      cache_hash(&hash_value, &frame->glyphs[first_glyph],
+        glyph_count * sizeof(ta_Glyph));
     }
   }
-  if ((cmd->type == TA_GPU_LINES || cmd->type == TA_GPU_TRIANGLES) &&
-      frame->vertices)
+  if ((command->type == TA_GPU_LINES ||
+       command->type == TA_GPU_TRIANGLES) && frame->vertices)
   {
-    uint32_t first = cmd->data0;
-    uint32_t count = cmd->data1;
-    if (first <= frame->vertex_count &&
-        count <= frame->vertex_count - first) {
-      cache_hash(&hash, &frame->vertices[first], count * sizeof(ta_Vertex));
+    uint32_t first_vertex = command->data0;
+    uint32_t vertex_count = command->data1;
+    if (first_vertex <= frame->vertex_count &&
+        vertex_count <= frame->vertex_count - first_vertex) {
+      cache_hash(&hash_value, &frame->vertices[first_vertex],
+        vertex_count * sizeof(ta_Vertex));
     }
   }
-  if (cmd->type == TA_GPU_TEXTURE || cmd->type == TA_GPU_GLYPHS) {
-    hash_texture_revision(&hash, frame, cmd->texture);
+  if (command->type == TA_GPU_TEXTURE || command->type == TA_GPU_GLYPHS) {
+    hash_texture_revision(&hash_value, frame, command->texture);
   }
-  return hash;
+  return hash_value;
 }
 
 
-static void bin_command(ta_Cache *cache, ta_Rect rect, unsigned hash,
-  int force)
+static void bin_command(ta_Cache *cache, ta_Rect visible_rect,
+  unsigned hash_value, int make_forced)
 {
-  int x1 = ta_max(rect.x, 0);
-  int y1 = ta_max(rect.y, 0);
-  int x2 = ta_min(rect.x + rect.w - 1, cache->width - 1);
-  int y2 = ta_min(rect.y + rect.h - 1, cache->height - 1);
-  int tx1, ty1, tx2, ty2, x, y;
-  if (x1 > x2 || y1 > y2) { return; }
-  tx1 = x1 / cache->tile_size;
-  ty1 = y1 / cache->tile_size;
-  tx2 = x2 / cache->tile_size;
-  ty2 = y2 / cache->tile_size;
-  for (y = ty1; y <= ty2; y++) {
-    for (x = tx1; x <= tx2; x++) {
-      ta_CacheTile *tile = &cache->tiles[y * cache->cols + x];
-      cache_hash(&tile->hash, &hash, sizeof(hash));
-      if (force) { tile->forced = 1; }
+  int min_x = ta_max(visible_rect.x, 0);
+  int min_y = ta_max(visible_rect.y, 0);
+  int max_x = ta_min(visible_rect.x + visible_rect.w - 1, cache->width - 1);
+  int max_y = ta_min(visible_rect.y + visible_rect.h - 1, cache->height - 1);
+  int first_tile_x, first_tile_y, last_tile_x, last_tile_y;
+  int tile_x, tile_y;
+  if (min_x > max_x || min_y > max_y) { return; }
+  first_tile_x = min_x / cache->tile_size;
+  first_tile_y = min_y / cache->tile_size;
+  last_tile_x = max_x / cache->tile_size;
+  last_tile_y = max_y / cache->tile_size;
+  for (tile_y = first_tile_y; tile_y <= last_tile_y; tile_y++) {
+    for (tile_x = first_tile_x; tile_x <= last_tile_x; tile_x++) {
+      ta_CacheTile *tile = &cache->tiles[tile_y * cache->cols + tile_x];
+      cache_hash(&tile->hash, &hash_value, sizeof(hash_value));
+      if (make_forced) { tile->forced = 1; }
     }
   }
 }
 
 
 int ta_cache_tile_count(int width, int height, int tile_size) {
-  int cols, rows;
-  if (!grid_size(width, height, tile_size, &cols, &rows)) { return 0; }
-  return cols * rows;
+  int column_count, row_count;
+  if (!grid_size(width, height, tile_size, &column_count, &row_count)) {
+    return 0;
+  }
+  return column_count * row_count;
 }
 
 
 int ta_cache_init(ta_Cache *cache, int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity)
 {
-  int cols, rows;
+  int column_count, row_count;
   memset(cache, 0, sizeof(*cache));
   if (tile_size <= 0) { tile_size = TA_CACHE_TILE_SIZE; }
-  if (!tiles || !grid_size(width, height, tile_size, &cols, &rows)) {
+  if (!tiles ||
+      !grid_size(width, height, tile_size, &column_count, &row_count)) {
     return 0;
   }
-  if (cols * rows > tile_capacity) { return 0; }
+  if (column_count * row_count > tile_capacity) { return 0; }
   cache->width = width;
   cache->height = height;
   cache->tile_size = tile_size;
-  cache->cols = cols;
-  cache->rows = rows;
+  cache->cols = column_count;
+  cache->rows = row_count;
   cache->tiles = tiles;
   cache->tile_capacity = tile_capacity;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
@@ -205,16 +219,17 @@ int ta_cache_init(ta_Cache *cache, int width, int height, int tile_size,
 
 
 int ta_cache_resize(ta_Cache *cache, int width, int height) {
-  int cols, rows;
+  int column_count, row_count;
   if (!cache->tiles ||
-      !grid_size(width, height, cache->tile_size, &cols, &rows)) {
+      !grid_size(width, height, cache->tile_size,
+        &column_count, &row_count)) {
     return 0;
   }
-  if (cols * rows > cache->tile_capacity) { return 0; }
+  if (column_count * row_count > cache->tile_capacity) { return 0; }
   cache->width = width;
   cache->height = height;
-  cache->cols = cols;
-  cache->rows = rows;
+  cache->cols = column_count;
+  cache->rows = row_count;
   cache->dirty_count = 0;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
   reset_tiles(cache, 1);
@@ -223,7 +238,7 @@ int ta_cache_resize(ta_Cache *cache, int width, int height) {
 
 
 int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
-  int i, n, tile_x, tile_y;
+  int index, tile_count, tile_x, tile_y;
   ta_Rect clip = cache_unclipped_rect;
   ta_Rect clip_stack[32];
   int clip_depth = 0;
@@ -232,59 +247,60 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
       !frame || !frame->commands) {
     return 0;
   }
-  n = cache->cols * cache->rows;
+  tile_count = cache->cols * cache->rows;
 
   /* start with an empty command list for every tile */
-  for (i = 0; i < n; i++) {
-    cache->tiles[i].hash = CACHE_HASH_INITIAL;
+  for (index = 0; index < tile_count; index++) {
+    cache->tiles[index].hash = CACHE_HASH_INITIAL;
   }
 
   /* iterate the display list in drawing order and mix each command into the
   ** tiles it can affect. clip commands update state but draw nothing. */
-  for (i = 0; i < (int) frame->command_count; i++) {
-    const ta_GpuCommand *cmd = &frame->commands[i];
-    ta_Rect rect;
-    unsigned hash;
-    int force;
+  for (index = 0; index < (int) frame->command_count; index++) {
+    const ta_GpuCommand *command = &frame->commands[index];
+    ta_Rect visible_rect;
+    unsigned hash_value;
+    int make_forced;
 
-    if (cmd->type == TA_GPU_CLIP_SET) {
-      clip = command_rect(cmd);
+    if (command->type == TA_GPU_CLIP_SET) {
+      clip = command_rect(command);
       clip_depth = 0;
       continue;
     }
-    if (cmd->type == TA_GPU_CLIP_PUSH) {
+    if (command->type == TA_GPU_CLIP_PUSH) {
       if (clip_depth < (int) (sizeof(clip_stack) / sizeof(clip_stack[0]))) {
         clip_stack[clip_depth++] = clip;
       }
-      clip = intersect_rects(clip, command_rect(cmd));
+      clip = intersect_rects(clip, command_rect(command));
       continue;
     }
-    if (cmd->type == TA_GPU_CLIP_POP) {
+    if (command->type == TA_GPU_CLIP_POP) {
       if (clip_depth > 0) { clip = clip_stack[--clip_depth]; }
       continue;
     }
 
-    rect = intersect_rects(command_rect(cmd), clip);
-    if (rect.w <= 0 || rect.h <= 0) { continue; }
-    hash = hash_command(cmd, rect, frame);
-    force = (cmd->flags & (TA_GPU_FLAG_DYNAMIC | TA_GPU_FLAG_NOCACHE)) != 0;
-    bin_command(cache, rect, hash, force);
+    visible_rect = intersect_rects(command_rect(command), clip);
+    if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
+    hash_value = hash_command(command, visible_rect, frame);
+    make_forced = (command->flags &
+      (TA_GPU_FLAG_DYNAMIC | TA_GPU_FLAG_NOCACHE)) != 0;
+    bin_command(cache, visible_rect, hash_value, make_forced);
   }
 
   /* compare this frame's tile hashes with the previous frame's */
   cache->dirty_count = 0;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
-  for (i = 0; i < n; i++) {
-    ta_CacheTile *tile = &cache->tiles[i];
+  for (index = 0; index < tile_count; index++) {
+    ta_CacheTile *tile = &cache->tiles[index];
     tile->dirty = (tile->hash != tile->prev) || tile->forced;
     tile->forced = 0;
     tile->prev = tile->hash;
     if (tile->dirty) {
-      ta_Rect rect;
-      tile_x = i % cache->cols;
-      tile_y = i / cache->cols;
-      ta_cache_get_tile_rect(cache, tile_x, tile_y, &rect);
-      cache->dirty_bounds = union_rects(cache->dirty_bounds, rect);
+      ta_Rect tile_rect;
+      tile_x = index % cache->cols;
+      tile_y = index / cache->cols;
+      ta_cache_get_tile_rect(cache, tile_x, tile_y, &tile_rect);
+      cache->dirty_bounds = union_rects(cache->dirty_bounds, tile_rect);
       cache->dirty_count++;
     }
   }
@@ -293,42 +309,48 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
 
 
 void ta_cache_invalidate(ta_Cache *cache) {
-  int i, n;
+  int index, tile_count;
   if (!cache->tiles) { return; }
-  n = cache->cols * cache->rows;
-  for (i = 0; i < n; i++) {
-    cache->tiles[i].forced = 1;
+  tile_count = cache->cols * cache->rows;
+  for (index = 0; index < tile_count; index++) {
+    cache->tiles[index].forced = 1;
   }
 }
 
 
 void ta_cache_invalidate_rect(ta_Cache *cache, ta_Rect rect) {
-  int x1, y1, x2, y2, tx1, ty1, tx2, ty2, x, y;
+  int min_x, min_y, max_x, max_y;
+  int first_tile_x, first_tile_y, last_tile_x, last_tile_y;
+  int tile_x, tile_y;
   if (!cache->tiles) { return; }
-  x1 = ta_max(rect.x, 0);
-  y1 = ta_max(rect.y, 0);
-  x2 = ta_min(rect.x + rect.w - 1, cache->width - 1);
-  y2 = ta_min(rect.y + rect.h - 1, cache->height - 1);
-  if (x1 > x2 || y1 > y2) { return; }
-  tx1 = x1 / cache->tile_size;
-  ty1 = y1 / cache->tile_size;
-  tx2 = x2 / cache->tile_size;
-  ty2 = y2 / cache->tile_size;
-  for (y = ty1; y <= ty2; y++) {
-    for (x = tx1; x <= tx2; x++) {
-      cache->tiles[y * cache->cols + x].forced = 1;
+  min_x = ta_max(rect.x, 0);
+  min_y = ta_max(rect.y, 0);
+  max_x = ta_min(rect.x + rect.w - 1, cache->width - 1);
+  max_y = ta_min(rect.y + rect.h - 1, cache->height - 1);
+  if (min_x > max_x || min_y > max_y) { return; }
+  first_tile_x = min_x / cache->tile_size;
+  first_tile_y = min_y / cache->tile_size;
+  last_tile_x = max_x / cache->tile_size;
+  last_tile_y = max_y / cache->tile_size;
+  for (tile_y = first_tile_y; tile_y <= last_tile_y; tile_y++) {
+    for (tile_x = first_tile_x; tile_x <= last_tile_x; tile_x++) {
+      cache->tiles[tile_y * cache->cols + tile_x].forced = 1;
     }
   }
 }
 
 
-void ta_cache_get_tile_rect(ta_Cache *cache, int x, int y, ta_Rect *rect) {
-  int w = ta_min(cache->tile_size, cache->width - x * cache->tile_size);
-  int h = ta_min(cache->tile_size, cache->height - y * cache->tile_size);
-  rect->x = x * cache->tile_size;
-  rect->y = y * cache->tile_size;
-  rect->w = w > 0 ? w : 0;
-  rect->h = h > 0 ? h : 0;
+void ta_cache_get_tile_rect(ta_Cache *cache, int tile_x, int tile_y,
+  ta_Rect *rect)
+{
+  int width = ta_min(cache->tile_size,
+    cache->width - tile_x * cache->tile_size);
+  int height = ta_min(cache->tile_size,
+    cache->height - tile_y * cache->tile_size);
+  rect->x = tile_x * cache->tile_size;
+  rect->y = tile_y * cache->tile_size;
+  rect->w = width > 0 ? width : 0;
+  rect->h = height > 0 ? height : 0;
 }
 
 
