@@ -118,14 +118,15 @@ The CPU reference demo and the Metal demo both settle to
 - Single-line UTF-8 text boxes now have caret editing, grapheme and word
   movement/deletion, double/triple-click selection, numeric filtering,
   selection rendering, horizontal scrolling, host clipboard copy/cut/paste,
-  macOS IME marked text through `NSTextInputClient`, a native Cut/Copy/Paste/
-  Select All context menu and host spellcheck. Spellcheck is a fixed-capacity
-  platform service: focused text is checked only when it changes, and cached
-  misspelling ranges draw a `spell_error` underline. The macOS demo uses
-  `NSSpellChecker`; suggestions and grammar checking are not implemented yet.
-  Edit input is an ordered queue of semantic commands (`ta_input_edit`), so
-  native selectors and key-map hosts share one behavior path. Multi-line rich
-  text and the title/caption editor are still separate work.
+  bounded undo/redo with typing-run coalescing, macOS IME marked text through
+  `NSTextInputClient`, a native Cut/Copy/Paste/Select All/Undo/Redo context
+  menu and host spellcheck. Spellcheck is a fixed-capacity platform service:
+  focused text is checked only when it changes, and cached misspelling ranges
+  draw a `spell_error` underline. The macOS demo uses `NSSpellChecker`;
+  suggestions and grammar checking are not implemented yet. Edit input is an
+  ordered queue of semantic commands (`ta_input_edit`), so native selectors
+  and key-map hosts share one behavior path. Multi-line rich text and the
+  title/caption editor are still separate work.
 - One linear, fixed-size 64-byte display list emitted directly by the core.
   Per-root command lists make nested windows/popups correct; there is no jump
   chain and no second CPU command model.
@@ -164,10 +165,10 @@ The CPU reference demo and the Metal demo both settle to
 - CMake package with installable targets and headers, CTest, and macOS/Linux
   CI. Optional backends and demos are discovered, not hardcoded.
 - Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,
-  glyph atlas packing, Core Text and HarfBuzz backend tests, a full
-  text-to-pixels UI test through the CPU backend, and a fake-host spellcheck
-  test covering cache invalidation, range bounds, UTF-8 snapping and underline
-  commands.
+  glyph atlas packing, Core Text and HarfBuzz backend tests, undo/redo history
+  bounds, clipboard and IME paths, a full text-to-pixels UI test through the
+  CPU backend, and a fake-host spellcheck test covering cache invalidation,
+  range bounds, UTF-8 snapping and underline commands.
 - Pixel-equivalence test: cached and full rendering are compared across a
   scripted interaction sequence.
 - Differential fuzz test: 300 randomized frames by default, comparing cached
