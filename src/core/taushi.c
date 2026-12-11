@@ -2122,8 +2122,10 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     } else {
       ta_draw_text(context, font, buffer, -1, ta_vec2(text_x, text_y), color);
     }
-    textbox_draw_spellcheck(context, buffer, length, text_x,
-      text_y + text_height_value - 1);
+    if (composition_length == 0) {
+      textbox_draw_spellcheck(context, buffer, length, text_x,
+        text_y + text_height_value - 1);
+    }
     if ((float) visual_caret >= context->textbox.scroll_x &&
         (float) visual_caret <= context->textbox.scroll_x + (float) inner_width) {
       ta_draw_rect(context, ta_rect(text_x + visual_caret, text_y, 1, text_height_value),

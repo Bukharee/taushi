@@ -267,6 +267,22 @@ int main(void) {
   service_return_count = -1;
   service_range_count = 0;
 
+  /* Marked IME text suppresses underlines; the base text is not rechecked. */
+  strcpy(buffer, "helo");
+  service_ranges[0] = (ta_SpellRange) { 0, 4 };
+  service_range_count = 1;
+  frame(NULL, 0);
+  assert(service_calls == 8);
+  assert(collect_spell_rects(rects, 16) == 1);
+  ta_input_composition(ctx, "\xe6\x9c\xac", 3);
+  frame(NULL, 0);
+  assert(service_calls == 8);
+  assert(collect_spell_rects(rects, 16) == 0);
+  ta_input_composition(ctx, "", 0);
+  frame(NULL, 0);
+  assert(service_calls == 8);
+  assert(collect_spell_rects(rects, 16) == 1);
+
   /* Unfocused fields do not draw cached underlines. */
   ta_set_focus(ctx, 0);
   frame(NULL, 0);
