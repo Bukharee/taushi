@@ -1,19 +1,26 @@
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
+#include <string.h>
 #include "taushi.h"
 #include "taushi_glyph_cache.h"
 #include "taushi_metal.h"
 #include "taushi_text.h"
 #include "taushi_text_coretext.h"
 #include "taushi_text_ui.h"
-#include "atlas.inl"
-#include "ui.h"
+#include "taushi_theme.h"
+#include "taushi_ui.h"
+#include "editor_ui.h"
+#include "sf_icons.h"
 
-#define WIDTH  800
-#define HEIGHT 600
+#define WIDTH  1280
+#define HEIGHT 800
+
+typedef struct {
+  ta_TextUi *ui;
+} EditorFont;
 
 static _Alignas(16) unsigned char context_memory[4 * 1024 * 1024];
-static _Alignas(16) unsigned char text_memory[16 * 1024 * 1024];
+static _Alignas(16) unsigned char text_memory[32 * 1024 * 1024];
 static ta_MemoryArena context_arena;
 static ta_MemoryArena text_arena;
 static ta_Context *ctx;
@@ -22,9 +29,16 @@ static ta_Backend *backend;
 static ta_TextBackend *text_backend;
 static ta_TextEngine *text_engine;
 static ta_GlyphCache *text_glyphs;
-static ta_TextUi *text_ui;
-static ta_FontFaceId text_face;
-static ta_TextureId icon_texture;
+static ta_FontFaceId text_face_ui;
+static ta_FontFaceId text_face_mono;
+static EditorFont font_body;
+static EditorFont font_small;
+static EditorFont font_label;
+static EditorFont font_title;
+static EditorFont font_mono;
+static SfIcons *icons;
+static ta_Ui ui;
+static ta_UiTheme theme;
 static ta_TextService text_service;
 static float text_scale;
 static NSTimer *timer;
@@ -35,14 +49,22 @@ static int needs_present;
 static double scroll_accum;
 
 
+static EditorFont *font_for(ta_Font font) {
+  if (font == &font_small) { return &font_small; }
+  if (font == &font_label) { return &font_label; }
+  if (font == &font_title) { return &font_title; }
+  if (font == &font_mono) { return &font_mono; }
+  return &font_body;
+}
+
 static int text_width(ta_Font font, const char *str, int len) {
-  (void) font;
-  return text_ui ? ta_text_ui_width(text_ui, str, len) : 0;
+  EditorFont *f = font_for(font);
+  return f->ui ? ta_text_ui_width(f->ui, str, len) : 0;
 }
 
 static int text_height(ta_Font font) {
-  (void) font;
-  return text_ui ? ta_text_ui_height(text_ui) : 0;
+  EditorFont *f = font_for(font);
+  return f->ui ? ta_text_ui_height(f->ui) : 0;
 }
 
 static void clipboard_set(void *user, const char *text, int len) {
@@ -85,33 +107,28 @@ static int clipboard_get(void *user, char *out, int capacity) {
   return (int) len;
 }
 
-static int demo_draw_text(void *user, ta_Context *context, ta_Font font,
+static int editor_draw_text(void *user, ta_Context *context, ta_Font font,
   const char *str, int len, ta_Vec2 pos, ta_Color color, ta_Rect bounds)
 {
-  ta_TextService *service = ta_text_ui_service(text_ui);
+  EditorFont *f = font_for(font);
+  ta_TextService *service = f->ui ? ta_text_ui_service(f->ui) : NULL;
   (void) user;
   if (!service || !service->draw_text) { return 0; }
   return service->draw_text(service->user, context, font, str, len, pos,
     color, bounds);
 }
 
-static int demo_draw_icon(void *user, ta_Context *context, int id,
+static void editor_draw_icon(void *user, ta_Context *context, int icon,
   ta_Rect rect, ta_Color color)
 {
-  ta_Glyph glyph;
-  ta_Rect src = atlas[id];
-  (void) user;
-  glyph.x = (float) (rect.x + (rect.w - src.w) / 2);
-  glyph.y = (float) (rect.y + (rect.h - src.h) / 2);
-  glyph.w = (float) src.w;
-  glyph.h = (float) src.h;
-  glyph.u0 = (float) src.x / ATLAS_WIDTH;
-  glyph.v0 = (float) src.y / ATLAS_HEIGHT;
-  glyph.u1 = (float) (src.x + src.w) / ATLAS_WIDTH;
-  glyph.v1 = (float) (src.y + src.h) / ATLAS_HEIGHT;
-  ta_push_glyphs(context, rect, icon_texture, color, &glyph, 1);
-  ta_texture_used(context, icon_texture, 1);
-  return 1;
+  SfIcons *set = (SfIcons*) user;
+  if (icon == TA_UI_ICON_CHECK) { icon = SF_ICON_CHECK; }
+  else if (icon == TA_UI_ICON_CHEVRON_DOWN) {
+    icon = SF_ICON_CHEVRON_DOWN;
+  } else if (icon == TA_UI_ICON_CHEVRON_RIGHT) {
+    icon = SF_ICON_CHEVRON_RIGHT;
+  }
+  sf_icon_draw(context, set, icon, rect, color);
 }
 
 static float view_scale(NSView *view) {
@@ -119,34 +136,66 @@ static float view_scale(NSView *view) {
   return scale < 1.0 ? 1.0f : (float) scale;
 }
 
-static int create_text_ui(void) {
+static void destroy_editor_font(EditorFont *font) {
+  if (font && font->ui) {
+    ta_text_ui_destroy(font->ui);
+    font->ui = NULL;
+  }
+}
+
+static int create_editor_font(EditorFont *font, ta_FontFaceId face,
+  float size, float scale)
+{
   ta_TextUiConfig config;
-  float scale;
-  if (!backend || !g_view || !text_engine || !text_glyphs ||
-      text_face == TA_FONT_FACE_NONE) {
-    return 0;
-  }
-  scale = view_scale(g_view);
-  if (text_ui) {
-    ta_text_ui_destroy(text_ui);
-    text_ui = NULL;
-  }
+  destroy_editor_font(font);
   memset(&config, 0, sizeof(config));
   config.backend = backend;
   config.engine = text_engine;
   config.glyphs = text_glyphs;
-  config.face = text_face;
-  config.size = 13.0f;
+  config.face = face;
+  config.size = size;
   config.scale = scale;
-  config.page_capacity = 4;
-  text_ui = ta_text_ui_create(&text_arena, &config);
-  if (!text_ui) { return 0; }
-  if (!ta_text_ui_prewarm_ascii(text_ui)) { return 0; }
+  config.page_capacity = 8;
+  font->ui = ta_text_ui_create(&text_arena, &config);
+  if (!font->ui) { return 0; }
+  return ta_text_ui_prewarm_ascii(font->ui);
+}
+
+static int create_text_ui(void) {
+  float scale;
+  ta_UiFonts fonts;
+  if (!backend || !g_view || !text_engine || !text_glyphs ||
+      text_face_ui == TA_FONT_FACE_NONE) {
+    return 0;
+  }
+  scale = view_scale(g_view);
+  if (icons) {
+    sf_icons_destroy(icons);
+    icons = NULL;
+  }
+  icons = sf_icons_create(backend, scale);
+  if (!icons) { return 0; }
+  if (!create_editor_font(&font_body, text_face_ui, 11.0f, scale) ||
+      !create_editor_font(&font_small, text_face_ui, 10.0f, scale) ||
+      !create_editor_font(&font_label, text_face_ui, 10.0f, scale) ||
+      !create_editor_font(&font_title, text_face_ui, 28.0f, scale) ||
+      !create_editor_font(&font_mono, text_face_mono, 10.0f, scale)) {
+    return 0;
+  }
   text_scale = scale;
-  text_service.user = NULL;
-  text_service.draw_text = demo_draw_text;
-  text_service.draw_icon = demo_draw_icon;
-  if (ctx) { ctx->text = &text_service; }
+  fonts.body = &font_body;
+  fonts.small = &font_small;
+  fonts.label = &font_label;
+  fonts.title = &font_title;
+  fonts.mono = &font_mono;
+  ta_ui_init(&ui, &theme, fonts, editor_draw_icon, icons);
+  if (ctx) {
+    text_service.user = NULL;
+    text_service.draw_text = editor_draw_text;
+    text_service.draw_icon = NULL;
+    ctx->text = &text_service;
+    ctx->style->font = &font_body;
+  }
   return 1;
 }
 
@@ -154,7 +203,6 @@ static int create_text_stack(void) {
   ta_TextEngineConfig engine_config;
   ta_GlyphCacheConfig glyph_config;
   ta_FontDesc font_desc;
-  ta_TextureDesc icon_desc;
 
   if (!ta_arena_init(&text_arena, text_memory, sizeof(text_memory))) {
     return 0;
@@ -167,7 +215,7 @@ static int create_text_stack(void) {
   engine_config.lines_per_layout = 32;
   engine_config.styles_per_layout = 4;
   engine_config.text_bytes_per_layout = 1024;
-  engine_config.face_capacity = 4;
+  engine_config.face_capacity = 8;
   text_engine = ta_text_engine_create(&text_arena, text_backend,
     &engine_config);
   if (!text_engine) { return 0; }
@@ -176,11 +224,16 @@ static int create_text_stack(void) {
   font_desc.flags = TA_FONT_FLAG_SYSTEM_UI;
   font_desc.weight = TA_FONT_WEIGHT_NORMAL;
   font_desc.width = TA_FONT_WIDTH_NORMAL;
-  text_face = ta_text_face_create(text_engine, &font_desc);
-  if (text_face == TA_FONT_FACE_NONE) { return 0; }
+  text_face_ui = ta_text_face_create(text_engine, &font_desc);
+  if (text_face_ui == TA_FONT_FACE_NONE) { return 0; }
 
-  glyph_config.glyph_capacity = 512;
-  glyph_config.page_capacity = 4;
+  font_desc.family = "Menlo";
+  font_desc.flags = 0;
+  text_face_mono = ta_text_face_create(text_engine, &font_desc);
+  if (text_face_mono == TA_FONT_FACE_NONE) { return 0; }
+
+  glyph_config.glyph_capacity = 1024;
+  glyph_config.page_capacity = 8;
   glyph_config.page_width = 512;
   glyph_config.page_height = 512;
   glyph_config.scratch_pixels = 256 * 256;
@@ -188,24 +241,17 @@ static int create_text_stack(void) {
     &glyph_config);
   if (!text_glyphs) { return 0; }
 
-  memset(&icon_desc, 0, sizeof(icon_desc));
-  icon_desc.width = ATLAS_WIDTH;
-  icon_desc.height = ATLAS_HEIGHT;
-  icon_desc.format = TA_TEXTURE_R8;
-  icon_desc.native = (void*) atlas_texture;
-  if (!backend->vt->create_texture(backend, &icon_desc, &icon_texture)) {
-    return 0;
-  }
+  ta_ui_theme_areator_dark(&theme);
+  ta_ui_theme_apply(ctx, &theme);
   return create_text_ui();
 }
-
 
 static void render_frame(void) {
   ta_Frame frame;
   ta_PaintStats stats;
   int painted;
 
-  if (!backend || !g_view) { return; }
+  if (!backend || !g_view || !ctx) { return; }
   {
     int w = (int) g_view.bounds.size.width;
     int h = (int) g_view.bounds.size.height;
@@ -215,8 +261,15 @@ static void render_frame(void) {
       ta_metal_resize(metal, view_width, view_height);
     }
   }
-  if (text_ui) { ta_text_ui_begin_frame(text_ui); }
-  process_frame(ctx, view_width, view_height);
+  if (font_body.ui) { ta_text_ui_begin_frame(font_body.ui); }
+  if (font_small.ui) { ta_text_ui_begin_frame(font_small.ui); }
+  if (font_label.ui) { ta_text_ui_begin_frame(font_label.ui); }
+  if (font_title.ui) { ta_text_ui_begin_frame(font_title.ui); }
+  if (font_mono.ui) { ta_text_ui_begin_frame(font_mono.ui); }
+
+  ta_begin(ctx);
+  editor_ui_frame(ctx, &ui, view_width, view_height);
+  ta_end(ctx);
   ta_get_frame(ctx, &frame);
   frame.time = [NSDate timeIntervalSinceReferenceDate];
   frame.flags = TA_FRAME_ALLOW_SKIP;
@@ -226,7 +279,6 @@ static void render_frame(void) {
   if (needs_present) {
     if (backend->vt->present(backend)) { needs_present = 0; }
   }
-
 }
 
 
@@ -547,8 +599,10 @@ static int key_for_event(NSEvent *event) {
     styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
       NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
     backing:NSBackingStoreBuffered defer:NO];
-  [self.window setTitle:@"taushi"];
+  [self.window setTitle:@"taushi editor mock"];
+  [self.window setRestorable:NO];
   [self.window center];
+  [self.window setContentSize:NSMakeSize(WIDTH, HEIGHT)];
   view = [[TaushiView alloc] initWithFrame:frame];
   g_view = view;
   view_width = WIDTH;
@@ -606,9 +660,14 @@ static int key_for_event(NSEvent *event) {
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void) notification;
   [timer invalidate];
-  if (text_ui) {
-    ta_text_ui_destroy(text_ui);
-    text_ui = NULL;
+  destroy_editor_font(&font_body);
+  destroy_editor_font(&font_small);
+  destroy_editor_font(&font_label);
+  destroy_editor_font(&font_title);
+  destroy_editor_font(&font_mono);
+  if (icons) {
+    sf_icons_destroy(icons);
+    icons = NULL;
   }
   if (text_engine) {
     ta_text_engine_destroy(text_engine);
@@ -617,10 +676,6 @@ static int key_for_event(NSEvent *event) {
   if (text_backend) {
     ta_text_coretext_backend_destroy(text_backend);
     text_backend = NULL;
-  }
-  if (icon_texture && backend && backend->vt) {
-    backend->vt->destroy_texture(backend, icon_texture);
-    icon_texture = 0;
   }
   ta_metal_destroy(metal);
   metal = NULL;

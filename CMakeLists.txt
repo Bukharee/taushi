@@ -319,10 +319,15 @@ endif()
 
 if(TAUSHI_BUILD_DEMOS)
   if(APPLE AND TARGET taushi_metal AND TARGET taushi_text_coretext)
-    add_executable(taushi-metal-demo demo/macos/main.m)
+    add_executable(taushi-metal-demo
+      demo/macos/main.m
+      demo/macos/editor_ui.c
+      demo/macos/sf_icons.m)
     target_include_directories(taushi-metal-demo PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/demo)
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo/macos)
     target_link_libraries(taushi-metal-demo PRIVATE
+      taushi_components
       taushi_text_ui
       taushi_text_coretext
       taushi_metal
