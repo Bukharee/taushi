@@ -26,10 +26,12 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   t = ui->theme;
   id = tui_button_id(ctx, desc);
   disabled = (desc->flags & TA_UI_DISABLED) != 0;
-  ta_update_control(ctx, id, rect, disabled ? TA_OPT_NOINTERACT : 0);
+  ta_update_control(ctx, id, rect,
+    disabled ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
   hover = !disabled && ctx->hover == id;
   focus = !disabled && ctx->focus == id;
-  pressed = hover && (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
+  pressed = !disabled && hover && ctx->mouse_pressed_id == id &&
+    (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
   fill = t->surface_raised;
   border = tui_with_alpha(t->border, 0);
   text = t->text;
@@ -114,7 +116,11 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_label(ctx, ui, font, tr, desc->label, text, TA_UI_TEXT_LEFT);
   }
   ta_pop_clip_rect(ctx);
-  if (!disabled && (ctx->mouse_pressed & TA_MOUSE_LEFT) && hover) {
+  if (!disabled &&
+      (((ctx->mouse_released & TA_MOUSE_LEFT) &&
+         ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+       (focus && ((ctx->key_released & TA_KEY_SPACE) ||
+         (ctx->key_pressed & TA_KEY_RETURN))))) {
     res |= TA_RES_ACTIVE;
   }
   return res;
