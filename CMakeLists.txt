@@ -194,6 +194,13 @@ if(TAUSHI_BUILD_TESTS)
   function(taushi_test target)
     add_executable(${target} ${ARGN})
     taushi_warnings(${target})
+    # Tests are meaningful only with assertions enabled. CMake's Release
+    # configuration defines NDEBUG, so undo it for test targets.
+    if(MSVC)
+      target_compile_options(${target} PRIVATE /UNDEBUG)
+    else()
+      target_compile_options(${target} PRIVATE -UNDEBUG)
+    endif()
   endfunction()
 
   taushi_test(memory_test test/memory_test.c)
