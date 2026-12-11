@@ -186,6 +186,19 @@ int main(void) {
   assert(layout->lines[0].baseline == 8.0f);
   assert(layout->glyphs[4].x == 24.0f);
   assert(ta_text_engine_last_error(engine) == TA_TEXT_OK);
+  {
+    ta_TextCaret caret;
+    assert(ta_text_layout_caret(layout, 0, &caret) == TA_TEXT_OK);
+    assert(caret.cluster == 0 && caret.line == 0 && caret.x == 0.0f);
+    assert(ta_text_layout_caret(layout, 6, &caret) == TA_TEXT_OK);
+    assert(caret.cluster == 5 && caret.x == 30.0f);
+    assert(ta_text_layout_hit_test(layout, 1.0f, 1.0f, &caret) ==
+      TA_TEXT_OK);
+    assert(caret.cluster == 0 && caret.x == 0.0f);
+    assert(ta_text_layout_hit_test(layout, 4.0f, 1.0f, &caret) ==
+      TA_TEXT_OK);
+    assert(caret.cluster == 1 && caret.x == 6.0f);
+  }
 
   id2 = get_layout(engine, &desc);
   assert(id2 == id);
@@ -206,6 +219,14 @@ int main(void) {
   assert(layout->lines[1].width == 30.0f);
   assert(layout->lines[0].first_cluster == 0);
   assert(layout->lines[1].first_cluster == 6);
+  {
+    ta_TextCaret caret;
+    assert(ta_text_layout_hit_test(layout, 1.0f, 15.0f, &caret) ==
+      TA_TEXT_OK);
+    assert(caret.line == 1 && caret.cluster == 6);
+    assert(ta_text_layout_caret(layout, 6, &caret) == TA_TEXT_OK);
+    assert(caret.line == 1 && caret.x == 0.0f);
+  }
 
   desc = desc_for("a\nbb", base);
   id = get_layout(engine, &desc);
@@ -335,6 +356,14 @@ int main(void) {
   assert(layout->glyph_count == 0);
   assert(layout->line_count == 0);
   assert(layout->width == 0.0f && layout->height == 0.0f);
+  {
+    ta_TextCaret caret;
+    assert(ta_text_layout_caret(layout, 0, &caret) == TA_TEXT_OK);
+    assert(caret.cluster == 0 && caret.line == 0 && caret.x == 0.0f);
+    assert(ta_text_layout_hit_test(layout, 5.0f, 5.0f, &caret) ==
+      TA_TEXT_OK);
+    assert(caret.cluster == 0 && caret.x == 0.0f);
+  }
 
   arena_before = ta_arena_pos(&arena);
   ta_text_engine_begin_frame(engine);

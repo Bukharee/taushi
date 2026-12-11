@@ -205,6 +205,14 @@ typedef struct {
 } ta_TextLayoutDesc;
 
 typedef struct {
+  uint32_t cluster;         /* UTF-8 byte offset */
+  uint32_t line;            /* line index */
+  float x;
+  float y;
+  float height;
+} ta_TextCaret;
+
+typedef struct {
   uint32_t layout_capacity;
   uint32_t glyphs_per_layout;
   uint32_t lines_per_layout;
@@ -286,6 +294,16 @@ ta_TextLayoutId ta_text_layout_get(ta_TextEngine *engine,
 /* Returns NULL for an invalid or stale handle. */
 const ta_TextLayout *ta_text_layout_ptr(ta_TextEngine *engine,
   ta_TextLayoutId layout);
+
+/*
+** LTR caret geometry. `hit_test` finds the nearest cluster boundary for a
+** point in layout coordinates. `caret` returns the caret for a byte cluster.
+** RTL/vertical layout is reserved by the constraint API and not handled here.
+*/
+int ta_text_layout_hit_test(const ta_TextLayout *layout, float x, float y,
+  ta_TextCaret *out);
+int ta_text_layout_caret(const ta_TextLayout *layout, uint32_t cluster,
+  ta_TextCaret *out);
 
 int ta_text_engine_last_error(const ta_TextEngine *engine);
 const ta_TextEngineStats *ta_text_engine_stats(const ta_TextEngine *engine);

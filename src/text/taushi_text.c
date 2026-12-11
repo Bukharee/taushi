@@ -970,3 +970,111 @@ const ta_TextLayout *ta_text_layout_ptr(ta_TextEngine *engine,
   slot->last_use = engine->frame;
   return &slot->layout;
 }
+
+
+/*============================================================================
+** caret geometry (LTR)
+**============================================================================*/
+
+static uint32_t line_for_y(const ta_TextLayout *layout, float y) {
+  uint32_t i;
+  if (layout->line_count == 0) { return 0; }
+  for (i = 0; i < layout->line_count; i++) {
+    if (y < layout->lines[i].y + layout->lines[i].height) { return i; }
+  }
+  return layout->line_count - 1;
+}
+
+int ta_text_layout_hit_test(const ta_TextLayout *layout, float x, float y,
+  ta_TextCaret *out)
+{
+  uint32_t line_index;
+  const ta_TextLine *line;
+  uint32_t i;
+  uint32_t end;
+  if (!layout || !out) { return TA_TEXT_ERROR_INVALID; }
+  if (layout->line_count == 0) {
+    out->cluster = 0;
+    out->line = 0;
+    out->x = 0.0f;
+    out->y = 0.0f;
+    out->height = 0.0f;
+    return TA_TEXT_OK;
+  }
+  line_index = line_for_y(layout, y);
+  line = &layout->lines[line_index];
+  out->line = line_index;
+  out->y = line->y;
+  out->height = line->height;
+  if (line->glyph_count == 0) {
+    out->cluster = line->first_cluster;
+    out->x = line->x;
+    return TA_TEXT_OK;
+  }
+  end = line->first_glyph + line->glyph_count;
+  for (i = line->first_glyph; i < end; i++) {
+    const ta_TextGlyph *glyph = &layout->glyphs[i];
+    if (x < glyph->x + glyph->advance * 0.5f) {
+      out->cluster = glyph->cluster;
+      out->x = glyph->x;
+      return TA_TEXT_OK;
+    }
+  }
+  out->cluster = line->first_cluster + line->cluster_count;
+  out->x = line->x + line->width;
+  return TA_TEXT_OK;
+}
+
+int ta_text_layout_caret(const ta_TextLayout *layout, uint32_t cluster,
+  ta_TextCaret *out)
+{
+  uint32_t i;
+  const ta_TextLine *line = NULL;
+  uint32_t end;
+  if (!layout || !out) { return TA_TEXT_ERROR_INVALID; }
+  if (layout->line_count == 0) {
+    out->cluster = 0;
+    out->line = 0;
+    out->x = 0.0f;
+    out->y = 0.0f;
+    out->height = 0.0f;
+    return TA_TEXT_OK;
+  }
+  for (i = 0; i < layout->line_count; i++) {
+    line = &layout->lines[i];
+    if (cluster < line->first_cluster + line->cluster_count) {
+      out->line = i;
+      break;
+    }
+    line = NULL;
+  }
+  if (!line) {
+    line = &layout->lines[layout->line_count - 1];
+    out->line = layout->line_count - 1;
+    out->cluster = line->first_cluster + line->cluster_count;
+    out->x = line->x + line->width;
+    out->y = line->y;
+    out->height = line->height;
+    return TA_TEXT_OK;
+  }
+  out->cluster = cluster;
+  out->y = line->y;
+  out->height = line->height;
+  if (line->glyph_count == 0) {
+    out->cluster = line->first_cluster;
+    out->x = line->x;
+    return TA_TEXT_OK;
+  }
+  end = line->first_glyph + line->glyph_count;
+  for (i = line->first_glyph; i < end; i++) {
+    const ta_TextGlyph *glyph = &layout->glyphs[i];
+    if (glyph->cluster >= cluster) {
+      out->cluster = glyph->cluster;
+      out->x = glyph->x;
+      return TA_TEXT_OK;
+    }
+  }
+  out->cluster = line->first_cluster + line->cluster_count;
+  out->x = line->x + line->width;
+  return TA_TEXT_OK;
+}
