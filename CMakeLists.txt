@@ -124,6 +124,9 @@ taushi_target(taushi_components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 target_link_libraries(taushi_components PUBLIC taushi_core)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(taushi_components PUBLIC m)
+endif()
 taushi_export_name(taushi_components components)
 
 #-----------------------------------------------------------------------------
