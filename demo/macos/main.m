@@ -376,6 +376,7 @@ static int key_for_event(NSEvent *event) {
   switch (event.keyCode) {
     case 36: return TA_KEY_RETURN;
     case 48: return TA_KEY_TAB;
+    case 49: return TA_KEY_SPACE;
     case 51: return TA_KEY_BACKSPACE;
     case 53: return TA_KEY_ESCAPE;
     case 115: return TA_KEY_HOME;
@@ -383,6 +384,8 @@ static int key_for_event(NSEvent *event) {
     case 119: return TA_KEY_END;
     case 123: return TA_KEY_LEFT;
     case 124: return TA_KEY_RIGHT;
+    case 125: return TA_KEY_DOWN;
+    case 126: return TA_KEY_UP;
     default: break;
   }
   if (ch == '\r') { return TA_KEY_RETURN; }
@@ -429,6 +432,29 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   NSEventModifierFlags mods = event.modifierFlags;
   NSString *chars = event.charactersIgnoringModifiers;
   unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
+  int key = key_for_event(event);
+  NSEventModifierFlags command_mods = NSEventModifierFlagCommand |
+    NSEventModifierFlagControl | NSEventModifierFlagOption;
+
+  /* Plain navigation/edit keys go through the core key map so widgets such
+  ** as sliders and tabs can see key_pressed. Option/Command variants still
+  ** fall through to AppKit's semantic selectors. */
+  if (!(mods & command_mods)) {
+    if (key == TA_KEY_SPACE) {
+      ta_input_keydown(ctx, key);
+      [self interpretKeyEvents:@[event]];
+      return;
+    }
+    if (key == TA_KEY_BACKSPACE || key == TA_KEY_DELETE ||
+        key == TA_KEY_LEFT || key == TA_KEY_RIGHT ||
+        key == TA_KEY_HOME || key == TA_KEY_END ||
+        key == TA_KEY_UP || key == TA_KEY_DOWN ||
+        key == TA_KEY_RETURN || key == TA_KEY_TAB ||
+        key == TA_KEY_ESCAPE) {
+      ta_input_keydown(ctx, key);
+      return;
+    }
+  }
   if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
     if (ch == 'a' || ch == 'A') {
       ta_input_edit(ctx, TA_EDIT_SELECT_ALL);
@@ -590,6 +616,12 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     command = TA_EDIT_SUBMIT;
   } else if (selector == @selector(insertTab:)) {
     command = TA_EDIT_TAB;
+  } else if (selector == @selector(insertBacktab:)) {
+    command = TA_EDIT_TAB;
+  } else if (selector == @selector(moveUp:)) {
+    command = TA_EDIT_INCREMENT;
+  } else if (selector == @selector(moveDown:)) {
+    command = TA_EDIT_DECREMENT;
   } else if (selector == @selector(selectAll:)) {
     command = TA_EDIT_SELECT_ALL;
   } else if (selector == @selector(copy:)) {
