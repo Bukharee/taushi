@@ -1,0 +1,331 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#include "editor_ui.h"
+#include "sf_icons.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define TOP_H 40
+#define RAIL_W 52
+#define LEFT_W 268
+#define RIGHT_W 300
+#define TIMELINE_H 230
+#define TRACK_HEAD_W 160
+
+enum {
+  ID_PROJECT = 0x4000,
+  ID_SEARCH,
+  ID_MEDIA_TAB,
+  ID_ASSET_GRID,
+  ID_TOOL_BASE = 0x4010,
+  ID_POS_X = 0x4020,
+  ID_POS_Y,
+  ID_BLEND,
+  ID_TEXT_CONTENT,
+  ID_DELETE,
+  ID_SPLIT,
+  ID_COPY,
+  ID_ZOOM_OUT,
+  ID_ZOOM_IN,
+  ID_VISIBLE,
+  ID_MUTED,
+  ID_EYE,
+  ID_LOCK,
+  ID_VOLUME
+};
+
+typedef struct {
+  const char *name;
+  const char *duration;
+  ta_Color color;
+} MockAsset;
+
+static const MockAsset assets[] = {
+  { "interview_a.mp4", "00:12", { 37, 71, 66, 255 } },
+  { "city_night.mov", "00:08", { 42, 58, 83, 255 } },
+  { "b_roll_01.mp4", "00:19", { 67, 54, 47, 255 } },
+  { "logo.png", "—", { 51, 51, 51, 255 } },
+  { "music_bed.wav", "01:24", { 41, 60, 50, 255 } },
+  { "title_card.png", "—", { 58, 48, 64, 255 } }
+};
+#define ASSET_COUNT ((int) (sizeof(assets) / sizeof(assets[0])))
+
+static int active_tool;
+static int media_tab;
+static int selected_asset;
+static int playing;
+static int muted;
+static char project_name[64] = "Midnight City — Cut 03";
+static char search_text[64] = "";
+static char title_text[128] = "MIDNIGHT CITY";
+static char title_sub[128] = "A SHORT FILM";
+
+static ta_Color alpha_color(ta_Color c, int a) {
+  c.a = (unsigned char) a;
+  return c;
+}
+
+static void fill(ta_Context *ctx, ta_Rect r, ta_Color color) {
+  ta_ui_round_rect(ctx, r, 0.0f, color);
+}
+
+static void line_h(ta_Context *ctx, int x, int y, int w, ta_Color color) {
+  ta_ui_round_rect(ctx, ta_rect(x, y, w, 1), 0.0f, color);
+}
+
+static void line_v(ta_Context *ctx, int x, int y, int h, ta_Color color) {
+  ta_ui_round_rect(ctx, ta_rect(x, y, 1, h), 0.0f, color);
+}
+
+static void text(ta_Context *ctx, const ta_Ui *ui, ta_Font font,
+  ta_Rect r, const char *s, ta_Color color, int align)
+{
+  ta_ui_label(ctx, ui, font, r, s, color, align);
+}
+
+static int icon_btn(ta_Context *ctx, const ta_Ui *ui, ta_Rect r, int icon,
+  int variant, ta_Id id)
+{
+  return ta_ui_icon_button(ctx, ui, r, icon, variant, 0, id);
+}
+
+static int button(ta_Context *ctx, const ta_Ui *ui, ta_Rect r,
+  const char *label, int icon, int variant, int size, ta_Id id)
+{
+  ta_UiButtonDesc desc;
+  memset(&desc, 0, sizeof(desc));
+  desc.label = label;
+  desc.icon = icon;
+  desc.variant = (uint16_t) variant;
+  desc.size = (uint16_t) size;
+  desc.id = id;
+  return ta_ui_button(ctx, ui, r, &desc);
+}
+
+static void panel_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect r,
+  const char *label)
+{
+  const ta_UiTheme *t = ui->theme;
+  text(ctx, ui, ui->fonts.label, ta_rect(r.x + 12, r.y + 10, r.w - 24, 16),
+    label, t->text_muted, TA_UI_TEXT_LEFT);
+}
+
+static void draw_preview(ta_Context *ctx, const ta_Ui *ui, ta_Rect area) {
+  const ta_UiTheme *t = ui->theme;
+  int avail_w = area.w - 48;
+  int avail_h = area.h - 56 - 44;
+  int fw, fh;
+  ta_Rect frame;
+  ta_Rect content;
+  ta_Rect transport;
+  if (avail_w < 100 || avail_h < 60) { return; }
+  fw = avail_w;
+  fh = fw * 9 / 16;
+  if (fh > avail_h) {
+    fh = avail_h;
+    fw = fh * 16 / 9;
+  }
+  frame = ta_rect(area.x + (area.w - fw) / 2, area.y + 26 +
+    (avail_h - fh) / 2, fw, fh);
+  ta_ui_shadow(ctx, ui, frame, (float) t->radius_lg);
+  ta_ui_round_rect(ctx, frame, (float) t->radius_lg, ta_color(4, 4, 5, 255));
+  content = ta_rect(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2);
+  ta_push_clip_rect(ctx, content);
+  /* abstract still frame: mocked, no video decode */
+  fill(ctx, content, ta_color(7, 8, 9, 255));
+  ta_ui_round_rect(ctx, ta_rect(content.x + content.w / 8,
+    content.y + content.h / 7, content.w / 2, content.h / 2),
+    0.0f, ta_color(9, 27, 22, 255));
+  ta_ui_round_rect(ctx, ta_rect(content.x + content.w / 2,
+    content.y + content.h / 4, content.w / 3, content.h / 2),
+    0.0f, ta_color(21, 36, 30, 255));
+  ta_ui_round_rect(ctx, ta_rect(content.x + content.w / 6,
+    content.y + content.h * 2 / 3, content.w * 2 / 3, 2),
+    0.0f, alpha_color(t->brand, 160));
+  {
+    ta_Rect tr = ta_rect(content.x + 24, content.y + content.h / 2 - 36,
+      content.w - 48, 44);
+    text(ctx, ui, ui->fonts.title, tr, title_text, t->text,
+      TA_UI_TEXT_CENTER);
+    tr = ta_rect(content.x + 24, content.y + content.h / 2 + 12,
+      content.w - 48, 16);
+    text(ctx, ui, ui->fonts.small, tr, title_sub, t->text_muted,
+      TA_UI_TEXT_CENTER);
+  }
+  {
+    ta_Rect badge = ta_rect(content.x + 16, content.y + 16, 84, 18);
+    ta_ui_badge(ctx, ui, badge, "4K  /  24 FPS",
+      alpha_color(t->surface, 180), t->text_muted);
+  }
+  ta_pop_clip_rect(ctx);
+
+  transport = ta_rect(area.x, area.y + area.h - 46, area.w, 46);
+  line_h(ctx, transport.x, transport.y, transport.w, t->border);
+  {
+    int cx = transport.x + transport.w / 2;
+    int cy = transport.y + 23;
+    ta_Rect play_rect = ta_rect(cx - 16, cy - 16, 32, 32);
+    ta_ui_round_rect(ctx, play_rect, 16.0f, t->brand);
+    icon_btn(ctx, ui, ta_rect(cx - 8, cy - 8, 16, 16),
+      playing ? SF_ICON_PAUSE : SF_ICON_PLAY, TA_UI_BUTTON_GHOST,
+      ID_TOOL_BASE + 20);
+    icon_btn(ctx, ui, ta_rect(cx - 58, cy - 12, 24, 24),
+      SF_ICON_SKIP_BACK, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 21);
+    icon_btn(ctx, ui, ta_rect(cx + 34, cy - 12, 24, 24),
+      SF_ICON_SKIP_FORWARD, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 22);
+    text(ctx, ui, ui->fonts.mono, ta_rect(transport.x + 16, transport.y + 14,
+      100, 18), "00:00:05:12", t->text, TA_UI_TEXT_LEFT);
+    text(ctx, ui, ui->fonts.mono, ta_rect(transport.x + 112, transport.y + 14,
+      100, 18), "/ 00:00:30:00", t->text_faint, TA_UI_TEXT_LEFT);
+    icon_btn(ctx, ui, ta_rect(transport.x + transport.w - 76, cy - 12, 24, 24),
+      muted ? SF_ICON_MUTE : SF_ICON_VOLUME, TA_UI_BUTTON_GHOST, ID_VOLUME);
+    icon_btn(ctx, ui, ta_rect(transport.x + transport.w - 44, cy - 12, 24, 24),
+      SF_ICON_FULLSCREEN, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 23);
+  }
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) &&
+      ta_mouse_over(ctx, ta_rect(transport.x + transport.w / 2 - 16,
+        transport.y + 7, 32, 32))) {
+    playing = !playing;
+  }
+}
+
+static void draw_assets(ta_Context *ctx, const ta_Ui *ui, ta_Rect area) {
+  const ta_UiTheme *t = ui->theme;
+  int i;
+  int card_w;
+  int card_h = 104;
+  int gap = 8;
+  int x0 = area.x + 8;
+  int y0 = area.y + 104;
+  const char *tabs[2] = { "Media", "Stock" };
+  ta_Rect search;
+  fill(ctx, area, t->surface);
+  line_v(ctx, area.x + area.w - 1, area.y, area.h, t->border);
+  panel_header(ctx, ui, ta_rect(area.x, area.y, area.w, 34), "Assets");
+  icon_btn(ctx, ui, ta_rect(area.x + area.w - 34, area.y + 10, 24, 24),
+    SF_ICON_PLUS, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 30);
+  ta_ui_tabs(ctx, ui, ta_rect(area.x + 8, area.y + 38, area.w - 16, 24),
+    tabs, 2, &media_tab);
+  search = ta_rect(area.x + 8, area.y + 70, area.w - 16, 28);
+  ta_ui_text_input(ctx, ui, search, search_text, sizeof(search_text),
+    ID_SEARCH, "Search media", TA_UI_PLAIN);
+  card_w = (area.w - 16 - gap) / 2;
+  ta_push_clip_rect(ctx, ta_rect(area.x, y0, area.w, area.h - 144));
+  for (i = 0; i < ASSET_COUNT; i++) {
+    int col = i % 2;
+    int row = i / 2;
+    ta_Rect card = ta_rect(x0 + col * (card_w + gap),
+      y0 + row * (card_h + gap), card_w, card_h);
+    ta_Rect thumb;
+    ta_Id id = ID_ASSET_GRID + (ta_Id) i;
+    int selected = selected_asset == i;
+    ta_ui_frame(ctx, ui, card, t->surface_raised,
+      selected ? t->brand : t->border, (float) t->radius_md,
+      t->border_width);
+    thumb = ta_rect(card.x + 4, card.y + 4, card.w - 8, 68);
+    ta_ui_round_rect(ctx, thumb, (float) t->radius_sm, assets[i].color);
+    icon_btn(ctx, ui, ta_rect(thumb.x + thumb.w / 2 - 9,
+      thumb.y + thumb.h / 2 - 9, 18, 18),
+      media_tab == 1 ? SF_ICON_SEARCH : SF_ICON_FILM,
+      TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 40 + (ta_Id) i);
+    {
+      ta_Rect db = ta_rect(thumb.x + thumb.w - 42, thumb.y + thumb.h - 18,
+        38, 14);
+      ta_ui_badge(ctx, ui, db, assets[i].duration,
+        alpha_color(t->background, 190), t->text_muted);
+    }
+    text(ctx, ui, ui->fonts.small,
+      ta_rect(card.x + 6, card.y + 76, card.w - 12, 18),
+      assets[i].name, selected ? t->text : t->text_muted,
+      TA_UI_TEXT_LEFT);
+    ta_update_control(ctx, id, card, 0);
+    if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && ctx->hover == id) {
+      selected_asset = i;
+    }
+  }
+  ta_pop_clip_rect(ctx);
+  button(ctx, ui, ta_rect(area.x + 8, area.y + area.h - 36,
+    area.w - 16, 28), "Import media", SF_ICON_UPLOAD,
+    TA_UI_BUTTON_OUTLINE, TA_UI_CONTROL_SM, ID_TOOL_BASE + 50);
+}
+
+void editor_ui_frame(ta_Context *ctx, const ta_Ui *ui, int width,
+  int height)
+{
+  const ta_UiTheme *t = ui->theme;
+  int main_h = height - TOP_H - TIMELINE_H;
+  ta_Rect top = ta_rect(0, 0, width, TOP_H);
+  ta_Rect rail = ta_rect(0, TOP_H, RAIL_W, main_h);
+  ta_Rect assets = ta_rect(RAIL_W, TOP_H, LEFT_W, main_h);
+  ta_Rect center = ta_rect(RAIL_W + LEFT_W, TOP_H,
+    width - RAIL_W - LEFT_W - RIGHT_W, main_h);
+  ta_Rect inspector = ta_rect(width - RIGHT_W, TOP_H, RIGHT_W, main_h);
+  ta_Rect timeline = ta_rect(0, height - TIMELINE_H, width, TIMELINE_H);
+  static const int tool_icons[] = {
+    SF_ICON_IMAGE, SF_ICON_TEXT, SF_ICON_SHAPE, SF_ICON_EFFECTS,
+    SF_ICON_TRANSITION, SF_ICON_ELEMENTS, SF_ICON_CAPTIONS
+  };
+  int i;
+  if (width < 900 || height < 620) { return; }
+  fill(ctx, ta_rect(0, 0, width, height), t->background);
+
+  /* top bar */
+  fill(ctx, top, t->surface);
+  line_h(ctx, 0, TOP_H - 1, width, t->border);
+  ta_ui_round_rect(ctx, ta_rect(16, 8, 24, 24), (float) t->radius_sm,
+    t->brand);
+  text(ctx, ui, ui->fonts.body, ta_rect(16, 8, 24, 24), "A",
+    t->brand_text, TA_UI_TEXT_CENTER);
+  ta_ui_text_input(ctx, ui, ta_rect(50, 8, 246, 24),
+    project_name, sizeof(project_name), ID_PROJECT, "Untitled project",
+    TA_UI_PLAIN);
+  icon_btn(ctx, ui, ta_rect(width / 2 - 44, 8, 24, 24),
+    SF_ICON_UNDO, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 60);
+  icon_btn(ctx, ui, ta_rect(width / 2 - 16, 8, 24, 24),
+    SF_ICON_REDO, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 61);
+  button(ctx, ui, ta_rect(width - 268, 8, 88, 24), "Inspector", 0,
+    TA_UI_BUTTON_GHOST, TA_UI_CONTROL_SM, ID_TOOL_BASE + 62);
+  button(ctx, ui, ta_rect(width - 172, 7, 92, 26), "Export",
+    SF_ICON_DOWNLOAD, TA_UI_BUTTON_DEFAULT, TA_UI_CONTROL_SM,
+    ID_TOOL_BASE + 63);
+  icon_btn(ctx, ui, ta_rect(width - 70, 8, 24, 24),
+    SF_ICON_SETTINGS, TA_UI_BUTTON_GHOST, ID_TOOL_BASE + 64);
+  text(ctx, ui, ui->fonts.mono, ta_rect(width - 44, 10, 32, 18), "60",
+    t->text_faint, TA_UI_TEXT_RIGHT);
+
+  /* left rail */
+  fill(ctx, rail, t->surface);
+  line_v(ctx, RAIL_W - 1, TOP_H, main_h, t->border);
+  ta_ui_round_rect(ctx, ta_rect(10, TOP_H + 12, 32, 7 * 34 + 4),
+    (float) t->radius_lg, t->surface_raised);
+  for (i = 0; i < 7; i++) {
+    ta_Rect r = ta_rect(12, TOP_H + 16 + i * 34, 28, 28);
+    int res = icon_btn(ctx, ui, r, tool_icons[i],
+      active_tool == i ? TA_UI_BUTTON_SECONDARY : TA_UI_BUTTON_GHOST,
+      ID_TOOL_BASE + i);
+    if (res & TA_RES_ACTIVE) { active_tool = i; }
+  }
+
+  draw_assets(ctx, ui, assets);
+  fill(ctx, center, t->background);
+  draw_preview(ctx, ui, center);
+
+  /* placeholders are replaced by the inspector/timeline commits */
+  fill(ctx, inspector, t->surface);
+  line_v(ctx, inspector.x, inspector.y, inspector.h, t->border);
+  text(ctx, ui, ui->fonts.label,
+    ta_rect(inspector.x + 12, inspector.y + 12, inspector.w - 24, 18),
+    "Inspector", t->text_muted, TA_UI_TEXT_LEFT);
+
+  fill(ctx, timeline, t->surface);
+  line_h(ctx, 0, timeline.y, width, t->border);
+  text(ctx, ui, ui->fonts.label,
+    ta_rect(16, timeline.y + 12, 160, 18),
+    "Timeline", t->text_muted, TA_UI_TEXT_LEFT);
+}
