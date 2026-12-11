@@ -292,151 +292,157 @@ size_t ta_utf8_next_grapheme(const char *text, size_t length, size_t offset) {
 ** first ZWJ starts the cluster and the second, fourth... one is the connector.
 */
 static int ta__utf8_zwj_is_connector(const char *text, size_t length,
-  size_t zwj)
+  size_t zwj_offset)
 {
-  ta_Utf8Codepoint cp;
-  size_t run = zwj;
-  uint32_t depth = 0;
+  ta_Utf8Codepoint decoded;
+  size_t run_start = zwj_offset;
+  uint32_t zwj_count = 0;
   int has_previous = 0;
 
-  while (run > 0u) {
-    size_t probe = ta__utf8_unit_start(text, length, run - 1u);
-    if (!ta_utf8_decode(text, length, probe, &cp) ||
-        cp.codepoint != TA_UTF8_ZWJ) {
+  while (run_start > 0u) {
+    size_t probe_offset = ta__utf8_unit_start(text, length, run_start - 1u);
+    if (!ta_utf8_decode(text, length, probe_offset, &decoded) ||
+        decoded.codepoint != TA_UTF8_ZWJ) {
       break;
     }
-    depth++;
-    run = probe;
+    zwj_count++;
+    run_start = probe_offset;
   }
 
-  if (run > 0u) {
-    size_t probe = ta__utf8_unit_start(text, length, run - 1u);
-    if (ta_utf8_decode(text, length, probe, &cp) &&
-        cp.codepoint != TA_UTF8_ZWJ) {
+  if (run_start > 0u) {
+    size_t probe_offset = ta__utf8_unit_start(text, length, run_start - 1u);
+    if (ta_utf8_decode(text, length, probe_offset, &decoded) &&
+        decoded.codepoint != TA_UTF8_ZWJ) {
       has_previous = 1;
     }
   }
 
-  if (has_previous) { return (depth & 1u) == 0u; }
-  return (depth & 1u) != 0u;
+  if (has_previous) { return (zwj_count & 1u) == 0u; }
+  return (zwj_count & 1u) != 0u;
 }
 
 
 size_t ta_utf8_prev_grapheme(const char *text, size_t length, size_t offset) {
-  ta_Utf8Codepoint cp;
+  ta_Utf8Codepoint decoded;
 
   if (!text || length == 0u || offset == 0u) { return 0; }
   if (offset > length) { offset = length; }
   if (offset == 0u) { return 0; }
 
   for (;;) {
-    size_t unit;
+    size_t unit_start;
     if (offset == 0u) { return 0; }
 
-    unit = ta__utf8_unit_start(text, length, offset - 1u);
+    unit_start = ta__utf8_unit_start(text, length, offset - 1u);
 
-    if (!ta_utf8_decode(text, length, unit, &cp)) {
+    if (!ta_utf8_decode(text, length, unit_start, &decoded)) {
       /* An invalid byte is its own cluster unless a connector ZWJ owns it. */
-      if (unit > 0u) {
-        size_t zwj = ta__utf8_unit_start(text, length, unit - 1u);
-        ta_Utf8Codepoint zwj_cp;
-        if (ta_utf8_decode(text, length, zwj, &zwj_cp) &&
-            zwj_cp.codepoint == TA_UTF8_ZWJ &&
-            ta__utf8_zwj_is_connector(text, length, zwj)) {
-          offset = zwj;
+      if (unit_start > 0u) {
+        size_t zwj_offset = ta__utf8_unit_start(text, length, unit_start - 1u);
+        ta_Utf8Codepoint zwj_code_point;
+        if (ta_utf8_decode(text, length, zwj_offset, &zwj_code_point) &&
+            zwj_code_point.codepoint == TA_UTF8_ZWJ &&
+            ta__utf8_zwj_is_connector(text, length, zwj_offset)) {
+          offset = zwj_offset;
           continue;
         }
       }
-      return unit;
+      return unit_start;
     }
 
-    if (ta__utf8_is_extender(cp.codepoint)) {
-      size_t run = unit;
-      while (run > 0u) {
-        size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+    if (ta__utf8_is_extender(decoded.codepoint)) {
+      size_t run_start = unit_start;
+      while (run_start > 0u) {
+        size_t probe_offset =
+          ta__utf8_unit_start(text, length, run_start - 1u);
         ta_Utf8Codepoint previous;
-        if (!ta_utf8_decode(text, length, probe, &previous) ||
+        if (!ta_utf8_decode(text, length, probe_offset, &previous) ||
             !ta__utf8_is_extender(previous.codepoint)) {
           break;
         }
-        run = probe;
+        run_start = probe_offset;
       }
-      if (run == 0u) { return 0; }
+      if (run_start == 0u) { return 0; }
       {
-        size_t previous_start = ta__utf8_unit_start(text, length, run - 1u);
+        size_t previous_start =
+          ta__utf8_unit_start(text, length, run_start - 1u);
         ta_Utf8Codepoint previous;
         if (!ta_utf8_decode(text, length, previous_start, &previous)) {
-          return run;
+          return run_start;
         }
         if (previous.codepoint == TA_UTF8_ZWJ) {
           if (ta__utf8_zwj_is_connector(text, length, previous_start)) {
             offset = previous_start;
             continue;
           }
-          return run;
+          return run_start;
         }
-        /* The extenders belong to the element ending at `run`. */
+        /* The extenders belong to the element ending at `run_start`. */
         offset = previous_start + previous.size;
         continue;
       }
     }
 
-    if (cp.codepoint == TA_UTF8_ZWJ) {
-      size_t run = unit;
-      while (run > 0u) {
-        size_t probe = ta__utf8_unit_start(text, length, run - 1u);
+    if (decoded.codepoint == TA_UTF8_ZWJ) {
+      size_t run_start = unit_start;
+      while (run_start > 0u) {
+        size_t probe_offset =
+          ta__utf8_unit_start(text, length, run_start - 1u);
         ta_Utf8Codepoint previous;
-        if (!ta_utf8_decode(text, length, probe, &previous) ||
+        if (!ta_utf8_decode(text, length, probe_offset, &previous) ||
             previous.codepoint != TA_UTF8_ZWJ) {
           break;
         }
-        run = probe;
+        run_start = probe_offset;
       }
-      if (run == 0u) { return 0; }
+      if (run_start == 0u) { return 0; }
       {
-        size_t previous_start = ta__utf8_unit_start(text, length, run - 1u);
+        size_t previous_start =
+          ta__utf8_unit_start(text, length, run_start - 1u);
         ta_Utf8Codepoint previous;
         if (ta_utf8_decode(text, length, previous_start, &previous)) {
-          offset = run;
+          offset = run_start;
           continue;
         }
-        return run;
+        return run_start;
       }
     }
 
     {
-      size_t base = unit;
-      if (ta__utf8_is_regional_indicator(cp.codepoint)) {
-        size_t run_start = unit;
-        uint32_t before = 0;
+      size_t cluster_start = unit_start;
+      if (ta__utf8_is_regional_indicator(decoded.codepoint)) {
+        size_t run_start = unit_start;
+        uint32_t regional_count = 0;
         for (;;) {
-          size_t probe;
+          size_t probe_offset;
           ta_Utf8Codepoint previous;
           if (run_start == 0u) { break; }
-          probe = ta__utf8_unit_start(text, length, run_start - 1u);
-          if (!ta_utf8_decode(text, length, probe, &previous) ||
+          probe_offset = ta__utf8_unit_start(text, length, run_start - 1u);
+          if (!ta_utf8_decode(text, length, probe_offset, &previous) ||
               !ta__utf8_is_regional_indicator(previous.codepoint)) {
             break;
           }
-          before++;
-          run_start = probe;
+          regional_count++;
+          run_start = probe_offset;
         }
-        if ((before & 1u) != 0u) {
-          base = ta__utf8_unit_start(text, length, unit - 1u);
+        if ((regional_count & 1u) != 0u) {
+          cluster_start =
+            ta__utf8_unit_start(text, length, unit_start - 1u);
         }
       }
 
-      if (base > 0u) {
-        size_t zwj = ta__utf8_unit_start(text, length, base - 1u);
-        ta_Utf8Codepoint zwj_cp;
-        if (ta_utf8_decode(text, length, zwj, &zwj_cp) &&
-            zwj_cp.codepoint == TA_UTF8_ZWJ &&
-            ta__utf8_zwj_is_connector(text, length, zwj)) {
-          offset = zwj;
+      if (cluster_start > 0u) {
+        size_t zwj_offset =
+          ta__utf8_unit_start(text, length, cluster_start - 1u);
+        ta_Utf8Codepoint zwj_code_point;
+        if (ta_utf8_decode(text, length, zwj_offset, &zwj_code_point) &&
+            zwj_code_point.codepoint == TA_UTF8_ZWJ &&
+            ta__utf8_zwj_is_connector(text, length, zwj_offset)) {
+          offset = zwj_offset;
           continue;
         }
       }
-      return base;
+      return cluster_start;
     }
   }
 }
@@ -445,12 +451,12 @@ size_t ta_utf8_prev_grapheme(const char *text, size_t length, size_t offset) {
 uint32_t ta_utf8_count(const char *text, size_t length) {
   size_t offset = 0;
   uint32_t count = 0;
-  ta_Utf8Codepoint cp;
+  ta_Utf8Codepoint decoded;
 
   if (!text) { return 0; }
   while (offset < length) {
-    if (ta_utf8_decode(text, length, offset, &cp)) {
-      offset += cp.size;
+    if (ta_utf8_decode(text, length, offset, &decoded)) {
+      offset += decoded.size;
     } else {
       offset += 1u;
     }
@@ -479,30 +485,30 @@ int ta_utf8_is_whitespace(uint32_t codepoint) {
 }
 
 
-uint32_t ta_utf8_encode(uint32_t codepoint, char out[4]) {
-  if (!out) { return 0; }
+uint32_t ta_utf8_encode(uint32_t codepoint, char output[4]) {
+  if (!output) { return 0; }
 
   if (codepoint <= 0x7Fu) {
-    out[0] = (char) codepoint;
+    output[0] = (char) codepoint;
     return 1;
   }
   if (codepoint <= 0x7FFu) {
-    out[0] = (char) (0xC0u | (codepoint >> 6));
-    out[1] = (char) (0x80u | (codepoint & 0x3Fu));
+    output[0] = (char) (0xC0u | (codepoint >> 6));
+    output[1] = (char) (0x80u | (codepoint & 0x3Fu));
     return 2;
   }
   if (codepoint >= 0xD800u && codepoint <= 0xDFFFu) { return 0; }
   if (codepoint <= 0xFFFFu) {
-    out[0] = (char) (0xE0u | (codepoint >> 12));
-    out[1] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
-    out[2] = (char) (0x80u | (codepoint & 0x3Fu));
+    output[0] = (char) (0xE0u | (codepoint >> 12));
+    output[1] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
+    output[2] = (char) (0x80u | (codepoint & 0x3Fu));
     return 3;
   }
   if (codepoint <= 0x10FFFFu) {
-    out[0] = (char) (0xF0u | (codepoint >> 18));
-    out[1] = (char) (0x80u | ((codepoint >> 12) & 0x3Fu));
-    out[2] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
-    out[3] = (char) (0x80u | (codepoint & 0x3Fu));
+    output[0] = (char) (0xF0u | (codepoint >> 18));
+    output[1] = (char) (0x80u | ((codepoint >> 12) & 0x3Fu));
+    output[2] = (char) (0x80u | ((codepoint >> 6) & 0x3Fu));
+    output[3] = (char) (0x80u | (codepoint & 0x3Fu));
     return 4;
   }
   return 0;
