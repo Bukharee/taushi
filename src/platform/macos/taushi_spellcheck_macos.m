@@ -11,8 +11,9 @@
 
 /*
 ** UTF-8 byte length of a UTF-16 range. NSSpellChecker reports UTF-16 ranges;
-** taushi ranges are UTF-8 byte offsets. Computing the width by hand keeps the
-** bridge allocation-free apart from the NSString itself.
+** taushi ranges are UTF-8 byte offsets. Computing the width by hand avoids
+** copying text into Foundation storage; the checker's own transient work stays
+** inside the platform boundary.
 */
 static uint32_t utf8_bytes_for_utf16_range(NSString *string,
   NSUInteger location, NSUInteger length)
@@ -77,7 +78,9 @@ static int macos_check_text(void *user, const char *text, int length,
       if (misspelling.length == 0 ||
           misspelling.location < search_location) {
         next_location = misspelling.location + 1;
-        if (next_location <= search_location) { next_location = search_location + 1; }
+        if (next_location <= search_location) {
+          next_location = search_location + 1;
+        }
         search_location = next_location;
         continue;
       }
@@ -91,7 +94,9 @@ static int macos_check_text(void *user, const char *text, int length,
         range_count++;
       }
       next_location = NSMaxRange(misspelling);
-      if (next_location <= search_location) { next_location = search_location + 1; }
+      if (next_location <= search_location) {
+        next_location = search_location + 1;
+      }
       search_location = next_location;
     }
   }
