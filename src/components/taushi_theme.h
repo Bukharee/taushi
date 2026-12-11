@@ -22,6 +22,9 @@ typedef struct {
   ta_Color surface_raised;
   ta_Color surface_hover;
   ta_Color surface_pressed;
+  /* Properties-panel tab pills. */
+  ta_Color tab_active;
+  ta_Color tab_hover;
   ta_Color text;
   ta_Color text_muted;
   ta_Color text_faint;

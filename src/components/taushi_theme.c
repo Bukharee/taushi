@@ -166,6 +166,8 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->surface_raised = rgba(38, 38, 42, 255);
   t->surface_hover = white_alpha(16);
   t->surface_pressed = white_alpha(28);
+  t->tab_active = rgba(43, 43, 46, 255);
+  t->tab_hover = rgba(34, 34, 36, 255);
   t->text = rgba(244, 244, 246, 255);
   t->text_muted = rgba(166, 166, 172, 255);
   t->text_faint = rgba(116, 116, 122, 255);
@@ -211,6 +213,8 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->surface_raised = rgba(38, 38, 38, 255);
   t->surface_hover = white_alpha(13);
   t->surface_pressed = white_alpha(28);
+  t->tab_active = rgba(42, 42, 42, 255);
+  t->tab_hover = rgba(32, 32, 32, 255);
   t->text = rgba(250, 250, 250, 255);
   t->text_muted = rgba(161, 161, 161, 255);
   t->text_faint = rgba(115, 115, 115, 255);
