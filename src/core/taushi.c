@@ -896,143 +896,145 @@ ta_Rect ta_layout_next(ta_Context *context) {
 **============================================================================*/
 
 static int in_hover_root(ta_Context *context) {
-  int i = context->container_stack.idx;
-  while (i--) {
-    if (context->container_stack.items[i] == context->hover_root) { return 1; }
+  int stack_index = context->container_stack.idx;
+  while (stack_index--) {
+    if (context->container_stack.items[stack_index] == context->hover_root) {
+      return 1;
+    }
     /* stop searching when the current root container is reached; panels are
     ** part of the root's command stream, not separate roots */
-    if (context->container_stack.items[i]->is_root) { break; }
+    if (context->container_stack.items[stack_index]->is_root) { break; }
   }
   return 0;
 }
 
 
-void ta_draw_control_frame(ta_Context *ctx, ta_Id id, ta_Rect rect,
-  int colorid, int opt)
+void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect,
+  int color_index, int options)
 {
-  if (opt & TA_OPT_NOFRAME) { return; }
-  colorid += (ctx->focus == id) ? 2 : (ctx->hover == id) ? 1 : 0;
-  ctx->draw_frame(ctx, rect, colorid);
+  if (options & TA_OPT_NOFRAME) { return; }
+  color_index += (context->focus == id) ? 2 : (context->hover == id) ? 1 : 0;
+  context->draw_frame(context, rect, color_index);
 }
 
 
-void ta_draw_control_text(ta_Context *ctx, const char *str, ta_Rect rect,
-  int colorid, int opt)
+void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect,
+  int color_index, int options)
 {
-  ta_Vec2 pos;
-  ta_Font font = ctx->style->font;
-  int tw = ctx->text_width(font, str, -1);
-  ta_push_clip_rect(ctx, rect);
-  pos.y = rect.y + (rect.h - ctx->text_height(font)) / 2;
-  if (opt & TA_OPT_ALIGNCENTER) {
-    pos.x = rect.x + (rect.w - tw) / 2;
-  } else if (opt & TA_OPT_ALIGNRIGHT) {
-    pos.x = rect.x + rect.w - tw - ctx->style->padding;
+  ta_Vec2 position;
+  ta_Font font = context->style->font;
+  int label_width = context->text_width(font, string, -1);
+  ta_push_clip_rect(context, rect);
+  position.y = rect.y + (rect.h - context->text_height(font)) / 2;
+  if (options & TA_OPT_ALIGNCENTER) {
+    position.x = rect.x + (rect.w - label_width) / 2;
+  } else if (options & TA_OPT_ALIGNRIGHT) {
+    position.x = rect.x + rect.w - label_width - context->style->padding;
   } else {
-    pos.x = rect.x + ctx->style->padding;
+    position.x = rect.x + context->style->padding;
   }
-  ta_draw_text(ctx, font, str, -1, pos, ctx->style->colors[colorid]);
-  ta_pop_clip_rect(ctx);
+  ta_draw_text(context, font, string, -1, position, context->style->colors[color_index]);
+  ta_pop_clip_rect(context);
 }
 
 
-int ta_mouse_over(ta_Context *ctx, ta_Rect rect) {
-  return rect_overlaps_vec2(rect, ctx->mouse_pos) &&
-    rect_overlaps_vec2(ta_get_clip_rect(ctx), ctx->mouse_pos) &&
-    in_hover_root(ctx);
+int ta_mouse_over(ta_Context *context, ta_Rect rect) {
+  return rect_overlaps_vec2(rect, context->mouse_pos) &&
+    rect_overlaps_vec2(ta_get_clip_rect(context), context->mouse_pos) &&
+    in_hover_root(context);
 }
 
 
-void ta_update_control(ta_Context *ctx, ta_Id id, ta_Rect rect, int opt) {
-  int mouseover = ta_mouse_over(ctx, rect);
+void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options) {
+  int mouse_over = ta_mouse_over(context, rect);
 
-  if (ctx->focus == id) { ctx->updated_focus = 1; }
-  if (opt & TA_OPT_NOINTERACT) { return; }
-  if (mouseover && !ctx->mouse_down) { ctx->hover = id; }
+  if (context->focus == id) { context->updated_focus = 1; }
+  if (options & TA_OPT_NOINTERACT) { return; }
+  if (mouse_over && !context->mouse_down) { context->hover = id; }
 
-  if (ctx->focus == id) {
-    if (ctx->mouse_pressed && !mouseover) { ta_set_focus(ctx, 0); }
-    if (!ctx->mouse_down && ~opt & TA_OPT_HOLDFOCUS) { ta_set_focus(ctx, 0); }
+  if (context->focus == id) {
+    if (context->mouse_pressed && !mouse_over) { ta_set_focus(context, 0); }
+    if (!context->mouse_down && ~options & TA_OPT_HOLDFOCUS) { ta_set_focus(context, 0); }
   }
 
-  if (ctx->hover == id) {
-    if (ctx->mouse_pressed) {
-      ta_set_focus(ctx, id);
-    } else if (!mouseover) {
-      ctx->hover = 0;
+  if (context->hover == id) {
+    if (context->mouse_pressed) {
+      ta_set_focus(context, id);
+    } else if (!mouse_over) {
+      context->hover = 0;
     }
   }
 }
 
 
-void ta_text(ta_Context *ctx, const char *text) {
-  const char *start, *end, *p = text;
+void ta_text(ta_Context *context, const char *text) {
+  const char *start, *end, *scan = text;
   int width = -1;
-  ta_Font font = ctx->style->font;
-  ta_Color color = ctx->style->colors[TA_COLOR_TEXT];
-  ta_layout_begin_column(ctx);
-  ta_layout_row(ctx, 1, &width, ctx->text_height(font));
+  ta_Font font = context->style->font;
+  ta_Color color = context->style->colors[TA_COLOR_TEXT];
+  ta_layout_begin_column(context);
+  ta_layout_row(context, 1, &width, context->text_height(font));
   do {
-    ta_Rect r = ta_layout_next(ctx);
-    int w = 0;
-    start = end = p;
+    ta_Rect rect = ta_layout_next(context);
+    int line_width = 0;
+    start = end = scan;
     do {
-      const char* word = p;
-      while (*p && *p != ' ' && *p != '\n') { p++; }
-      w += ctx->text_width(font, word, p - word);
-      if (w > r.w && end != start) { break; }
-      w += ctx->text_width(font, p, 1);
-      end = p++;
+      const char* word = scan;
+      while (*scan && *scan != ' ' && *scan != '\n') { scan++; }
+      line_width += context->text_width(font, word, scan - word);
+      if (line_width > rect.w && end != start) { break; }
+      line_width += context->text_width(font, scan, 1);
+      end = scan++;
     } while (*end && *end != '\n');
-    ta_draw_text(ctx, font, start, end - start, ta_vec2(r.x, r.y), color);
-    p = end + 1;
+    ta_draw_text(context, font, start, end - start, ta_vec2(rect.x, rect.y), color);
+    scan = end + 1;
   } while (*end);
-  ta_layout_end_column(ctx);
+  ta_layout_end_column(context);
 }
 
 
-void ta_label(ta_Context *ctx, const char *text) {
-  ta_draw_control_text(ctx, text, ta_layout_next(ctx), TA_COLOR_TEXT, 0);
+void ta_label(ta_Context *context, const char *text) {
+  ta_draw_control_text(context, text, ta_layout_next(context), TA_COLOR_TEXT, 0);
 }
 
 
-int ta_button_ex(ta_Context *ctx, const char *label, int icon, int opt) {
-  int res = 0;
-  ta_Id id = label ? ta_get_id(ctx, label, strlen(label))
-                   : ta_get_id(ctx, &icon, sizeof(icon));
-  ta_Rect r = ta_layout_next(ctx);
-  ta_update_control(ctx, id, r, opt);
+int ta_button_ex(ta_Context *context, const char *label, int icon, int options) {
+  int result = 0;
+  ta_Id id = label ? ta_get_id(context, label, strlen(label))
+                   : ta_get_id(context, &icon, sizeof(icon));
+  ta_Rect rect = ta_layout_next(context);
+  ta_update_control(context, id, rect, options);
   /* handle click */
-  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id) {
-    res |= TA_RES_SUBMIT;
+  if (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id) {
+    result |= TA_RES_SUBMIT;
   }
   /* draw */
-  ta_draw_control_frame(ctx, id, r, TA_COLOR_BUTTON, opt);
-  if (label) { ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, opt); }
-  if (icon) { ta_draw_icon(ctx, icon, r, ctx->style->colors[TA_COLOR_TEXT]); }
-  return res;
+  ta_draw_control_frame(context, id, rect, TA_COLOR_BUTTON, options);
+  if (label) { ta_draw_control_text(context, label, rect, TA_COLOR_TEXT, options); }
+  if (icon) { ta_draw_icon(context, icon, rect, context->style->colors[TA_COLOR_TEXT]); }
+  return result;
 }
 
 
-int ta_checkbox(ta_Context *ctx, const char *label, int *state) {
-  int res = 0;
-  ta_Id id = ta_get_id(ctx, &state, sizeof(state));
-  ta_Rect r = ta_layout_next(ctx);
-  ta_Rect box = ta_rect(r.x, r.y, r.h, r.h);
-  ta_update_control(ctx, id, r, 0);
+int ta_checkbox(ta_Context *context, const char *label, int *state) {
+  int result = 0;
+  ta_Id id = ta_get_id(context, &state, sizeof(state));
+  ta_Rect rect = ta_layout_next(context);
+  ta_Rect box = ta_rect(rect.x, rect.y, rect.h, rect.h);
+  ta_update_control(context, id, rect, 0);
   /* handle click */
-  if (ctx->mouse_pressed == TA_MOUSE_LEFT && ctx->focus == id) {
-    res |= TA_RES_CHANGE;
+  if (context->mouse_pressed == TA_MOUSE_LEFT && context->focus == id) {
+    result |= TA_RES_CHANGE;
     *state = !*state;
   }
   /* draw */
-  ta_draw_control_frame(ctx, id, box, TA_COLOR_BASE, 0);
+  ta_draw_control_frame(context, id, box, TA_COLOR_BASE, 0);
   if (*state) {
-    ta_draw_icon(ctx, TA_ICON_CHECK, box, ctx->style->colors[TA_COLOR_TEXT]);
+    ta_draw_icon(context, TA_ICON_CHECK, box, context->style->colors[TA_COLOR_TEXT]);
   }
-  r = ta_rect(r.x + box.w, r.y, r.w - box.w, r.h);
-  ta_draw_control_text(ctx, label, r, TA_COLOR_TEXT, 0);
-  return res;
+  rect = ta_rect(rect.x + box.w, rect.y, rect.w - box.w, rect.h);
+  ta_draw_control_text(context, label, rect, TA_COLOR_TEXT, 0);
+  return result;
 }
 
 
