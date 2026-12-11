@@ -43,18 +43,6 @@ CFLAGS=(-I"$DIR/src/core" -I"$DIR/src/painter" -I"$DIR/src/backend/cpu" -I"$DIR/
   -o "$OUT/gpu_test"
 "$OUT/gpu_test"
 
-if [ "`uname`" = "Darwin" ]; then
-  "$CC" -fobjc-arc -fmodules -O1 -g -Wall -Wextra -Werror \
-    -I"$DIR/src/core" -I"$DIR/src/painter" -I"$DIR/src/backend/cpu" \
-    -I"$DIR/demo" -I"$DIR/demo/macos" \
-    "$DIR/test/macos_text_test.m" "$DIR/demo/macos/coretext_text.m" \
-    "$DIR/src/core/taushi.c" "$DIR/src/core/taushi_memory.c" \
-    "$DIR/src/core/taushi_cache.c" "$DIR/src/backend/cpu/taushi_cpu.c" \
-    -framework Cocoa -framework CoreText -framework CoreGraphics \
-    -o "$OUT/macos_text_test"
-  "$OUT/macos_text_test"
-fi
-
 "$CC" "${CFLAGS[@]}" "$DIR/test/utf8_test.c" \
   "$DIR/src/text/taushi_utf8.c" \
   -o "$OUT/utf8_test"

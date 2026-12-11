@@ -51,7 +51,7 @@ static void test_window(ta_Context *ctx) {
 
     /* labels + buttons */
     if (ta_header_ex(ctx, "Test Buttons", TA_OPT_EXPANDED)) {
-      ta_layout_row(ctx, 3, (int[]) { 86, -110, -1 }, 0);
+      ta_layout_row(ctx, 3, (int[]) { 100, -105, -1 }, 0);
       ta_label(ctx, "Test buttons 1:");
       if (ta_button(ctx, "Button 1")) { write_log("Pressed button 1"); }
       if (ta_button(ctx, "Button 2")) { write_log("Pressed button 2"); }

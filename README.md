@@ -76,10 +76,12 @@ The CPU reference demo and the Metal demo both settle to
 - `ta_MetalConfig` sizes the Metal frame rings; backend textures use fixed slot
   tables with generation-encoded handles. Taushi-owned allocations are counted,
   and `ta_PaintStats.frame_allocs` is exposed for the zero-allocation frame rule.
-- Platform text service: text and icons are emitted as glyph runs referencing an
-  atlas, not as strings. The macOS demo rasterizes an anti-aliased Core Text
-  system-font atlas at the backing scale and samples it linearly; icons keep
-  nearest sampling.
+- Portable text stack: UTF-8 decoding, fixed-budget font faces, a shaped-run
+  and layout cache, glyph-atlas pages, and a `ta_TextUi` bridge that emits glyph
+  runs into the existing display list. Optional Core Text (macOS) and
+  HarfBuzz + FreeType (deterministic/composition) backends share the same
+  interfaces. The macOS demo uses the Core Text backend at the backing scale;
+  icons keep nearest sampling.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
   2D dirty-rectangle merging, explicit invalidation and resize support.
 - CPU reference backend implementing the same `ta_Backend` contract as the
@@ -93,6 +95,9 @@ The CPU reference demo and the Metal demo both settle to
   CAMetalLayer presentation.
 - Minimal AppKit host: native window/menu, CAMetalLayer view, mouse/keyboard
   input and a display-paced render timer.
+- Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,
+  glyph atlas packing, Core Text and HarfBuzz backend tests, and a full
+  text-to-pixels UI test through the CPU backend.
 - Pixel-equivalence test: cached and full rendering are compared across a
   scripted interaction sequence.
 - Differential fuzz test: 300 randomized frames by default, comparing cached
@@ -106,9 +111,9 @@ The CPU reference demo and the Metal demo both settle to
    per-tile command lists, then indirect paint dispatch.
 2. **Composition features.** Shape groups, alpha barriers, front-to-back
    early-out and richer resource revisions.
-3. **Production AppKit host.** IME through `NSTextInputClient`, Core Text
-   shaping, accessibility, full keyboard handling, display-link pacing,
-   resizing/Retina and native panels.
+3. **Production AppKit host.** IME through `NSTextInputClient`, richer text
+   shaping/fallback, accessibility, full keyboard handling, display-link
+   pacing, resizing/Retina and native panels.
 4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
    effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
 5. **Windows backend.** D3D12 painter behind the same backend ABI.

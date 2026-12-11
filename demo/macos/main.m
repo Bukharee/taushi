@@ -1,19 +1,31 @@
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
 #include "taushi.h"
+#include "taushi_glyph_cache.h"
 #include "taushi_metal.h"
-#include "coretext_text.h"
+#include "taushi_text.h"
+#include "taushi_text_coretext.h"
+#include "taushi_text_ui.h"
+#include "atlas.inl"
 #include "ui.h"
 
 #define WIDTH  800
 #define HEIGHT 600
 
 static unsigned char context_memory[4 * 1024 * 1024];
+static unsigned char text_memory[16 * 1024 * 1024];
 static ta_MemoryArena context_arena;
+static ta_MemoryArena text_arena;
 static ta_Context *ctx;
 static ta_MetalBackend *metal;
 static ta_Backend *backend;
-static CoreTextText *text;
+static ta_TextBackend *text_backend;
+static ta_TextEngine *text_engine;
+static ta_GlyphCache *text_glyphs;
+static ta_TextUi *text_ui;
+static ta_FontFaceId text_face;
+static ta_TextureId icon_texture;
+static ta_TextService text_service;
 static float text_scale;
 static NSTimer *timer;
 static int view_width = WIDTH;
@@ -25,12 +37,41 @@ static double scroll_accum;
 
 static int text_width(ta_Font font, const char *str, int len) {
   (void) font;
-  return coretext_text_width(text, str, len);
+  return text_ui ? ta_text_ui_width(text_ui, str, len) : 0;
 }
 
 static int text_height(ta_Font font) {
   (void) font;
-  return coretext_text_height(text);
+  return text_ui ? ta_text_ui_height(text_ui) : 0;
+}
+
+static int demo_draw_text(void *user, ta_Context *context, ta_Font font,
+  const char *str, int len, ta_Vec2 pos, ta_Color color, ta_Rect bounds)
+{
+  ta_TextService *service = ta_text_ui_service(text_ui);
+  (void) user;
+  if (!service || !service->draw_text) { return 0; }
+  return service->draw_text(service->user, context, font, str, len, pos,
+    color, bounds);
+}
+
+static int demo_draw_icon(void *user, ta_Context *context, int id,
+  ta_Rect rect, ta_Color color)
+{
+  ta_Glyph glyph;
+  ta_Rect src = atlas[id];
+  (void) user;
+  glyph.x = (float) (rect.x + (rect.w - src.w) / 2);
+  glyph.y = (float) (rect.y + (rect.h - src.h) / 2);
+  glyph.w = (float) src.w;
+  glyph.h = (float) src.h;
+  glyph.u0 = (float) src.x / ATLAS_WIDTH;
+  glyph.v0 = (float) src.y / ATLAS_HEIGHT;
+  glyph.u1 = (float) (src.x + src.w) / ATLAS_WIDTH;
+  glyph.v1 = (float) (src.y + src.h) / ATLAS_HEIGHT;
+  ta_push_glyphs(context, rect, icon_texture, color, &glyph, 1);
+  ta_texture_used(context, icon_texture, 1);
+  return 1;
 }
 
 static float view_scale(NSView *view) {
@@ -38,20 +79,84 @@ static float view_scale(NSView *view) {
   return scale < 1.0 ? 1.0f : (float) scale;
 }
 
-/* Rebuild the anti-aliased atlas when the backing scale changes. The new
-** textures are created before the old ones are released. */
-static int create_text_service(void) {
-  CoreTextText *next;
+static int create_text_ui(void) {
+  ta_TextUiConfig config;
   float scale;
-  if (!backend || !g_view) { return 0; }
+  if (!backend || !g_view || !text_engine || !text_glyphs ||
+      text_face == TA_FONT_FACE_NONE) {
+    return 0;
+  }
   scale = view_scale(g_view);
-  next = coretext_text_create(backend, scale, 13.0f);
-  if (!next) { return 0; }
-  coretext_text_destroy(text);
-  text = next;
+  if (text_ui) {
+    ta_text_ui_destroy(text_ui);
+    text_ui = NULL;
+  }
+  memset(&config, 0, sizeof(config));
+  config.backend = backend;
+  config.engine = text_engine;
+  config.glyphs = text_glyphs;
+  config.face = text_face;
+  config.size = 13.0f;
+  config.scale = scale;
+  config.page_capacity = 4;
+  text_ui = ta_text_ui_create(&text_arena, &config);
+  if (!text_ui) { return 0; }
+  if (!ta_text_ui_prewarm_ascii(text_ui)) { return 0; }
   text_scale = scale;
-  if (ctx) { ctx->text = coretext_text_service(text); }
+  text_service.user = NULL;
+  text_service.draw_text = demo_draw_text;
+  text_service.draw_icon = demo_draw_icon;
+  if (ctx) { ctx->text = &text_service; }
   return 1;
+}
+
+static int create_text_stack(void) {
+  ta_TextEngineConfig engine_config;
+  ta_GlyphCacheConfig glyph_config;
+  ta_FontDesc font_desc;
+  ta_TextureDesc icon_desc;
+
+  if (!ta_arena_init(&text_arena, text_memory, sizeof(text_memory))) {
+    return 0;
+  }
+  text_backend = ta_text_coretext_backend_create(&text_arena);
+  if (!text_backend) { return 0; }
+
+  engine_config.layout_capacity = 512;
+  engine_config.glyphs_per_layout = 256;
+  engine_config.lines_per_layout = 32;
+  engine_config.styles_per_layout = 4;
+  engine_config.text_bytes_per_layout = 1024;
+  engine_config.face_capacity = 4;
+  text_engine = ta_text_engine_create(&text_arena, text_backend,
+    &engine_config);
+  if (!text_engine) { return 0; }
+
+  memset(&font_desc, 0, sizeof(font_desc));
+  font_desc.flags = TA_FONT_FLAG_SYSTEM_UI;
+  font_desc.weight = TA_FONT_WEIGHT_NORMAL;
+  font_desc.width = TA_FONT_WIDTH_NORMAL;
+  text_face = ta_text_face_create(text_engine, &font_desc);
+  if (text_face == TA_FONT_FACE_NONE) { return 0; }
+
+  glyph_config.glyph_capacity = 512;
+  glyph_config.page_capacity = 4;
+  glyph_config.page_width = 512;
+  glyph_config.page_height = 512;
+  glyph_config.scratch_pixels = 256 * 256;
+  text_glyphs = ta_glyph_cache_create(&text_arena, text_engine,
+    &glyph_config);
+  if (!text_glyphs) { return 0; }
+
+  memset(&icon_desc, 0, sizeof(icon_desc));
+  icon_desc.width = ATLAS_WIDTH;
+  icon_desc.height = ATLAS_HEIGHT;
+  icon_desc.format = TA_TEXTURE_R8;
+  icon_desc.native = (void*) atlas_texture;
+  if (!backend->vt->create_texture(backend, &icon_desc, &icon_texture)) {
+    return 0;
+  }
+  return create_text_ui();
 }
 
 
@@ -70,6 +175,7 @@ static void render_frame(void) {
       ta_metal_resize(metal, view_width, view_height);
     }
   }
+  if (text_ui) { ta_text_ui_begin_frame(text_ui); }
   process_frame(ctx, view_width, view_height);
   ta_get_frame(ctx, &frame);
   frame.time = [NSDate timeIntervalSinceReferenceDate];
@@ -95,7 +201,7 @@ static void render_frame(void) {
     ta_metal_resize(metal, view_width, view_height);
     needs_present = 1;
     if (ctx && view_scale(g_view) != text_scale) {
-      if (!create_text_service()) {
+      if (!create_text_ui()) {
         fprintf(stderr, "text atlas rebuild failed\n");
       }
     }
@@ -258,8 +364,8 @@ static void render_frame(void) {
     return;
   }
   backend = ta_metal_backend(metal);
-  if (!create_text_service()) {
-    fprintf(stderr, "text atlas creation failed\n");
+  if (!create_text_stack()) {
+    fprintf(stderr, "text stack creation failed\n");
     [NSApp terminate:nil];
     return;
   }
@@ -284,8 +390,22 @@ static void render_frame(void) {
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void) notification;
   [timer invalidate];
-  coretext_text_destroy(text);
-  text = NULL;
+  if (text_ui) {
+    ta_text_ui_destroy(text_ui);
+    text_ui = NULL;
+  }
+  if (text_engine) {
+    ta_text_engine_destroy(text_engine);
+    text_engine = NULL;
+  }
+  if (text_backend) {
+    ta_text_coretext_backend_destroy(text_backend);
+    text_backend = NULL;
+  }
+  if (icon_texture && backend && backend->vt) {
+    backend->vt->destroy_texture(backend, icon_texture);
+    icon_texture = 0;
+  }
   ta_metal_destroy(metal);
   metal = NULL;
   backend = NULL;

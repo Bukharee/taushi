@@ -7,12 +7,17 @@ cd "$ROOT"
 clang -fobjc-arc -fmodules -O2 -g \
   -Wall -Wextra -Werror \
   -I"$ROOT/src/core" -I"$ROOT/src/painter" \
-  -I"$ROOT/src/backend/metal" -I"$ROOT/demo" \
+  -I"$ROOT/src/backend/metal" -I"$ROOT/src/text" \
+  -I"$ROOT/src/text/coretext" -I"$ROOT/demo" \
   "$ROOT/demo/macos/main.m" \
-  "$ROOT/demo/macos/coretext_text.m" \
   "$ROOT/src/core/taushi.c" \
   "$ROOT/src/core/taushi_memory.c" \
   "$ROOT/src/core/taushi_cache.c" \
+  "$ROOT/src/text/taushi_text.c" \
+  "$ROOT/src/text/taushi_utf8.c" \
+  "$ROOT/src/text/taushi_glyph_cache.c" \
+  "$ROOT/src/text/taushi_text_ui.c" \
+  "$ROOT/src/text/coretext/taushi_text_coretext.m" \
   "$ROOT/src/backend/metal/taushi_metal.m" \
   -framework Cocoa -framework Metal -framework QuartzCore \
   -framework CoreText -framework CoreGraphics \
