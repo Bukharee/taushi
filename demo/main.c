@@ -155,11 +155,7 @@ int main(int argc, char **argv) {
     frame.flags = TA_FRAME_ALLOW_SKIP;
     painted = backend->vt->submit(backend, &frame, &stats);
 
-    if (painted) {
-      upload();
-      present();
-      needs_repaint = 0;
-    } else if (needs_repaint) {
+    if (painted || needs_repaint) {
       upload();
       present();
       needs_repaint = 0;
