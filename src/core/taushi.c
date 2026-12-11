@@ -1677,7 +1677,7 @@ void ta_end_treenode(ta_Context *context) {
 
 
 static void scrollbars(ta_Context *context, ta_Container *container, ta_Rect *body) {
-  int scrollbar_size = context->style->scrollbar_size;
+  int bar_size = context->style->scrollbar_size;
   ta_Vec2 content_size = container->content_size;
   content_size.x += context->style->padding * 2;
   content_size.y += context->style->padding * 2;
@@ -1685,8 +1685,8 @@ static void scrollbars(ta_Context *context, ta_Container *container, ta_Rect *bo
   /* resize body to make room for scrollbars. use the current body rather than
   ** `container->body` (which is from the previous frame and not yet initialised on
   ** the first frame) so layout is stable from the very first frame */
-  if (content_size.y > body->h) { body->w -= scrollbar_size; }
-  if (content_size.x > body->w) { body->h -= scrollbar_size; }
+  if (content_size.y > body->h) { body->w -= bar_size; }
+  if (content_size.x > body->w) { body->h -= bar_size; }
   /* to create a horizontal or vertical scrollbar almost-identical code is
   ** used; only the references to `x|y` `w|h` need to be switched */
   scrollbar(context, container, body, content_size, x, y, w, h);
@@ -1696,169 +1696,183 @@ static void scrollbars(ta_Context *context, ta_Container *container, ta_Rect *bo
 
 
 static void push_container_body(
-  ta_Context *ctx, ta_Container *cnt, ta_Rect body, int opt
+  ta_Context *context, ta_Container *container, ta_Rect body, int options
 ) {
-  if (~opt & TA_OPT_NOSCROLL) { scrollbars(ctx, cnt, &body); }
-  push_layout(ctx, expand_rect(body, -ctx->style->padding), cnt->scroll);
-  cnt->body = body;
+  if (~options & TA_OPT_NOSCROLL) {
+    scrollbars(context, container, &body);
+  }
+  push_layout(context, expand_rect(body, -context->style->padding),
+    container->scroll);
+  container->body = body;
 }
 
 
-static void begin_root_container(ta_Context *ctx, ta_Container *cnt) {
-  push(ctx->container_stack, cnt);
+static void begin_root_container(ta_Context *context, ta_Container *container) {
+  push(context->container_stack, container);
   /* push container to roots list and make it the current command list */
-  push(ctx->root_list, cnt);
-  push(ctx->root_stack, ctx->root);
-  ctx->root = cnt;
-  cnt->head = cnt->tail = -1;
-  cnt->is_root = 1;
+  push(context->root_list, container);
+  push(context->root_stack, context->root);
+  context->root = container;
+  container->head = container->tail = -1;
+  container->is_root = 1;
   /* set as hover root if the mouse is overlapping this container and it has a
   ** higher zindex than the current hover root */
-  if (rect_overlaps_vec2(cnt->rect, ctx->mouse_pos) &&
-      (!ctx->next_hover_root || cnt->zindex > ctx->next_hover_root->zindex)
+  if (rect_overlaps_vec2(container->rect, context->mouse_pos) &&
+      (!context->next_hover_root ||
+       container->zindex > context->next_hover_root->zindex)
   ) {
-    ctx->next_hover_root = cnt;
+    context->next_hover_root = container;
   }
   /* clipping is reset here in case a root-container is made within
   ** another root-containers's begin/end block; this prevents the inner
   ** root-container being clipped to the outer */
-  push(ctx->clip_stack, unclipped_rect);
+  push(context->clip_stack, unclipped_rect);
 }
 
 
-static void end_root_container(ta_Context *ctx) {
+static void end_root_container(ta_Context *context) {
   /* restore the enclosing root's command list */
-  ctx->root = ctx->root_stack.items[ctx->root_stack.idx - 1];
-  pop(ctx->root_stack);
+  context->root = context->root_stack.items[context->root_stack.idx - 1];
+  pop(context->root_stack);
   /* pop base clip rect and container */
-  ta_pop_clip_rect(ctx);
-  pop_container(ctx);
+  ta_pop_clip_rect(context);
+  pop_container(context);
 }
 
 
-int ta_begin_window_ex(ta_Context *ctx, const char *title, ta_Rect rect, int opt) {
+int ta_begin_window_ex(ta_Context *context, const char *title, ta_Rect rect,
+  int options)
+{
   ta_Rect body;
-  ta_Id id = ta_get_id(ctx, title, strlen(title));
-  ta_Container *cnt = get_container(ctx, id, opt);
-  if (!cnt || !cnt->open) { return 0; }
-  push(ctx->id_stack, id);
+  ta_Id id = ta_get_id(context, title, strlen(title));
+  ta_Container *container = get_container(context, id, options);
+  if (!container || !container->open) { return 0; }
+  push(context->id_stack, id);
 
-  if (cnt->rect.w == 0) { cnt->rect = rect; }
-  begin_root_container(ctx, cnt);
-  rect = body = cnt->rect;
+  if (container->rect.w == 0) { container->rect = rect; }
+  begin_root_container(context, container);
+  rect = body = container->rect;
 
   /* draw frame */
-  if (~opt & TA_OPT_NOFRAME) {
-    ctx->draw_frame(ctx, rect, TA_COLOR_WINDOWBG);
+  if (~options & TA_OPT_NOFRAME) {
+    context->draw_frame(context, rect, TA_COLOR_WINDOWBG);
   }
 
   /* do title bar */
-  if (~opt & TA_OPT_NOTITLE) {
-    ta_Rect tr = rect;
-    tr.h = ctx->style->title_height;
-    ctx->draw_frame(ctx, tr, TA_COLOR_TITLEBG);
+  if (~options & TA_OPT_NOTITLE) {
+    ta_Rect title_rect = rect;
+    title_rect.h = context->style->title_height;
+    context->draw_frame(context, title_rect, TA_COLOR_TITLEBG);
 
     /* do title text */
-    if (~opt & TA_OPT_NOTITLE) {
-      ta_Id id = ta_get_id(ctx, "!title", 6);
-      ta_update_control(ctx, id, tr, opt);
-      ta_draw_control_text(ctx, title, tr, TA_COLOR_TITLETEXT, opt);
-      if (id == ctx->focus && ctx->mouse_down == TA_MOUSE_LEFT) {
-        cnt->rect.x += ctx->mouse_delta.x;
-        cnt->rect.y += ctx->mouse_delta.y;
+    if (~options & TA_OPT_NOTITLE) {
+      ta_Id id = ta_get_id(context, "!title", 6);
+      ta_update_control(context, id, title_rect, options);
+      ta_draw_control_text(context, title, title_rect, TA_COLOR_TITLETEXT,
+        options);
+      if (id == context->focus && context->mouse_down == TA_MOUSE_LEFT) {
+        container->rect.x += context->mouse_delta.x;
+        container->rect.y += context->mouse_delta.y;
       }
-      body.y += tr.h;
-      body.h -= tr.h;
+      body.y += title_rect.h;
+      body.h -= title_rect.h;
     }
 
     /* do `close` button */
-    if (~opt & TA_OPT_NOCLOSE) {
-      ta_Id id = ta_get_id(ctx, "!close", 6);
-      ta_Rect r = ta_rect(tr.x + tr.w - tr.h, tr.y, tr.h, tr.h);
-      tr.w -= r.w;
-      ta_draw_icon(ctx, TA_ICON_CLOSE, r, ctx->style->colors[TA_COLOR_TITLETEXT]);
-      ta_update_control(ctx, id, r, opt);
-      if (ctx->mouse_pressed == TA_MOUSE_LEFT && id == ctx->focus) {
-        cnt->open = 0;
+    if (~options & TA_OPT_NOCLOSE) {
+      ta_Id id = ta_get_id(context, "!close", 6);
+      ta_Rect close_rect = ta_rect(title_rect.x + title_rect.w - title_rect.h,
+        title_rect.y, title_rect.h, title_rect.h);
+      title_rect.w -= close_rect.w;
+      ta_draw_icon(context, TA_ICON_CLOSE, close_rect,
+        context->style->colors[TA_COLOR_TITLETEXT]);
+      ta_update_control(context, id, close_rect, options);
+      if (context->mouse_pressed == TA_MOUSE_LEFT && id == context->focus) {
+        container->open = 0;
       }
     }
   }
 
-  push_container_body(ctx, cnt, body, opt);
+  push_container_body(context, container, body, options);
 
   /* do `resize` handle */
-  if (~opt & TA_OPT_NORESIZE) {
-    int sz = ctx->style->title_height;
-    ta_Id id = ta_get_id(ctx, "!resize", 7);
-    ta_Rect r = ta_rect(rect.x + rect.w - sz, rect.y + rect.h - sz, sz, sz);
-    ta_update_control(ctx, id, r, opt);
-    if (id == ctx->focus && ctx->mouse_down == TA_MOUSE_LEFT) {
-      cnt->rect.w = ta_max(96, cnt->rect.w + ctx->mouse_delta.x);
-      cnt->rect.h = ta_max(64, cnt->rect.h + ctx->mouse_delta.y);
+  if (~options & TA_OPT_NORESIZE) {
+    int resize_size = context->style->title_height;
+    ta_Id id = ta_get_id(context, "!resize", 7);
+    ta_Rect resize_rect = ta_rect(rect.x + rect.w - resize_size,
+      rect.y + rect.h - resize_size, resize_size, resize_size);
+    ta_update_control(context, id, resize_rect, options);
+    if (id == context->focus && context->mouse_down == TA_MOUSE_LEFT) {
+      container->rect.w = ta_max(96,
+        container->rect.w + context->mouse_delta.x);
+      container->rect.h = ta_max(64,
+        container->rect.h + context->mouse_delta.y);
     }
   }
 
   /* resize to content size */
-  if (opt & TA_OPT_AUTOSIZE) {
-    ta_Rect r = get_layout(ctx)->body;
-    cnt->rect.w = cnt->content_size.x + (cnt->rect.w - r.w);
-    cnt->rect.h = cnt->content_size.y + (cnt->rect.h - r.h);
+  if (options & TA_OPT_AUTOSIZE) {
+    ta_Rect layout_body = get_layout(context)->body;
+    container->rect.w = container->content_size.x +
+      (container->rect.w - layout_body.w);
+    container->rect.h = container->content_size.y +
+      (container->rect.h - layout_body.h);
   }
 
   /* close if this is a popup window and elsewhere was clicked */
-  if (opt & TA_OPT_POPUP && ctx->mouse_pressed && ctx->hover_root != cnt) {
-    cnt->open = 0;
+  if (options & TA_OPT_POPUP && context->mouse_pressed && context->hover_root != container) {
+    container->open = 0;
   }
 
-  ta_push_clip_rect(ctx, cnt->body);
+  ta_push_clip_rect(context, container->body);
   return TA_RES_ACTIVE;
 }
 
 
-void ta_end_window(ta_Context *ctx) {
-  ta_pop_clip_rect(ctx);
-  end_root_container(ctx);
+void ta_end_window(ta_Context *context) {
+  ta_pop_clip_rect(context);
+  end_root_container(context);
 }
 
 
-void ta_open_popup(ta_Context *ctx, const char *name) {
-  ta_Container *cnt = ta_get_container(ctx, name);
+void ta_open_popup(ta_Context *context, const char *name) {
+  ta_Container *container = ta_get_container(context, name);
   /* set as hover root so popup isn't closed in begin_window_ex()  */
-  ctx->hover_root = ctx->next_hover_root = cnt;
+  context->hover_root = context->next_hover_root = container;
   /* position at mouse cursor, open and bring-to-front */
-  cnt->rect = ta_rect(ctx->mouse_pos.x, ctx->mouse_pos.y, 1, 1);
-  cnt->open = 1;
-  ta_bring_to_front(ctx, cnt);
+  container->rect = ta_rect(context->mouse_pos.x, context->mouse_pos.y, 1, 1);
+  container->open = 1;
+  ta_bring_to_front(context, container);
 }
 
 
-int ta_begin_popup(ta_Context *ctx, const char *name) {
-  int opt = TA_OPT_POPUP | TA_OPT_AUTOSIZE | TA_OPT_NORESIZE |
+int ta_begin_popup(ta_Context *context, const char *name) {
+  int options = TA_OPT_POPUP | TA_OPT_AUTOSIZE | TA_OPT_NORESIZE |
             TA_OPT_NOSCROLL | TA_OPT_NOTITLE | TA_OPT_CLOSED;
-  return ta_begin_window_ex(ctx, name, ta_rect(0, 0, 0, 0), opt);
+  return ta_begin_window_ex(context, name, ta_rect(0, 0, 0, 0), options);
 }
 
 
-void ta_end_popup(ta_Context *ctx) {
-  ta_end_window(ctx);
+void ta_end_popup(ta_Context *context) {
+  ta_end_window(context);
 }
 
 
-void ta_begin_panel_ex(ta_Context *ctx, const char *name, int opt) {
-  ta_Container *cnt;
-  ta_push_id(ctx, name, strlen(name));
-  cnt = get_container(ctx, ctx->last_id, opt);
-  cnt->rect = ta_layout_next(ctx);
-  if (~opt & TA_OPT_NOFRAME) {
-    ctx->draw_frame(ctx, cnt->rect, TA_COLOR_PANELBG);
+void ta_begin_panel_ex(ta_Context *context, const char *name, int options) {
+  ta_Container *container;
+  ta_push_id(context, name, strlen(name));
+  container = get_container(context, context->last_id, options);
+  container->rect = ta_layout_next(context);
+  if (~options & TA_OPT_NOFRAME) {
+    context->draw_frame(context, container->rect, TA_COLOR_PANELBG);
   }
-  push(ctx->container_stack, cnt);
-  push_container_body(ctx, cnt, cnt->rect, opt);
-  ta_push_clip_rect(ctx, cnt->body);
+  push(context->container_stack, container);
+  push_container_body(context, container, container->rect, options);
+  ta_push_clip_rect(context, container->body);
 }
 
 
-void ta_end_panel(ta_Context *ctx) {
-  ta_pop_clip_rect(ctx);
-  pop_container(ctx);
+void ta_end_panel(ta_Context *context) {
+  ta_pop_clip_rect(context);
+  pop_container(context);
 }
