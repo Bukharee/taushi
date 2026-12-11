@@ -13,6 +13,14 @@ static int menu_pointer_on(ta_Rect rect, ta_Vec2 pointer)
     pointer.y >= rect.y && pointer.y < rect.y + rect.h;
 }
 
+static ta_Rect menu_item_rect(ta_Rect popup, const ta_UiTheme *theme,
+  int index)
+{
+  return ta_rect(popup.x + theme->pad_x,
+    popup.y + theme->pad_y + index * theme->control_sm,
+    popup.w - theme->pad_x * 2, theme->control_sm);
+}
+
 static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
   ta_Rect anchor, const ta_UiMenuItem *items, int count)
 {
@@ -82,14 +90,20 @@ static int menu_draw_popup(ta_Context *ctx, const ta_Ui *ui,
   const ta_UiTheme *theme = ui->theme;
   ta_Container *container = ta_get_current_container(ctx);
   ta_Rect popup = container->rect;
-  int item_width = popup.w - theme->pad_x * 2;
-  int item_height = theme->control_sm;
   int mouse_moved = ctx->mouse_delta.x != 0 || ctx->mouse_delta.y != 0;
   int committed = 0;
   int i;
+  if (mouse_moved) {
+    for (i = 0; i < count; i++) {
+      if (menu_pointer_on(menu_item_rect(popup, theme, i),
+          ctx->mouse_pos)) {
+        ctx->ui_menu_active = i;
+        break;
+      }
+    }
+  }
   for (i = 0; i < count; i++) {
-    ta_Rect item = ta_rect(popup.x + theme->pad_x,
-      popup.y + theme->pad_y + i * item_height, item_width, item_height);
+    ta_Rect item = menu_item_rect(popup, theme, i);
     ta_Id item_id;
     int hover;
     ta_Color text = i == ctx->ui_menu_active ? theme->text : theme->text_muted;
@@ -98,10 +112,6 @@ static int menu_draw_popup(ta_Context *ctx, const ta_Ui *ui,
     ta_pop_id(ctx);
     ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
     hover = ctx->hover == item_id;
-    if (hover && mouse_moved) {
-      ctx->ui_menu_active = i;
-      text = theme->text;
-    }
     if (i == ctx->ui_menu_active) {
       ta_ui_round_rect(ctx, tui_inset(item, 1), (float) theme->radius_xs,
         theme->surface_pressed);
