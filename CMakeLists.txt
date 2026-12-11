@@ -111,6 +111,22 @@ if(UNIX AND NOT APPLE)
 endif()
 
 #-----------------------------------------------------------------------------
+# themed components
+#-----------------------------------------------------------------------------
+
+add_library(taushi_components STATIC
+  src/components/taushi_theme.c
+  src/components/taushi_ui.c
+  src/components/taushi_button.c
+  src/components/taushi_input.c
+  src/components/taushi_nav.c)
+taushi_target(taushi_components
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/components
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_components PUBLIC taushi_core)
+taushi_export_name(taushi_components components)
+
+#-----------------------------------------------------------------------------
 # optional platform backends
 #-----------------------------------------------------------------------------
 
@@ -349,7 +365,8 @@ set(TAUSHI_INSTALL_TARGETS
   taushi_painter
   taushi_cpu
   taushi_text
-  taushi_text_ui)
+  taushi_text_ui
+  taushi_components)
 
 if(TARGET taushi_metal)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_metal)
@@ -378,6 +395,8 @@ install(FILES
   src/text/taushi_text_backend.h
   src/text/taushi_glyph_cache.h
   src/text/taushi_text_ui.h
+  src/components/taushi_theme.h
+  src/components/taushi_ui.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
 
 if(TARGET taushi_metal)
