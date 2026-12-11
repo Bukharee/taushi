@@ -82,6 +82,11 @@ The CPU reference demo and the Metal demo both settle to
   HarfBuzz + FreeType (deterministic/composition) backends share the same
   interfaces. The macOS demo uses the Core Text backend at the backing scale;
   icons keep nearest sampling.
+- Current text scope: LTR layout, UTF-8 clusters, style spans, real Core
+  Text/HarfBuzz shaping, weight/width/slant descriptors and fixed-budget A8
+  glyph pages. Automatic fallback chains, color-font RGBA pages, variable-axis
+  animation, bidi and IME composition are not complete yet; those stay in the
+  text backend/editor rather than leaking into widget code.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
   2D dirty-rectangle merging, explicit invalidation and resize support.
 - CPU reference backend implementing the same `ta_Backend` contract as the
