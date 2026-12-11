@@ -6,6 +6,7 @@
 */
 
 #include "taushi_theme.h"
+#include "taushi_ui.h"
 
 #include <string.h>
 
@@ -128,17 +129,7 @@ static void theme_frame(ta_Context *ctx, ta_Rect rect, int colorid) {
   if (shadow) { draw_shadow(ctx, t, rect, (float) radius); }
 
   if (focus && t->focus_width > 0) {
-    ta_Rect inner = rect;
-    float r = (float) radius;
-    draw_round(ctx, rect, r, t->focus_ring);
-    inner.x += t->focus_width;
-    inner.y += t->focus_width;
-    inner.w -= t->focus_width * 2;
-    inner.h -= t->focus_width * 2;
-    if (r > (float) t->focus_width) { r -= (float) t->focus_width; }
-    else { r = 0.0f; }
-    rect = inner;
-    radius = (int) r;
+    ta_ui_focus_outline(ctx, rect, t->focus_width, t->focus_ring);
   }
 
   if (border_width > 0 && border.a > 0) {

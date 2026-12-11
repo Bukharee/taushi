@@ -29,8 +29,8 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
     if (ctx->focus == id && t->focus_width > 0) {
-      ta_ui_round_rect(ctx, tui_expand(tui_inset(r, 1), t->focus_width),
-        (float) (t->radius_sm + t->focus_width), t->focus_ring);
+      ta_ui_focus_outline(ctx, tui_inset(r, 1), t->focus_width,
+        t->focus_ring);
     }
     if (i == *active) {
       ta_ui_round_rect(ctx, tui_inset(r, 1), (float) t->radius_sm,
@@ -93,8 +93,7 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
   if (ctx->focus == id && t->focus_width > 0) {
-    ta_ui_round_rect(ctx, tui_expand(rect, t->focus_width),
-      (float) (t->radius_xs + t->focus_width), t->focus_ring);
+    ta_ui_focus_outline(ctx, rect, t->focus_width, t->focus_ring);
   }
   if (hover) {
     ta_ui_round_rect(ctx, tui_inset(rect, 1), (float) t->radius_xs,

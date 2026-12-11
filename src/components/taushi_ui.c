@@ -37,6 +37,37 @@ void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   cmd->p0 = radius;
 }
 
+void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, int thickness,
+  ta_Color color)
+{
+  if (!ctx || thickness <= 0 || color.a == 0) { return; }
+  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y - thickness,
+    rect.w + thickness * 2, thickness), color);
+  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y + rect.h,
+    rect.w + thickness * 2, thickness), color);
+  ta_draw_rect(ctx, ta_rect(rect.x - thickness, rect.y, thickness, rect.h),
+    color);
+  ta_draw_rect(ctx, ta_rect(rect.x + rect.w, rect.y, thickness, rect.h),
+    color);
+}
+
+void ta_ui_circle_ring(ta_Context *ctx, ta_Rect rect, int thickness,
+  ta_Color color)
+{
+  ta_GpuCommand *cmd;
+  if (!ctx || rect.w <= 0 || rect.h <= 0 || thickness <= 0 ||
+      color.a == 0) {
+    return;
+  }
+  cmd = ta_push_command(ctx, TA_GPU_RING);
+  cmd->x = (float) rect.x;
+  cmd->y = (float) rect.y;
+  cmd->w = (float) rect.w;
+  cmd->h = (float) rect.h;
+  cmd->color = color;
+  cmd->p0 = (float) thickness;
+}
+
 void ta_ui_shadow(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float radius)
 {
