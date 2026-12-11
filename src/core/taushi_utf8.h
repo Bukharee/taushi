@@ -30,7 +30,7 @@ typedef struct {
 
 /* Returns 1 on success, 0 on invalid input. */
 int ta_utf8_decode(const char *text, size_t length, size_t offset,
-  ta_Utf8Codepoint *out);
+  ta_Utf8Codepoint *output);
 
 /* Returns 1 if the whole range is valid UTF-8. */
 int ta_utf8_validate(const char *text, size_t length);
@@ -55,6 +55,6 @@ uint32_t ta_utf8_count(const char *text, size_t length);
 int ta_utf8_is_whitespace(uint32_t codepoint);
 
 /* Encodes one code point. Returns 0 for invalid values. */
-uint32_t ta_utf8_encode(uint32_t codepoint, char out[4]);
+uint32_t ta_utf8_encode(uint32_t codepoint, char output[4]);
 
 #endif

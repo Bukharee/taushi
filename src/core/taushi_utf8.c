@@ -16,108 +16,110 @@ static int ta__utf8_is_continuation(unsigned char byte) {
 
 
 /*
-** Start of the code point (or invalid byte) that contains `index`.
+** Start of the code point (or invalid byte) that contains `offset`.
 ** Continuation bytes are only grouped when a valid sequence covers them.
 */
 static size_t ta__utf8_unit_start(const char *text, size_t length,
-  size_t index)
+  size_t offset)
 {
-  unsigned char byte;
-  size_t floor;
-  size_t probe;
+  unsigned char lead_byte;
+  size_t lowest_offset;
+  size_t probe_offset;
 
-  if (!text || index >= length) { return index; }
-  byte = (unsigned char) text[index];
-  if (!ta__utf8_is_continuation(byte)) { return index; }
+  if (!text || offset >= length) { return offset; }
+  lead_byte = (unsigned char) text[offset];
+  if (!ta__utf8_is_continuation(lead_byte)) { return offset; }
 
-  floor = index > 3u ? index - 3u : 0u;
-  probe = index;
-  while (probe > floor) {
-    ta_Utf8Codepoint cp;
-    probe--;
-    if (ta__utf8_is_continuation((unsigned char) text[probe])) { continue; }
-    if (ta_utf8_decode(text, length, probe, &cp) &&
-        cp.size > index - probe) {
-      return probe;
+  lowest_offset = offset > 3u ? offset - 3u : 0u;
+  probe_offset = offset;
+  while (probe_offset > lowest_offset) {
+    ta_Utf8Codepoint decoded;
+    probe_offset--;
+    if (ta__utf8_is_continuation((unsigned char) text[probe_offset])) {
+      continue;
+    }
+    if (ta_utf8_decode(text, length, probe_offset, &decoded) &&
+        decoded.size > offset - probe_offset) {
+      return probe_offset;
     }
     break;
   }
-  return index;
+  return offset;
 }
 
 
 int ta_utf8_decode(const char *text, size_t length, size_t offset,
-  ta_Utf8Codepoint *out)
+  ta_Utf8Codepoint *output)
 {
   const unsigned char *bytes;
-  unsigned char lead;
+  unsigned char lead_byte;
   uint32_t codepoint;
 
-  if (out) {
-    out->codepoint = TA_UTF8_REPLACEMENT;
-    out->size = 0;
+  if (output) {
+    output->codepoint = TA_UTF8_REPLACEMENT;
+    output->size = 0;
   }
-  if (!text || !out || offset >= length) { return 0; }
+  if (!text || !output || offset >= length) { return 0; }
 
   bytes = (const unsigned char *) text;
-  lead = bytes[offset];
+  lead_byte = bytes[offset];
 
-  if (lead < 0x80u) {
-    out->codepoint = lead;
-    out->size = 1;
+  if (lead_byte < 0x80u) {
+    output->codepoint = lead_byte;
+    output->size = 1;
     return 1;
   }
 
-  if (lead >= 0xC2u && lead <= 0xDFu) {
+  if (lead_byte >= 0xC2u && lead_byte <= 0xDFu) {
     if (length - offset < 2u ||
         !ta__utf8_is_continuation(bytes[offset + 1u])) {
-      out->size = 1;
+      output->size = 1;
       return 0;
     }
-    codepoint = ((uint32_t) (lead & 0x1Fu) << 6) |
+    codepoint = ((uint32_t) (lead_byte & 0x1Fu) << 6) |
       (uint32_t) (bytes[offset + 1u] & 0x3Fu);
-    out->codepoint = codepoint;
-    out->size = 2;
+    output->codepoint = codepoint;
+    output->size = 2;
     return 1;
   }
 
-  if (lead >= 0xE0u && lead <= 0xEFu) {
+  if (lead_byte >= 0xE0u && lead_byte <= 0xEFu) {
     unsigned char second;
     unsigned char third;
     if (length - offset < 3u) {
-      out->size = 1;
+      output->size = 1;
       return 0;
     }
     second = bytes[offset + 1u];
     third = bytes[offset + 2u];
     if (!ta__utf8_is_continuation(second) ||
         !ta__utf8_is_continuation(third)) {
-      out->size = 1;
+      output->size = 1;
       return 0;
     }
     /* Reject overlong forms and UTF-16 surrogate code points. */
-    if (lead == 0xE0u && second < 0xA0u) {
-      out->size = 1;
+    if (lead_byte == 0xE0u && second < 0xA0u) {
+      output->size = 1;
       return 0;
     }
-    if (lead == 0xEDu && second > 0x9Fu) {
-      out->size = 1;
+    if (lead_byte == 0xEDu && second > 0x9Fu) {
+      output->size = 1;
       return 0;
     }
-    codepoint = ((uint32_t) (lead & 0x0Fu) << 12) |
+    codepoint = ((uint32_t) (lead_byte & 0x0Fu) << 12) |
       ((uint32_t) (second & 0x3Fu) << 6) |
       (uint32_t) (third & 0x3Fu);
-    out->codepoint = codepoint;
-    out->size = 3;
+    output->codepoint = codepoint;
+    output->size = 3;
     return 1;
   }
 
-  if (lead >= 0xF0u && lead <= 0xF4u) {
+  if (lead_byte >= 0xF0u && lead_byte <= 0xF4u) {
     unsigned char second;
     unsigned char third;
     unsigned char fourth;
     if (length - offset < 4u) {
-      out->size = 1;
+      output->size = 1;
       return 0;
     }
     second = bytes[offset + 1u];
@@ -126,62 +128,62 @@ int ta_utf8_decode(const char *text, size_t length, size_t offset,
     if (!ta__utf8_is_continuation(second) ||
         !ta__utf8_is_continuation(third) ||
         !ta__utf8_is_continuation(fourth)) {
-      out->size = 1;
+      output->size = 1;
       return 0;
     }
     /* Reject overlong forms and code points above U+10FFFF. */
-    if (lead == 0xF0u && second < 0x90u) {
-      out->size = 1;
+    if (lead_byte == 0xF0u && second < 0x90u) {
+      output->size = 1;
       return 0;
     }
-    if (lead == 0xF4u && second > 0x8Fu) {
-      out->size = 1;
+    if (lead_byte == 0xF4u && second > 0x8Fu) {
+      output->size = 1;
       return 0;
     }
-    codepoint = ((uint32_t) (lead & 0x07u) << 18) |
+    codepoint = ((uint32_t) (lead_byte & 0x07u) << 18) |
       ((uint32_t) (second & 0x3Fu) << 12) |
       ((uint32_t) (third & 0x3Fu) << 6) |
       (uint32_t) (fourth & 0x3Fu);
-    out->codepoint = codepoint;
-    out->size = 4;
+    output->codepoint = codepoint;
+    output->size = 4;
     return 1;
   }
 
   /* 0x80..0xC1, 0xF5..0xFF: continuation byte or invalid lead. */
-  out->size = 1;
+  output->size = 1;
   return 0;
 }
 
 
 int ta_utf8_validate(const char *text, size_t length) {
   size_t offset = 0;
-  ta_Utf8Codepoint cp;
+  ta_Utf8Codepoint decoded;
 
   if (length == 0u) { return 1; }
   if (!text) { return 0; }
   while (offset < length) {
-    if (!ta_utf8_decode(text, length, offset, &cp)) { return 0; }
-    offset += cp.size;
+    if (!ta_utf8_decode(text, length, offset, &decoded)) { return 0; }
+    offset += decoded.size;
   }
   return 1;
 }
 
 
 size_t ta_utf8_next(const char *text, size_t length, size_t offset) {
-  ta_Utf8Codepoint cp;
-  size_t unit;
+  ta_Utf8Codepoint decoded;
+  size_t unit_start;
 
   if (!text || offset >= length) { return length; }
-  if (ta_utf8_decode(text, length, offset, &cp)) {
-    return offset + cp.size;
+  if (ta_utf8_decode(text, length, offset, &decoded)) {
+    return offset + decoded.size;
   }
 
   /* An offset inside a valid multi-byte code point skips the whole unit. */
-  unit = ta__utf8_unit_start(text, length, offset);
-  if (unit < offset &&
-      ta_utf8_decode(text, length, unit, &cp) &&
-      cp.size > offset - unit) {
-    return unit + cp.size;
+  unit_start = ta__utf8_unit_start(text, length, offset);
+  if (unit_start < offset &&
+      ta_utf8_decode(text, length, unit_start, &decoded) &&
+      decoded.size > offset - unit_start) {
+    return unit_start + decoded.size;
   }
   return offset + 1u;
 }
