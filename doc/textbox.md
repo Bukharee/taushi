@@ -192,6 +192,8 @@ typedef struct {
 Current limits:
 
 - single-line fields only; one language/checking domain per context,
+- at most `TA_SPELLCHECK_RANGE_CAPACITY` (32) ranges per check; extra
+  misspellings are dropped,
 - no grammar checking,
 - no suggestion menu, learning or ignore-word commands,
 - marked IME text is not checked until it is committed,
