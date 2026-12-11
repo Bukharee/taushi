@@ -95,7 +95,10 @@ enum {
   /* Single-line text boxes accept only an optional sign, digits and one
   ** decimal point. Intermediate values such as "", "-", or "1." stay valid
   ** while editing; callers parse the buffer when they need a number. */
-  TA_OPT_NUMERIC      = (1 << 13)
+  TA_OPT_NUMERIC      = (1 << 13),
+  /* Register this control as a Tab stop. Widgets set this explicitly so
+  ** scrollbars, resize handles and custom hit regions are not tab stops. */
+  TA_OPT_FOCUSABLE    = (1 << 14)
 };
 
 enum {
@@ -121,13 +124,17 @@ enum {
   TA_KEY_SELECT_ALL   = (1 << 13),
   TA_KEY_COPY         = (1 << 14),
   TA_KEY_CUT          = (1 << 15),
-  TA_KEY_PASTE        = (1 << 16)
+  TA_KEY_PASTE        = (1 << 16),
+  TA_KEY_UP           = (1 << 17),
+  TA_KEY_DOWN         = (1 << 18),
+  TA_KEY_SPACE        = (1 << 19)
 };
 
 #define TA_INPUT_TEXT_CAPACITY 256
 #define TA_CLIPBOARD_TEXT_CAPACITY 512
 #define TA_COMPOSITION_TEXT_CAPACITY 256
 #define TA_EDIT_EVENT_CAPACITY 128
+#define TA_FOCUS_ORDER_CAPACITY 128
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -154,7 +161,9 @@ typedef enum {
   TA_EDIT_PASTE,
   TA_EDIT_SUBMIT,
   TA_EDIT_CANCEL,
-  TA_EDIT_TAB
+  TA_EDIT_TAB,
+  TA_EDIT_INCREMENT,
+  TA_EDIT_DECREMENT
 } ta_EditCommand;
 
 enum {
@@ -334,10 +343,16 @@ struct ta_Context {
   int mouse_down;
   int mouse_pressed;
   int mouse_click_count;
+  int mouse_released;
+  ta_Id mouse_pressed_id;
   int key_down;
   int key_pressed;
+  int key_released;
   ta_EditEvent edit_events[TA_EDIT_EVENT_CAPACITY];
   int edit_event_count;
+  ta_Id focus_order[TA_FOCUS_ORDER_CAPACITY];
+  int focus_order_count;
+  int focus_move;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 

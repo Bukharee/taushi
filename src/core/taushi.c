@@ -235,6 +235,7 @@ void ta_begin(ta_Context *context) {
   context->root = NULL;
   context->root_stack.idx = 0;
   context->root_list.idx = 0;
+  context->focus_order_count = 0;
   context->scroll_target = NULL;
   context->textbox_caret_rect = ta_rect(0, 0, 0, 0);
   context->hover_root = context->next_hover_root;
@@ -242,6 +243,26 @@ void ta_begin(ta_Context *context) {
   context->mouse_delta.x = context->mouse_pos.x - context->last_mouse_pos.x;
   context->mouse_delta.y = context->mouse_pos.y - context->last_mouse_pos.y;
   context->frame++;
+}
+
+
+static void ta_focus_step(ta_Context *context, int direction) {
+  int count = context->focus_order_count;
+  int index = -1;
+  int i;
+  if (count <= 0) { return; }
+  for (i = 0; i < count; i++) {
+    if (context->focus_order[i] == context->focus) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) {
+    index = direction > 0 ? 0 : count - 1;
+  } else {
+    index = (index + direction + count) % count;
+  }
+  ta_set_focus(context, context->focus_order[index]);
 }
 
 
@@ -278,6 +299,16 @@ void ta_end(ta_Context *context) {
     context->scroll_target->scroll.y += context->scroll_delta.y;
   }
 
+  /* Move focus after the whole frame has registered its Tab order. */
+  while (context->focus_move > 0) {
+    ta_focus_step(context, 1);
+    context->focus_move--;
+  }
+  while (context->focus_move < 0) {
+    ta_focus_step(context, -1);
+    context->focus_move++;
+  }
+
   /* unset focus if focus id was not touched this frame */
   if (!context->updated_focus) { context->focus = 0; }
   context->updated_focus = 0;
@@ -292,6 +323,11 @@ void ta_end(ta_Context *context) {
 
   /* reset input state */
   context->key_pressed = 0;
+  context->key_released = 0;
+  context->mouse_released = 0;
+  if (!(context->mouse_down & TA_MOUSE_LEFT)) {
+    context->mouse_pressed_id = 0;
+  }
   context->edit_event_count = 0;
   context->input_text[0] = '\0';
   if (context->textbox.id && context->focus != context->textbox.id) {
@@ -517,6 +553,7 @@ void ta_input_mousedown_ex(ta_Context *context, int x, int y, int button,
 void ta_input_mouseup(ta_Context *context, int x, int y, int button) {
   ta_input_mousemove(context, x, y);
   context->mouse_down &= ~button;
+  context->mouse_released |= button;
 }
 
 
@@ -542,6 +579,9 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command) {
   int flags = 0;
   if (!context || command <= 0) { return; }
   if (context->key_down & TA_KEY_SHIFT) { flags |= TA_EDIT_FLAG_SHIFT; }
+  if (command == TA_EDIT_TAB) {
+    context->focus_move += (flags & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
+  }
   ta_input_push_edit(context, command, flags);
 }
 
@@ -617,13 +657,21 @@ void ta_input_keydown(ta_Context *context, int key) {
     ta_input_push_edit(context, TA_EDIT_CANCEL, shift);
   }
   if (key & TA_KEY_TAB) {
+    context->focus_move += (shift & TA_EDIT_FLAG_SHIFT) ? -1 : 1;
     ta_input_push_edit(context, TA_EDIT_TAB, shift);
+  }
+  if (key & TA_KEY_UP) {
+    ta_input_push_edit(context, TA_EDIT_INCREMENT, shift);
+  }
+  if (key & TA_KEY_DOWN) {
+    ta_input_push_edit(context, TA_EDIT_DECREMENT, shift);
   }
 }
 
 
 void ta_input_keyup(ta_Context *context, int key) {
   context->key_down &= ~key;
+  context->key_released |= key;
 }
 
 
@@ -1074,22 +1122,33 @@ int ta_mouse_over(ta_Context *context, ta_Rect rect) {
 
 void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options) {
   int mouse_over = ta_mouse_over(context, rect);
+  int i;
 
   if (context->focus == id) { context->updated_focus = 1; }
   if (options & TA_OPT_NOINTERACT) { return; }
+  if ((options & TA_OPT_FOCUSABLE) &&
+      context->focus_order_count < TA_FOCUS_ORDER_CAPACITY) {
+    for (i = 0; i < context->focus_order_count; i++) {
+      if (context->focus_order[i] == id) { break; }
+    }
+    if (i == context->focus_order_count) {
+      context->focus_order[context->focus_order_count++] = id;
+    }
+  }
   if (mouse_over && !context->mouse_down) { context->hover = id; }
-
-  if (context->focus == id) {
-    if (context->mouse_pressed && !mouse_over) { ta_set_focus(context, 0); }
-    if (!context->mouse_down && ~options & TA_OPT_HOLDFOCUS) { ta_set_focus(context, 0); }
+  if (mouse_over && (context->mouse_pressed & TA_MOUSE_LEFT)) {
+    ta_set_focus(context, id);
+    context->mouse_pressed_id = id;
   }
 
-  if (context->hover == id) {
-    if (context->mouse_pressed) {
-      ta_set_focus(context, id);
-    } else if (!mouse_over) {
-      context->hover = 0;
-    }
+  if (context->focus == id) {
+    /* Focus survives mouse release so keyboard activation and Tab traversal
+    ** have a stable owner. A press outside the control still clears it. */
+    if (context->mouse_pressed && !mouse_over) { ta_set_focus(context, 0); }
+  }
+
+  if (context->hover == id && !mouse_over) {
+    context->hover = 0;
   }
 }
 
