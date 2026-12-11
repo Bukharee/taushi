@@ -1,0 +1,118 @@
+/*
+** Copyright (c) 2026 taushi contributors
+**
+** This library is free software; you can redistribute it and/or modify it
+** under the terms of the MIT license. See `LICENSE` for details.
+*/
+
+#ifndef TAUSHI_UI_H
+#define TAUSHI_UI_H
+
+#include "taushi.h"
+#include "taushi_theme.h"
+
+/*
+** Optional themed component kit built on the public immediate-mode core.
+**
+** Components take explicit rects instead of owning layout. This keeps them
+** usable in editor panels, timelines and popovers without forcing one layout
+** model. The theme is data; zero radius/border/shadow tokens remove them.
+*/
+
+typedef struct {
+  ta_Font body;
+  ta_Font small;
+  ta_Font label;
+  ta_Font title;
+  ta_Font mono;
+} ta_UiFonts;
+
+typedef void (*ta_UiIconFn)(void *user, ta_Context *ctx, int icon,
+  ta_Rect rect, ta_Color color);
+
+typedef struct {
+  const ta_UiTheme *theme;
+  ta_UiFonts fonts;
+  ta_UiIconFn draw_icon;
+  void *icon_user;
+} ta_Ui;
+
+enum {
+  TA_UI_BUTTON_DEFAULT = 0,
+  TA_UI_BUTTON_SECONDARY,
+  TA_UI_BUTTON_OUTLINE,
+  TA_UI_BUTTON_GHOST,
+  TA_UI_BUTTON_DANGER
+};
+
+enum {
+  TA_UI_CONTROL_SM = 0,
+  TA_UI_CONTROL_MD,
+  TA_UI_CONTROL_LG,
+  TA_UI_CONTROL_ICON
+};
+
+enum {
+  TA_UI_DISABLED    = 1u << 0,
+  TA_UI_ALIGN_LEFT  = 1u << 1,
+  TA_UI_PLAIN       = 1u << 2
+};
+
+enum {
+  TA_UI_TEXT_LEFT = 0,
+  TA_UI_TEXT_CENTER,
+  TA_UI_TEXT_RIGHT
+};
+
+/* Host-resolved icon ids. Kept above the demo/editor icon range so a
+** component glyph can never collide with a host icon enum. */
+enum {
+  TA_UI_ICON_CHECK = 1000,
+  TA_UI_ICON_CHEVRON_DOWN,
+  TA_UI_ICON_CHEVRON_RIGHT
+};
+
+typedef struct {
+  const char *label;
+  int icon;
+  uint16_t variant;
+  uint16_t size;
+  uint16_t flags;
+  ta_Id id;
+} ta_UiButtonDesc;
+
+void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
+  ta_UiIconFn draw_icon, void *icon_user);
+
+/* primitive drawing (usable by editor-specific widgets) */
+void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
+  ta_Color color);
+void ta_ui_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  ta_Color fill, ta_Color border, float radius, int border_width);
+void ta_ui_shadow(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float radius);
+void ta_ui_label(ta_Context *ctx, const ta_Ui *ui, ta_Font font,
+  ta_Rect rect, const char *text, ta_Color color, int align);
+void ta_ui_icon(ta_Context *ctx, const ta_Ui *ui, int icon,
+  ta_Rect rect, ta_Color color);
+
+/* components */
+int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const ta_UiButtonDesc *desc);
+int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  int icon, int variant, int flags, ta_Id id);
+int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
+int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, float *value, float min, float max, const char *suffix,
+  int precision);
+int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, int *checked);
+int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *active);
+int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *title, int *open, ta_Id id);
+void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *text, ta_Color bg, ta_Color fg);
+
+#endif
