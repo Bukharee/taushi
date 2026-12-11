@@ -223,6 +223,12 @@ int ta_failed(const ta_Context *context) {
 }
 
 
+void ta_set_time(ta_Context *context, double seconds) {
+  if (!context) { return; }
+  context->time = seconds;
+}
+
+
 void ta_begin(ta_Context *context) {
   expect(context->text_width && context->text_height);
   context->failed = 0;
