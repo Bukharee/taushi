@@ -319,7 +319,10 @@ void ta_end(ta_Context *context) {
   }
 
   /* unset focus if focus id was not touched this frame */
-  if (!context->updated_focus) { context->focus = 0; }
+  if (!context->updated_focus) {
+    context->focus = 0;
+    context->focus_visible = 0;
+  }
   context->updated_focus = 0;
 
   /* bring hover root to front if mouse was pressed */
@@ -374,6 +377,7 @@ void ta_end(ta_Context *context) {
 void ta_set_focus(ta_Context *context, ta_Id id) {
   context->focus = id;
   context->updated_focus = 1;
+  context->focus_visible = id != 0;
 }
 
 
@@ -1202,6 +1206,7 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
   if (mouse_over && !context->mouse_down) { context->hover = id; }
   if (mouse_over && (context->mouse_pressed & TA_MOUSE_LEFT)) {
     ta_set_focus(context, id);
+    context->focus_visible = 0;
     context->mouse_pressed_id = id;
   }
 

@@ -426,6 +426,10 @@ struct ta_Context {
   ta_Rect last_rect;
   int last_zindex;
   int updated_focus;
+  /* Set for keyboard/programmatic focus, cleared for pointer focus. Inputs
+  ** always show their focus border; other controls use this for :focus-visible
+  ** style rings. */
+  int focus_visible;
   int frame;
   /* Explicit frame time in seconds. Hosts and tests advance it; delayed
   ** components such as tooltips must never read a hidden global clock. */
