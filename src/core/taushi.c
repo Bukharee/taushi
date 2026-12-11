@@ -638,10 +638,11 @@ void ta_input_keydown(ta_Context *context, int key) {
   }
   if (key & TA_KEY_UNDO) {
     ta_input_push_edit(context,
-      (shift & TA_EDIT_FLAG_SHIFT) ? TA_EDIT_REDO : TA_EDIT_UNDO, shift);
+      (edit_flags & TA_EDIT_FLAG_SHIFT) ? TA_EDIT_REDO : TA_EDIT_UNDO,
+      edit_flags);
   }
   if (key & TA_KEY_REDO) {
-    ta_input_push_edit(context, TA_EDIT_REDO, shift);
+    ta_input_push_edit(context, TA_EDIT_REDO, edit_flags);
   }
   if (key & TA_KEY_BACKSPACE) {
     if (context->key_down & TA_KEY_SUPER) {
@@ -1907,15 +1908,6 @@ static int textbox_copy_selection(ta_Context *context, const char *buffer,
   context->clipboard.set_text(context->clipboard.user, buffer + start,
     (int) (end - start));
   return 1;
-}
-
-
-static uint32_t textbox_paste_text(char *buffer, int buffer_size,
-  uint32_t *length, uint32_t position, const char *input, int numeric,
-  char decimal_separator)
-{
-  return textbox_insert_input(buffer, buffer_size, length, position, input,
-    numeric, decimal_separator);
 }
 
 
