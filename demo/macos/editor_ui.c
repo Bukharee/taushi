@@ -354,10 +354,11 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
     if (show_transform) {
       prop_label(ctx, ui, x, y + 8, w, "Position");
       ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, (w - 8) / 2, 28),
-        position_x, sizeof(position_x), ID_POS_X, "X", TA_UI_PLAIN);
+        position_x, sizeof(position_x), ID_POS_X, "X",
+        TA_UI_PLAIN | TA_UI_NUMERIC);
       ta_ui_text_input(ctx, ui, ta_rect(x + (w - 8) / 2 + 8, y + 24,
         (w - 8) / 2, 28), position_y, sizeof(position_y), ID_POS_Y, "Y",
-        TA_UI_PLAIN);
+        TA_UI_PLAIN | TA_UI_NUMERIC);
       prop_label(ctx, ui, x, y + 60, w, "Scale");
       ta_ui_slider(ctx, ui, ta_rect(x, y + 76, w, 28), "Scale",
         &scale_value, 0.0f, 200.0f, "%", 0);
@@ -393,16 +394,20 @@ static void draw_inspector(ta_Context *ctx, const ta_Ui *ui, ta_Rect area)
       int cw = (w - 8) / 2;
       prop_label(ctx, ui, x, y + 8, cw, "Left");
       ta_ui_text_input(ctx, ui, ta_rect(x, y + 24, cw, 28),
-        crop_left, sizeof(crop_left), ID_CROP_LEFT, "0", TA_UI_PLAIN);
+        crop_left, sizeof(crop_left), ID_CROP_LEFT, "0",
+        TA_UI_PLAIN | TA_UI_NUMERIC);
       prop_label(ctx, ui, x + cw + 8, y + 8, cw, "Right");
       ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 24, cw, 28),
-        crop_right, sizeof(crop_right), ID_CROP_RIGHT, "0", TA_UI_PLAIN);
+        crop_right, sizeof(crop_right), ID_CROP_RIGHT, "0",
+        TA_UI_PLAIN | TA_UI_NUMERIC);
       prop_label(ctx, ui, x, y + 60, cw, "Top");
       ta_ui_text_input(ctx, ui, ta_rect(x, y + 76, cw, 28),
-        crop_top, sizeof(crop_top), ID_CROP_TOP, "0", TA_UI_PLAIN);
+        crop_top, sizeof(crop_top), ID_CROP_TOP, "0",
+        TA_UI_PLAIN | TA_UI_NUMERIC);
       prop_label(ctx, ui, x + cw + 8, y + 60, cw, "Bottom");
       ta_ui_text_input(ctx, ui, ta_rect(x + cw + 8, y + 76, cw, 28),
-        crop_bottom, sizeof(crop_bottom), ID_CROP_BOTTOM, "0", TA_UI_PLAIN);
+        crop_bottom, sizeof(crop_bottom), ID_CROP_BOTTOM, "0",
+        TA_UI_PLAIN | TA_UI_NUMERIC);
     }
   } else if (inspector_tab == 1) {
     y = section_bar(ctx, ui, x, y, w, "Rich Text", &show_text, 1);

@@ -336,7 +336,8 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
 - (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
 - (void)mouseDown:(NSEvent*)event {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-  ta_input_mousedown(ctx, (int) p.x, (int) p.y, TA_MOUSE_LEFT);
+  ta_input_mousedown_ex(ctx, (int) p.x, (int) p.y, TA_MOUSE_LEFT,
+    (int) event.clickCount);
 }
 - (void)mouseUp:(NSEvent*)event {
   NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -370,6 +371,20 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
 static int key_for_event(NSEvent *event) {
   NSString *chars = event.charactersIgnoringModifiers;
   unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
+  /* Key codes are the stable fallback for shortcuts where AppKit returns no
+  ** printable character (Command+Backspace, function keys, and so on). */
+  switch (event.keyCode) {
+    case 36: return TA_KEY_RETURN;
+    case 48: return TA_KEY_TAB;
+    case 51: return TA_KEY_BACKSPACE;
+    case 53: return TA_KEY_ESCAPE;
+    case 115: return TA_KEY_HOME;
+    case 117: return TA_KEY_DELETE;
+    case 119: return TA_KEY_END;
+    case 123: return TA_KEY_LEFT;
+    case 124: return TA_KEY_RIGHT;
+    default: break;
+  }
   if (ch == '\r') { return TA_KEY_RETURN; }
   if (ch == 0x7f) { return TA_KEY_BACKSPACE; }
   if (ch == 0x1b) { return TA_KEY_ESCAPE; }
@@ -391,14 +406,25 @@ static int key_for_event(NSEvent *event) {
   if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
     if (ch == 'a' || ch == 'A') {
       ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+      return;
     } else if (ch == 'c' || ch == 'C') {
       ta_input_keydown(ctx, TA_KEY_COPY);
+      return;
     } else if (ch == 'x' || ch == 'X') {
       ta_input_keydown(ctx, TA_KEY_CUT);
+      return;
     } else if (ch == 'v' || ch == 'V') {
       ta_input_keydown(ctx, TA_KEY_PASTE);
+      return;
+    } else {
+      /* Command/Control + arrows and delete are line/word commands. AppKit
+      ** still owns the meaning of those keys; we only transport the result. */
+      int key = key_for_event(event);
+      if (key) {
+        ta_input_keydown(ctx, key);
+      }
+      return;
     }
-    return;
   }
   [self interpretKeyEvents:@[event]];
 }
@@ -492,11 +518,20 @@ static int key_for_event(NSEvent *event) {
 
 - (void)doCommandBySelector:(SEL)selector {
   int key = 0;
+  /* AppKit has already resolved the user's key bindings here. Route the
+  ** semantic command into the portable editor instead of inventing a second
+  ** macOS key map in the C core. Modifier state decides word vs. line edits. */
   if (selector == @selector(moveLeft:)) { key = TA_KEY_LEFT; }
   else if (selector == @selector(moveRight:)) { key = TA_KEY_RIGHT; }
+  else if (selector == @selector(moveWordLeft:)) { key = TA_KEY_LEFT; }
+  else if (selector == @selector(moveWordRight:)) { key = TA_KEY_RIGHT; }
   else if (selector == @selector(moveLeftAndModifySelection:)) {
     key = TA_KEY_LEFT;
   } else if (selector == @selector(moveRightAndModifySelection:)) {
+    key = TA_KEY_RIGHT;
+  } else if (selector == @selector(moveWordLeftAndModifySelection:)) {
+    key = TA_KEY_LEFT;
+  } else if (selector == @selector(moveWordRightAndModifySelection:)) {
     key = TA_KEY_RIGHT;
   } else if (selector == @selector(moveToBeginningOfLine:)) {
     key = TA_KEY_HOME;
@@ -506,9 +541,21 @@ static int key_for_event(NSEvent *event) {
     key = TA_KEY_HOME;
   } else if (selector == @selector(moveToEndOfLineAndModifySelection:)) {
     key = TA_KEY_END;
+  } else if (selector == @selector(moveToBeginningOfDocument:)) {
+    key = TA_KEY_HOME;
+  } else if (selector == @selector(moveToEndOfDocument:)) {
+    key = TA_KEY_END;
   } else if (selector == @selector(deleteBackward:)) {
     key = TA_KEY_BACKSPACE;
   } else if (selector == @selector(deleteForward:)) {
+    key = TA_KEY_DELETE;
+  } else if (selector == @selector(deleteWordBackward:)) {
+    key = TA_KEY_BACKSPACE;
+  } else if (selector == @selector(deleteWordForward:)) {
+    key = TA_KEY_DELETE;
+  } else if (selector == @selector(deleteToBeginningOfLine:)) {
+    key = TA_KEY_BACKSPACE;
+  } else if (selector == @selector(deleteToEndOfLine:)) {
     key = TA_KEY_DELETE;
   } else if (selector == @selector(insertNewline:)) {
     key = TA_KEY_RETURN;
