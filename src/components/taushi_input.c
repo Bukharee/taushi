@@ -54,6 +54,14 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,
       t->text_faint, TA_UI_TEXT_LEFT);
   }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, placeholder, buffer);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+    }
+  }
   return res;
 }
 
@@ -235,6 +243,14 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     number_format_value(buffer, capacity, (double) *value, precision,
       decimal_separator);
   }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+    }
+  }
   return res;
 }
 
@@ -281,6 +297,15 @@ static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
   if (is_selected) {
     ta_Rect dot = tui_inset(circle, 4);
     ta_ui_round_rect(context, dot, (float) (dot.w / 2), theme->brand_text);
+  }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, rect, label, NULL);
+    if (node) {
+      node->is_focused = context->focus == id;
+      node->is_checked = is_selected;
+      node->is_selected = is_selected;
+    }
   }
 }
 
@@ -439,6 +464,17 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   value_rect.w = value_w + 1;
   ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, buf, t->text,
     TA_UI_TEXT_LEFT);
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_SLIDER, rect, label, buf);
+    if (node) {
+      node->is_focused = focus;
+      node->has_numeric_value = 1;
+      node->numeric_value = *value;
+      node->numeric_minimum = min;
+      node->numeric_maximum = max;
+    }
+  }
   return res;
 }
 
@@ -484,6 +520,14 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (*checked) {
     ta_Rect ir = tui_inset(box, 2);
     ta_ui_icon(ctx, ui, TA_UI_ICON_CHECK, ir, t->brand_text);
+  }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_CHECKBOX, rect, label, NULL);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_checked = *checked;
+    }
   }
   return res;
 }

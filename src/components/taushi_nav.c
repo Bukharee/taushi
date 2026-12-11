@@ -7,6 +7,16 @@
 
 #include "taushi_ui_internal.h"
 
+static ta_Id tab_id(ta_Context *ctx, const int *active, const char *label) {
+  ta_Id id;
+  /* Include the tab strip's state pointer so two strips with the same labels
+  ** do not share focus, hover or accessibility identity. */
+  ta_push_id(ctx, &active, (int) sizeof(active));
+  id = ta_get_id(ctx, label, (int) strlen(label));
+  ta_pop_id(ctx);
+  return id;
+}
+
 int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active)
 {
@@ -24,7 +34,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     int hover;
     r.w = rect.w / count;
     r.x = rect.x + r.w * i;
-    id = ta_get_id(ctx, labels[i], (int) strlen(labels[i]));
+    id = tab_id(ctx, active, labels[i]);
     ta_update_control(ctx, id, r, i == *active ? TA_OPT_FOCUSABLE : 0);
     if (ctx->focus == id) { focus_index = i; }
     hover = ctx->hover == id;
@@ -70,12 +80,21 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         changed = 1;
       }
       if (target != focus_index) {
-        ta_Id target_id = 0;
-        for (i = 0; i <= target; i++) {
-          target_id = ta_get_id(ctx, labels[i], (int) strlen(labels[i]));
-        }
-        ta_set_focus(ctx, target_id);
+        ta_set_focus(ctx, tab_id(ctx, active, labels[target]));
       }
+    }
+  }
+  for (i = 0; i < count; i++) {
+    ta_Rect r = rect;
+    ta_Id id = tab_id(ctx, active, labels[i]);
+    ta_AccessibilityNode *node;
+    r.w = rect.w / count;
+    r.x = rect.x + r.w * i;
+    node = ta_accessibility_register(ctx, id, TA_ACCESSIBILITY_ROLE_TAB, r,
+      labels[i], NULL);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_selected = i == *active;
     }
   }
   return changed;
@@ -119,6 +138,14 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           (ctx->key_pressed & TA_KEY_RETURN))))) {
     *open = !*open;
     changed = 1;
+  }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_DISCLOSURE, rect, title, NULL);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_expanded = open ? *open : 0;
+    }
   }
   return changed;
 }

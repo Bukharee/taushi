@@ -122,6 +122,14 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
          (ctx->key_pressed & TA_KEY_RETURN))))) {
     res |= TA_RES_ACTIVE;
   }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_BUTTON, rect, desc->label, NULL);
+    if (node) {
+      node->is_focused = focus;
+      node->is_disabled = disabled;
+    }
+  }
   return res;
 }
 

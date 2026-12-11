@@ -4,6 +4,10 @@
 
 #include "taushi.h"
 #include "taushi_memory.h"
+#include "taushi_theme.h"
+#include "taushi_ui.h"
+
+static int font_marker;
 
 static int text_width(ta_Font font, const char *text, int len) {
   (void) font;
@@ -14,6 +18,16 @@ static int text_width(ta_Font font, const char *text, int len) {
 static int text_height(ta_Font font) {
   (void) font;
   return 12;
+}
+
+static void draw_icon(void *user, ta_Context *ctx, int icon, ta_Rect rect,
+  ta_Color color)
+{
+  (void) user;
+  (void) ctx;
+  (void) icon;
+  (void) rect;
+  (void) color;
 }
 
 static void test_registry(ta_Context *ctx) {
@@ -188,10 +202,90 @@ static void test_core_widgets(ta_Context *ctx) {
   ta_set_focus(ctx, 0);
 }
 
+static void test_component_widgets(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const tabs[3] = { "Video", "Text", "Audio" };
+  const char *const options[3] = { "One", "Two", "Three" };
+  char text[32] = "Ada";
+  int checked = 1;
+  int radio = 1;
+  int active = 0;
+  int open = 1;
+  float value = 40.0f;
+  int select_index = 1;
+  ta_UiButtonDesc button;
+  ta_UiButtonDesc disabled;
+  const ta_AccessibilityNode *node;
+
+  memset(&button, 0, sizeof(button));
+  button.label = "Render";
+  button.id = 501;
+  memset(&disabled, 0, sizeof(disabled));
+  disabled.label = "Disabled";
+  disabled.id = 502;
+  disabled.flags = TA_UI_DISABLED;
+
+  ta_set_focus(ctx, 503);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_begin(ctx);
+  ta_ui_button(ctx, ui, ta_rect(10, 10, 100, 28), &button);
+  ta_ui_button(ctx, ui, ta_rect(10, 50, 100, 28), &disabled);
+  ta_ui_text_input(ctx, ui, ta_rect(10, 90, 200, 28), text,
+    (int) sizeof(text), 503, "Name", 0);
+  ta_ui_checkbox(ctx, ui, ta_rect(10, 130, 200, 28), "Muted", &checked);
+  ta_ui_radio(ctx, ui, ta_rect(10, 170, 200, 28), "Radio", &radio, 1);
+  ta_ui_slider(ctx, ui, ta_rect(10, 210, 200, 28), "Scale", &value,
+    0.0f, 100.0f, "%", 0);
+  ta_ui_tabs(ctx, ui, ta_rect(10, 250, 300, 28), tabs, 3, &active);
+  ta_ui_section_header(ctx, ui, ta_rect(10, 290, 200, 28), "Transform",
+    &open, 601);
+  ta_ui_select(ctx, ui, ta_rect(10, 330, 200, 28), options, 3,
+    &select_index, 701);
+  ta_end(ctx);
+
+  node = find_label(ctx, "Render");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(!node->is_disabled);
+  node = find_label(ctx, "Disabled");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(node->is_disabled);
+  node = ta_accessibility_find_node(ctx, 503);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(strcmp(node->label, "Name") == 0);
+  assert(strcmp(node->value, "Ada") == 0);
+  assert(node->is_focused);
+  node = find_label(ctx, "Muted");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_CHECKBOX);
+  assert(node->is_checked);
+  node = find_label(ctx, "Radio");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_RADIO_BUTTON);
+  assert(node->is_checked && node->is_selected);
+  node = find_label(ctx, "Scale");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SLIDER);
+  assert(strcmp(node->value, "40%") == 0);
+  assert(node->has_numeric_value && node->numeric_value == 40.0);
+  node = find_label(ctx, "Video");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TAB);
+  assert(node->is_selected);
+  node = find_label(ctx, "Text");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TAB);
+  assert(!node->is_selected);
+  node = find_label(ctx, "Transform");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE);
+  assert(node->is_expanded);
+  node = ta_accessibility_find_node(ctx, 701);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_POPUP_BUTTON);
+  assert(strcmp(node->value, "Two") == 0);
+  assert(!node->is_expanded);
+  ta_set_focus(ctx, 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
   ta_Context *ctx;
+  ta_UiTheme theme;
+  ta_Ui ui;
+  ta_UiFonts fonts;
 
   assert(ta_arena_init(&arena, memory, sizeof(memory)));
   ctx = ta_context_create(&arena, NULL);
@@ -199,11 +293,22 @@ int main(void) {
   ctx->text_width = text_width;
   ctx->text_height = text_height;
 
+  memset(&fonts, 0, sizeof(fonts));
+  fonts.body = &font_marker;
+  fonts.small = &font_marker;
+  fonts.label = &font_marker;
+  fonts.title = &font_marker;
+  fonts.mono = &font_marker;
+  ta_ui_theme_default(&theme);
+  ta_ui_init(&ui, &theme, fonts, draw_icon, NULL);
+
   test_registry(ctx);
   test_capacity(ctx);
   test_actions(ctx);
   test_core_widgets(ctx);
+  test_component_widgets(ctx, &ui);
 
-  printf("accessibility ok: registry, capacity, actions, core widgets\n");
+  printf("accessibility ok: registry, capacity, actions, core and"
+    " component widgets\n");
   return 0;
 }

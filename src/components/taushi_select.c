@@ -267,10 +267,28 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
           changed = 1;
           select_close_popup(context, id);
         }
+        {
+          ta_AccessibilityNode *node = ta_accessibility_register(ctx,
+            item_id, TA_ACCESSIBILITY_ROLE_OPTION, item, labels[i], NULL);
+          if (node) {
+            node->is_focused = ctx->focus == item_id;
+            node->is_selected = i == *selected;
+          }
+        }
       }
       ta_end_window(context);
     }
   }
 
+  {
+    const char *value = (*selected >= 0 && *selected < count)
+      ? labels[*selected] : "";
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, NULL, value);
+    if (node) {
+      node->is_focused = focus;
+      node->is_expanded = ctx->ui_popup_owner == id;
+    }
+  }
   return changed;
 }
