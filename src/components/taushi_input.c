@@ -640,14 +640,12 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if (config->flags & TA_UI_SLIDER_HASHMARKS) {
     int index;
-    if (hovered || focused) {
-      for (index = 1; index <= 9; index++) {
-        ta_Rect mark = ta_rect(rect.x + rect.w * index / 10 - 1,
-          rect.y + rect.h / 2 - 1, 1, 2);
-        ta_draw_rect(ctx, mark, t->hashmark);
-      }
+    for (index = 1; index <= 9; index++) {
+      ta_Rect mark = ta_rect(rect.x + rect.w * index / 10 - 1,
+        rect.y + rect.h / 2 - 1, 1, 2);
+      ta_draw_rect(ctx, mark, t->hashmark);
     }
-    if (hovered || focused) {
+    {
       ta_Rect thumb = ta_rect(rect.x + (int) ((float) rect.w * percentage),
         rect.y + (rect.h - (t->control_md / 2)) / 2, 3,
         t->control_md / 2);
@@ -655,7 +653,11 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (thumb.x + thumb.w > rect.x + rect.w - 2) {
         thumb.x = rect.x + rect.w - 2 - thumb.w;
       }
-      ta_ui_round_rect(ctx, thumb, 2.0f, t->slider_thumb);
+      {
+        ta_Color thumb_color = t->slider_thumb;
+        if (hovered || focused) { thumb_color.a = 235; }
+        ta_ui_round_rect(ctx, thumb, 2.0f, thumb_color);
+      }
     }
   }
   if (label) {
