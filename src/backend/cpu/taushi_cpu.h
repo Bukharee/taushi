@@ -11,7 +11,7 @@
 #include "taushi_gpu.h"
 #include "taushi_cache.h"
 
-#define TA_CPU_MAX_TEXTURES 16
+#define TA_CPU_MAX_TEXTURES 32
 
 typedef struct {
   int width, height;
