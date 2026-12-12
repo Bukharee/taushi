@@ -803,6 +803,95 @@ static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static void test_number_scrub(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 240, 200, 28);
+  ta_UiNumberInputConfig config;
+  char buffer[32] = "";
+  float number = 5.0f;
+  int res;
+
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.step = 0.5f;
+  config.precision = 2;
+  config.flags = 0;
+  config.decimal_separator = '.';
+
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(strcmp(buffer, "5.00") == 0);
+
+  /* The value area still takes the caret and starts text editing. */
+  ta_input_mousemove(ctx, rect.x + 80, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousedown(ctx, rect.x + 80, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mouseup(ctx, rect.x + 80, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(ctx->focus == 304);
+
+  /* Pressing the left strip starts a scrub: 24px right is 24 steps. */
+  ta_input_mousemove(ctx, rect.x + 8, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousedown(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 5.0f) < 0.001f);
+  assert(ctx->ui_number_scrub_id == 304);
+  ta_input_mousemove(ctx, rect.x + 32, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 17.0f) < 0.001f);
+  assert(strcmp(buffer, "17.00") == 0);
+
+  /* Shift is 0.1x and Alt is 10x while scrubbing. */
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_mousemove(ctx, rect.x + 42, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(fabsf(number - 17.5f) < 0.001f);
+  ta_input_keydown(ctx, TA_KEY_ALT);
+  ta_input_mousemove(ctx, rect.x + 44, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_keyup(ctx, TA_KEY_ALT);
+  assert(fabsf(number - 27.5f) < 0.001f);
+  assert(strcmp(buffer, "27.50") == 0);
+
+  ta_input_mouseup(ctx, rect.x + 44, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(ctx->ui_number_scrub_id == 0);
+  assert(ctx->focus == 304);
+
+  /* Release, then type past the maximum and commit with Enter. */
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "999");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(number == 100.0f);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  res = frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer),
+    304);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res & TA_RES_SUBMIT);
+  assert(number == 100.0f);
+  assert(strcmp(buffer, "100.00") == 0);
+  assert(ctx->focus == 0);
+
+  /* Escape restores the last committed model value, not the typed text. */
+  number = 12.0f;
+  ta_set_focus(ctx, 304);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_text(ctx, "77");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 77.0f) < 0.001f);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(fabsf(number - 12.0f) < 0.001f);
+  assert(strcmp(buffer, "12.00") == 0);
+  assert(ctx->focus == 0);
+}
+
 static int radio_group_frame(ta_Context *ctx, const ta_Ui *ui,
   const ta_UiRadioItem *items, int count, int *selected)
 {
@@ -1824,6 +1913,7 @@ int main(void) {
   test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
+  test_number_scrub(ctx, &ui);
   test_color_input(ctx, &ui);
   test_slider_ex(ctx, &ui);
   test_toggle_group(ctx, &ui);

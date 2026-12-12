@@ -77,6 +77,20 @@ static char number_decimal_separator(char separator)
 }
 
 
+/* The left strip of a number field drag-scrubs instead of placing the text
+** caret. 32px covers the padding/label area of compact property fields. */
+enum { TA_NUMBER_SCRUB_WIDTH = 32 };
+
+
+static float number_scrub_multiplier(const ta_Context *ctx)
+{
+  float multiplier = 1.0f;
+  if (ctx->key_down & TA_KEY_SHIFT) { multiplier *= 0.1f; }
+  if (ctx->key_down & TA_KEY_ALT) { multiplier *= 10.0f; }
+  return multiplier;
+}
+
+
 static void number_format_value(char *buffer, int capacity, double value,
   int precision, char decimal_separator)
 {
@@ -157,6 +171,10 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int gained_focus;
   int textbox_was_active;
   int increment_changed = 0;
+  int cancelled = 0;
+  int scrubbing = 0;
+  int scrub_width;
+  ta_Rect scrub_rect;
   int res = 0;
   int textbox_options;
   int event_index;
@@ -185,6 +203,12 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       decimal_separator);
   }
 
+  /* A new edit session remembers the model value Escape restores. */
+  if (gained_focus) {
+    ctx->ui_number_commit_id = id;
+    ctx->ui_number_commit_value = *value;
+  }
+
   if (focus && interactive) {
     float delta = step != 0.0f ? step : 1.0f;
     for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
@@ -210,13 +234,55 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         ctx->textbox.cursor = (uint32_t) strlen(buffer);
         ctx->textbox.anchor = ctx->textbox.cursor;
       }
+      ctx->ui_number_commit_id = id;
+      ctx->ui_number_commit_value = *value;
       res |= TA_RES_CHANGE;
+    }
+  }
+
+  /* Drag-scrub lives on the left strip so the rest of the field still places
+  ** the text caret. Deltas are consumed per frame, which keeps modifier
+  ** changes immediate and needs no per-frame allocation. */
+  scrub_width = rect.w < TA_NUMBER_SCRUB_WIDTH
+    ? rect.w : TA_NUMBER_SCRUB_WIDTH;
+  scrub_rect = ta_rect(rect.x, rect.y, scrub_width, rect.h);
+  scrubbing = interactive && !ctx->popup_modal &&
+    ctx->ui_number_scrub_id == id;
+  if (interactive && !ctx->popup_modal &&
+      (ctx->mouse_pressed & TA_MOUSE_LEFT) &&
+      ta_mouse_over(ctx, scrub_rect)) {
+    scrubbing = 1;
+    ctx->ui_number_scrub_id = id;
+    ctx->ui_number_scrub_last_x = ctx->mouse_pos.x;
+  }
+  if (scrubbing && !(ctx->mouse_down & TA_MOUSE_LEFT)) {
+    ctx->ui_number_scrub_id = 0;
+    scrubbing = 0;
+  }
+  if (scrubbing) {
+    int delta_x = ctx->mouse_pos.x - ctx->ui_number_scrub_last_x;
+    ctx->ui_number_scrub_last_x = ctx->mouse_pos.x;
+    if (delta_x != 0) {
+      float next = *value + (float) delta_x *
+        (step != 0.0f ? step : 1.0f) * number_scrub_multiplier(ctx);
+      if (next < minimum) { next = minimum; }
+      if (next > maximum) { next = maximum; }
+      if (next != *value) {
+        *value = next;
+        number_format_value(buffer, capacity, (double) *value, precision,
+          decimal_separator);
+        ctx->ui_number_commit_id = id;
+        ctx->ui_number_commit_value = *value;
+        res |= TA_RES_CHANGE;
+      }
     }
   }
 
   text_input_frame(ctx, ui, rect, id, flags);
   textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC |
     (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+  /* Suppress the textbox on a scrub press so it cannot start a selection. */
+  if (scrubbing) { textbox_options |= TA_OPT_NOINTERACT; }
   res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect, textbox_options,
     decimal_separator);
 
@@ -226,6 +292,31 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
 
   if (focus && interactive) {
+    for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
+      if (ctx->edit_events[event_index].command == TA_EDIT_CANCEL) {
+        cancelled = 1;
+        break;
+      }
+    }
+  }
+  if (cancelled) {
+    if (ctx->ui_number_commit_id == id &&
+        *value != ctx->ui_number_commit_value) {
+      *value = ctx->ui_number_commit_value;
+      res |= TA_RES_CHANGE;
+    }
+    if (*value < minimum) { *value = minimum; }
+    if (*value > maximum) { *value = maximum; }
+    number_format_value(buffer, capacity, (double) *value, precision,
+      decimal_separator);
+    if (scrubbing) {
+      ctx->ui_number_scrub_id = 0;
+      scrubbing = 0;
+      ta_set_focus(ctx, 0);
+    }
+  }
+
+  if (focus && interactive && !cancelled) {
     if (number_parse_value(buffer, decimal_separator, &parsed)) {
       float clamped = (float) parsed;
       if (clamped < minimum) { clamped = minimum; }
@@ -243,6 +334,8 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (*value > maximum) { *value = maximum; }
     number_format_value(buffer, capacity, (double) *value, precision,
       decimal_separator);
+    ctx->ui_number_commit_id = id;
+    ctx->ui_number_commit_value = *value;
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,

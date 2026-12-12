@@ -135,13 +135,16 @@ int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
 /* Numeric field with range, step and commit-on-submit/blur. `buffer` is
-** caller-owned scratch storage that persists while the field is edited. */
+** caller-owned scratch storage that persists while the field is edited.
+** Dragging the left 32px strip scrubs the value by horizontal delta * step
+** (Shift 0.1x, Alt 10x); clicking the rest of the field still edits text.
+** Escape restores the last committed model value. */
 int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, float minimum, float maximum, float step, int precision,
   char *buffer, int capacity, ta_Id id, int flags);
 /* Locale-aware number field. Both '.' and the configured separator are
 ** accepted while editing; the committed display uses the configured
-** separator. */
+** separator. Scrub and Escape behavior match ta_ui_number_input. */
 int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, const ta_UiNumberInputConfig *config,
   char *buffer, int capacity, ta_Id id);

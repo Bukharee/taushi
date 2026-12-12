@@ -553,6 +553,14 @@ struct ta_Context {
   char ui_select_type_ahead[TA_SELECT_TYPE_AHEAD_CAPACITY];
   /* Active row of the open themed menu. Only one menu popup can be open. */
   int ui_menu_active;
+  /* Numeric-field edit session. `ui_number_commit_id` names the field whose
+  ** last committed model value is `ui_number_commit_value`; Escape restores
+  ** it. `ui_number_scrub_id` owns an active drag-scrub and
+  ** `ui_number_scrub_last_x` is the pointer x of its last consumed delta. */
+  ta_Id ui_number_commit_id;
+  float ui_number_commit_value;
+  ta_Id ui_number_scrub_id;
+  int ui_number_scrub_last_x;
   /* Tooltip hover clock. `ui_tooltip_start` is the context time when the
   ** pointer began resting on `ui_tooltip_id`. */
   ta_Id ui_tooltip_id;
