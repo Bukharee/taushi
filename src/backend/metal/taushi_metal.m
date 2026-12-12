@@ -16,7 +16,9 @@
 #include "taushi.h"
 
 #define TA_METAL_FRAME_SLOTS 3
-#define TA_METAL_UPLOAD_SCRATCH (8u * 1024u * 1024u)
+/* R8 textures are expanded to RGBA on upload. The editor's 2048x2048 glyph
+** atlas needs 16 MiB expanded; keep headroom for one image upload too. */
+#define TA_METAL_UPLOAD_SCRATCH (32u * 1024u * 1024u)
 
 typedef struct {
   float x, y;
