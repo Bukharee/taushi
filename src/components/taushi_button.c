@@ -150,3 +150,67 @@ int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   desc.id = id;
   return ta_ui_button(ctx, ui, rect, &desc);
 }
+
+int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const char *const *labels, int count, int *selected,
+  ta_Id id)
+{
+  const ta_UiTheme *t;
+  int index;
+  int changed = 0;
+  int cluster_width;
+  int label_width = 0;
+  ta_Rect cluster;
+  if (!ctx || !ui || !ui->theme || !labels || count <= 0 || !selected) {
+    return 0;
+  }
+  t = ui->theme;
+  if (*selected < 0) { *selected = 0; }
+  if (*selected >= count) { *selected = count - 1; }
+  if (label) {
+    label_width = ctx->text_width(ui->fonts.label, label, -1) + t->pad_x * 2;
+  }
+  cluster_width = rect.w - t->pad_x - label_width;
+  if (cluster_width < count * t->control_sm) {
+    cluster_width = count * t->control_sm;
+  }
+  cluster = ta_rect(rect.x + rect.w - t->pad_x - cluster_width,
+    rect.y + t->pad_y / 2, cluster_width, rect.h - t->pad_y);
+  ta_ui_frame(ctx, ui, rect, t->input, tui_with_alpha(t->border, 0),
+    (float) t->radius_md, 0);
+  if (label) {
+    ta_ui_label(ctx, ui, ui->fonts.label,
+      ta_rect(rect.x + t->pad_x, rect.y, label_width, rect.h), label,
+      t->text_muted, TA_UI_TEXT_LEFT);
+  }
+  ta_ui_round_rect(ctx, cluster, (float) t->radius_sm, t->surface_raised);
+  for (index = 0; index < count; index++) {
+    ta_Rect segment = ta_rect(cluster.x + cluster.w * index / count,
+      cluster.y, cluster.w / count, cluster.h);
+    ta_Id segment_id = (id ? id : ta_get_id(ctx, &selected,
+      (int) sizeof(selected))) ^ (ta_Id) (index * 0x9e3779b9u);
+    int hovered;
+    ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
+    hovered = ctx->hover == segment_id;
+    if (*selected == index) {
+      ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+        t->surface_pressed);
+    } else if (hovered) {
+      ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+        t->surface_hover);
+    }
+    ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
+      *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
+    if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
+        ctx->mouse_pressed_id == segment_id && *selected != index) {
+      *selected = index;
+      changed = 1;
+    }
+  }
+  if (id) {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, rect, label, labels[*selected]);
+    if (node) { node->is_selected = 1; }
+  }
+  return changed;
+}

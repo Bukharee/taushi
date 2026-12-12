@@ -145,6 +145,9 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, const ta_UiNumberInputConfig *config,
   char *buffer, int capacity, ta_Id id);
+int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const char *const *labels, int count, int *selected,
+  ta_Id id);
 int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *selected, int value);
 /* One row of a radio group. The whole `rect` is the hit target. Values may be

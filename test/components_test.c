@@ -622,6 +622,30 @@ static void test_text_input_selection(ta_Context *ctx, const ta_Ui *ui,
   assert(found_selection);
 }
 
+static void test_toggle_group(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[3] = { "Left", "Center", "Right" };
+  ta_Rect rect = ta_rect(0, 160, 200, 28);
+  int selected = 0;
+  int changed;
+  ta_input_mousemove(ctx, 150, 174);
+  begin(ctx);
+  changed = ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected,
+    502);
+  end(ctx);
+  assert(changed == 0);
+  ta_input_mousedown(ctx, 150, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 502);
+  end(ctx);
+  ta_input_mouseup(ctx, 150, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected,
+    502);
+  end(ctx);
+  assert(changed == 1);
+  assert(selected == 2);
+}
+
 static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 80, 200, 28);
   ta_UiSliderConfig config;
@@ -1764,6 +1788,7 @@ int main(void) {
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
   test_slider_ex(ctx, &ui);
+  test_toggle_group(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_long_list(ctx, &ui);
