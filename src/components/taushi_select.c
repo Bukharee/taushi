@@ -11,7 +11,8 @@ static ta_Rect select_popup_rect(const ta_UiTheme *theme, ta_Rect anchor,
   int count)
 {
   int item_height = theme->control_sm;
-  int height = count * item_height + theme->pad_x * 2;
+  int height = count * item_height + (count - 1) * theme->gap +
+    theme->pad_x * 2;
   return ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
 }
 

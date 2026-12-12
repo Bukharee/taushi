@@ -1008,6 +1008,28 @@ static void test_select_labeled(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static void test_select_long_list(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[12] = {
+    "One", "Two", "Three", "Four", "Five", "Six",
+    "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"
+  };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  const ta_UiTheme *theme = ui->theme;
+  int selected = 0;
+  int item_y;
+
+  open_select_with_mouse(ctx, ui, rect, labels, 12, &selected, 77);
+  item_y = rect.y + rect.h + 2 + theme->pad_x +
+    11 * (theme->control_sm + theme->gap) + theme->control_sm / 2;
+  ta_input_mousemove(ctx, 40, item_y);
+  draw_select(ctx, ui, rect, labels, 12, &selected, 77);
+  ta_input_mousedown(ctx, 40, item_y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, 12, &selected, 77);
+  ta_input_mouseup(ctx, 40, item_y, TA_MOUSE_LEFT);
+  draw_select(ctx, ui, rect, labels, 12, &selected, 77);
+  assert(selected == 11);
+}
+
 static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
@@ -1712,6 +1734,7 @@ int main(void) {
   test_number_and_radio(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
+  test_select_long_list(ctx, &ui);
   test_select_labeled(ctx, &ui);
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
