@@ -423,6 +423,27 @@ void ta_pop_clip_rect(ta_Context *context) {
 }
 
 
+void ta_clip_push(ta_Context *context, ta_Rect rect) {
+  ta_GpuCommand *command;
+  ta_push_clip_rect(context, rect);
+  command = ta_push_command(context, TA_GPU_CLIP_PUSH);
+  if (command) {
+    ta_Rect clip = ta_get_clip_rect(context);
+    command->x = (float) clip.x;
+    command->y = (float) clip.y;
+    command->w = (float) clip.w;
+    command->h = (float) clip.h;
+  }
+}
+
+
+void ta_clip_pop(ta_Context *context) {
+  if (context->clip_stack.idx == 0) { return; }
+  ta_pop_clip_rect(context);
+  ta_push_command(context, TA_GPU_CLIP_POP);
+}
+
+
 ta_Rect ta_get_clip_rect(ta_Context *context) {
   /* outside of any container the clip rect is unconstrained; this allows
   ** commands to be drawn before the first window (a background, for example) */

@@ -593,6 +593,12 @@ void ta_push_id(ta_Context *context, const void *data, int size);
 void ta_pop_id(ta_Context *context);
 void ta_push_clip_rect(ta_Context *context, ta_Rect rect);
 void ta_pop_clip_rect(ta_Context *context);
+/* Clip both the immediate-mode cull stack and the painter. Use these around
+** scroll viewports and popups. ta_push_clip_rect only constrains CPU-side
+** culling; it deliberately does not add painter clip commands for every
+** label. */
+void ta_clip_push(ta_Context *context, ta_Rect rect);
+void ta_clip_pop(ta_Context *context);
 ta_Rect ta_get_clip_rect(ta_Context *context);
 int ta_check_clip(ta_Context *context, ta_Rect rect);
 ta_Container* ta_get_current_container(ta_Context *context);
