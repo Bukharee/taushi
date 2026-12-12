@@ -206,6 +206,31 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       *selected = index;
       changed = 1;
     }
+    if (ctx->focus == segment_id) {
+      int next = index;
+      if ((ctx->key_released & TA_KEY_SPACE) ||
+          (ctx->key_pressed & TA_KEY_RETURN)) {
+        if (*selected != index) {
+          *selected = index;
+          changed = 1;
+        }
+      }
+      if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_UP)) {
+        next = (index + count - 1) % count;
+      }
+      if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_DOWN)) {
+        next = (index + 1) % count;
+      }
+      if (ctx->key_pressed & TA_KEY_HOME) { next = 0; }
+      if (ctx->key_pressed & TA_KEY_END) { next = count - 1; }
+      if (next != index) {
+        *selected = next;
+        ta_set_focus(ctx, (id ? id : ta_get_id(ctx, &selected,
+          (int) sizeof(selected))) ^
+          (ta_Id) (next * 0x9e3779b9u));
+        changed = 1;
+      }
+    }
   }
   if (id) {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
