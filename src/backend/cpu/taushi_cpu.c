@@ -73,12 +73,122 @@ static ta_CpuTexture *find_texture(ta_CpuBackend *backend,
   return &backend->textures[index - 1];
 }
 
+typedef struct {
+  int red;
+  int green;
+  int blue;
+  int alpha;
+} CpuTexel;
+
+static int clamp_texture_coordinate(int value, int high) {
+  if (value < 0) { return 0; }
+  if (value > high) { return high; }
+  return value;
+}
+
+static CpuTexel read_texel(const ta_CpuTexture *texture, int x, int y) {
+  CpuTexel texel;
+  x = clamp_texture_coordinate(x, texture->width - 1);
+  y = clamp_texture_coordinate(y, texture->height - 1);
+  if (texture->format == TA_TEXTURE_R8) {
+    int coverage = ((const unsigned char*) texture->pixels)[
+      y * texture->width + x];
+    texel.red = coverage;
+    texel.green = coverage;
+    texel.blue = coverage;
+    texel.alpha = 255;
+    return texel;
+  }
+  {
+    const unsigned char *pixel =
+      ((const unsigned char*) texture->pixels) +
+      (y * texture->width + x) * 4;
+    texel.red = pixel[0];
+    texel.green = pixel[1];
+    texel.blue = pixel[2];
+    texel.alpha = pixel[3];
+    if (texture->format == TA_TEXTURE_BGRA8) {
+      int temporary = texel.red;
+      texel.red = texel.blue;
+      texel.blue = temporary;
+    }
+  }
+  return texel;
+}
+
+/*
+** Sample one texture at normalized coordinates. Nearest sampling keeps the
+** exact texel grid used by glyph atlases and pixel art. Smooth sampling
+** filters four neighbours for scaled images and icon atlases; the CPU backend
+** previously ignored TA_TEXTURE_SMOOTH and visibly aliased scaled art.
+*/
+static CpuTexel sample_texture(const ta_CpuTexture *texture, float u, float v,
+  int linear)
+{
+  float texture_x;
+  float texture_y;
+  int x;
+  int y;
+  if (texture->width <= 0 || texture->height <= 0) {
+    CpuTexel empty = { 0, 0, 0, 0 };
+    return empty;
+  }
+  if (u < 0.0f) { u = 0.0f; }
+  if (u > 1.0f) { u = 1.0f; }
+  if (v < 0.0f) { v = 0.0f; }
+  if (v > 1.0f) { v = 1.0f; }
+  texture_x = u * (float) texture->width;
+  texture_y = v * (float) texture->height;
+  if (!linear) {
+    return read_texel(texture, (int) texture_x, (int) texture_y);
+  }
+  texture_x -= 0.5f;
+  texture_y -= 0.5f;
+  x = (int) floorf(texture_x);
+  y = (int) floorf(texture_y);
+  {
+    float fraction_x = texture_x - (float) x;
+    float fraction_y = texture_y - (float) y;
+    CpuTexel top_left = read_texel(texture, x, y);
+    CpuTexel top_right = read_texel(texture, x + 1, y);
+    CpuTexel bottom_left = read_texel(texture, x, y + 1);
+    CpuTexel bottom_right = read_texel(texture, x + 1, y + 1);
+    CpuTexel result;
+    float top_red = (float) top_left.red +
+      ((float) top_right.red - (float) top_left.red) * fraction_x;
+    float top_green = (float) top_left.green +
+      ((float) top_right.green - (float) top_left.green) * fraction_x;
+    float top_blue = (float) top_left.blue +
+      ((float) top_right.blue - (float) top_left.blue) * fraction_x;
+    float top_alpha = (float) top_left.alpha +
+      ((float) top_right.alpha - (float) top_left.alpha) * fraction_x;
+    float bottom_red = (float) bottom_left.red +
+      ((float) bottom_right.red - (float) bottom_left.red) * fraction_x;
+    float bottom_green = (float) bottom_left.green +
+      ((float) bottom_right.green - (float) bottom_left.green) * fraction_x;
+    float bottom_blue = (float) bottom_left.blue +
+      ((float) bottom_right.blue - (float) bottom_left.blue) * fraction_x;
+    float bottom_alpha = (float) bottom_left.alpha +
+      ((float) bottom_right.alpha - (float) bottom_left.alpha) * fraction_x;
+    result.red = (int) (top_red + (bottom_red - top_red) * fraction_y + 0.5f);
+    result.green =
+      (int) (top_green + (bottom_green - top_green) * fraction_y + 0.5f);
+    result.blue =
+      (int) (top_blue + (bottom_blue - top_blue) * fraction_y + 0.5f);
+    result.alpha =
+      (int) (top_alpha + (bottom_alpha - top_alpha) * fraction_y + 0.5f);
+    return result;
+  }
+}
+
 static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
   const ta_GpuCommand *command)
 {
   ta_CpuTexture *texture = find_texture(paint->backend, command->texture);
   uint32_t glyph_index;
+  int linear;
   if (!texture || !texture->pixels) { return; }
+  linear = (texture->flags & TA_TEXTURE_SMOOTH) != 0;
   for (glyph_index = 0; glyph_index < command->data1; glyph_index++) {
     uint32_t glyph_offset = command->data0 + glyph_index;
     const ta_Glyph *glyph;
@@ -88,8 +198,7 @@ static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
     for (y = (int) glyph->y; y < (int) (glyph->y + glyph->h); y++) {
       for (x = (int) glyph->x; x < (int) (glyph->x + glyph->w); x++) {
         float texture_u, texture_v;
-        int texture_x, texture_y;
-        int coverage;
+        CpuTexel texel;
         if (x < paint->clip_rect.x ||
             x >= paint->clip_rect.x + paint->clip_rect.w ||
             y < paint->clip_rect.y ||
@@ -100,32 +209,16 @@ static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
           (float) (x - (int) glyph->x + 0.5f) / glyph->w;
         texture_v = glyph->v0 + (glyph->v1 - glyph->v0) *
           (float) (y - (int) glyph->y + 0.5f) / glyph->h;
-        texture_x = (int) (texture_u * texture->width);
-        texture_y = (int) (texture_v * texture->height);
-        if (texture_x < 0 || texture_x >= texture->width ||
-            texture_y < 0 || texture_y >= texture->height) {
-          continue;
-        }
+        texel = sample_texture(texture, texture_u, texture_v, linear);
         if (texture->format == TA_TEXTURE_R8) {
-          coverage = ((const unsigned char*) texture->pixels)[
-            texture_y * texture->width + texture_x];
           blend(paint->backend, x, y, command->color.r, command->color.g,
-            command->color.b, command->color.a * coverage / 255);
+            command->color.b, command->color.a * texel.red / 255);
         } else if (texture->format == TA_TEXTURE_RGBA8 ||
                    texture->format == TA_TEXTURE_BGRA8) {
-          const unsigned char *pixel =
-            ((const unsigned char*) texture->pixels) +
-            (texture_y * texture->width + texture_x) * 4;
-          int red = pixel[0], green = pixel[1], blue = pixel[2];
-          int alpha = pixel[3];
-          if (texture->format == TA_TEXTURE_BGRA8) {
-            int temporary = red;
-            red = blue;
-            blue = temporary;
-          }
-          blend(paint->backend, x, y, red * command->color.r / 255,
-            green * command->color.g / 255, blue * command->color.b / 255,
-            alpha * command->color.a / 255);
+          blend(paint->backend, x, y, texel.red * command->color.r / 255,
+            texel.green * command->color.g / 255,
+            texel.blue * command->color.b / 255,
+            texel.alpha * command->color.a / 255);
         }
       }
     }
@@ -134,45 +227,34 @@ static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
 
 static void draw_texture(CpuPaint *paint, const ta_GpuCommand *command) {
   ta_CpuTexture *texture = find_texture(paint->backend, command->texture);
+  int linear;
   int x, y;
   if (!texture || !texture->pixels) { return; }
+  linear = (texture->flags & TA_TEXTURE_SMOOTH) != 0;
   for (y = (int) command->y; y < (int) (command->y + command->h); y++) {
     for (x = (int) command->x; x < (int) (command->x + command->w); x++) {
       float texture_u = command->p0 + (command->p2 - command->p0) *
         (float) (x - (int) command->x + 0.5f) / command->w;
       float texture_v = command->p1 + (command->p3 - command->p1) *
         (float) (y - (int) command->y + 0.5f) / command->h;
-      int texture_x, texture_y;
+      CpuTexel texel;
       if (x < paint->clip_rect.x ||
           x >= paint->clip_rect.x + paint->clip_rect.w ||
           y < paint->clip_rect.y ||
           y >= paint->clip_rect.y + paint->clip_rect.h) {
         continue;
       }
-      texture_x = (int) (texture_u * texture->width);
-      texture_y = (int) (texture_v * texture->height);
-      if (texture_x < 0 || texture_x >= texture->width ||
-          texture_y < 0 || texture_y >= texture->height) {
-        continue;
-      }
+      texel = sample_texture(texture, texture_u, texture_v, linear);
       if (texture->format == TA_TEXTURE_R8) {
-        int coverage = ((const unsigned char*) texture->pixels)[
-          texture_y * texture->width + texture_x];
         blend(paint->backend, x, y, command->color.r, command->color.g,
-          command->color.b, command->color.a * coverage / 255);
-      } else {
-        const unsigned char *pixel =
-          ((const unsigned char*) texture->pixels) +
-          (texture_y * texture->width + texture_x) * 4;
-        int red = pixel[0], green = pixel[1], blue = pixel[2];
-        int alpha = pixel[3];
-        if (texture->format == TA_TEXTURE_BGRA8) {
-          int temporary = red;
-          red = blue;
-          blue = temporary;
-        }
-        blend(paint->backend, x, y, red, green, blue,
-          alpha * command->color.a / 255);
+          command->color.b, command->color.a * texel.red / 255);
+      } else if (texture->format == TA_TEXTURE_RGBA8 ||
+                 texture->format == TA_TEXTURE_BGRA8) {
+        blend(paint->backend, x, y,
+          texel.red * command->color.r / 255,
+          texel.green * command->color.g / 255,
+          texel.blue * command->color.b / 255,
+          texel.alpha * command->color.a / 255);
       }
     }
   }
@@ -362,6 +444,7 @@ static int cpu_create_texture(ta_Backend *backend,
   cpu_backend->textures[texture_index].width = description->width;
   cpu_backend->textures[texture_index].height = description->height;
   cpu_backend->textures[texture_index].format = description->format;
+  cpu_backend->textures[texture_index].flags = description->flags;
   cpu_backend->textures[texture_index].pixels = description->native;
   *out_texture = (ta_TextureId) (
     (cpu_backend->texture_generations[texture_index] << 16) |

@@ -16,6 +16,7 @@
 typedef struct {
   int width, height;
   uint32_t format;
+  uint32_t flags;
   const void *pixels;
 } ta_CpuTexture;
 

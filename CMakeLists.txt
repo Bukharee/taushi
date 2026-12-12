@@ -281,6 +281,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(cache_render_test PRIVATE taushi_cpu)
   add_test(NAME cache_render_test COMMAND cache_render_test)
 
+  taushi_test(cpu_texture_filter_test test/cpu_texture_filter_test.c)
+  target_link_libraries(cpu_texture_filter_test PRIVATE taushi_cpu)
+  add_test(NAME cpu_texture_filter_test COMMAND cpu_texture_filter_test)
+
   taushi_test(cache_fuzz_test test/cache_fuzz_test.c)
   target_link_libraries(cache_fuzz_test PRIVATE taushi_cpu)
   add_test(NAME cache_fuzz_test COMMAND cache_fuzz_test 1 300)
