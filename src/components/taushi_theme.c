@@ -187,6 +187,10 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->danger_text = rgba(20, 20, 22, 255);
   t->selection = rgba(87, 156, 255, 110);
   t->caret = t->text;
+  t->track = rgba(28, 28, 30, 255);
+  t->track_active = rgba(72, 72, 76, 255);
+  t->hashmark = rgba(200, 200, 205, 80);
+  t->slider_thumb = rgba(250, 250, 250, 200);
   t->focus_ring = t->brand;
   t->shadow = rgba(0, 0, 0, 90);
   t->radius_xs = 4;
@@ -235,6 +239,10 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->danger_text = rgba(23, 23, 23, 255);
   t->selection = rgba(0, 163, 85, 110);
   t->caret = rgba(250, 250, 250, 255);
+  t->track = rgba(39, 39, 39, 255);
+  t->track_active = rgba(72, 72, 72, 255);
+  t->hashmark = rgba(90, 90, 90, 255);
+  t->slider_thumb = rgba(255, 255, 255, 200);
   t->focus_ring = rgba(0, 163, 85, 255);
   t->shadow = rgba(0, 0, 0, 90);
   t->radius_xs = 4;

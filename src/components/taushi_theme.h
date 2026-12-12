@@ -44,6 +44,10 @@ typedef struct {
   ta_Color danger_text;
   ta_Color selection;
   ta_Color caret;
+  ta_Color track;
+  ta_Color track_active;
+  ta_Color hashmark;
+  ta_Color slider_thumb;
   ta_Color focus_ring;
   ta_Color shadow;
 

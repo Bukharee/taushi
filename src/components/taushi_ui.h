@@ -164,6 +164,26 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
   int precision);
+
+enum {
+  /* Draw nine tick marks and a thumb while hovered or focused. */
+  TA_UI_SLIDER_HASHMARKS = 1u << 0
+};
+
+typedef struct {
+  float minimum;
+  float maximum;
+  float step;               /* 0 = continuous */
+  const char *suffix;
+  int precision;
+  int flags;
+} ta_UiSliderConfig;
+
+/* Label-inside slider used by property panels. The label sits left, the value
+** is right-aligned and the filled track carries the state. */
+int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, float *value, const ta_UiSliderConfig *config,
+  ta_Id id);
 int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *checked);
 int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,

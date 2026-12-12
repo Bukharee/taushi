@@ -622,6 +622,37 @@ static void test_text_input_selection(ta_Context *ctx, const ta_Ui *ui,
   assert(found_selection);
 }
 
+static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 80, 200, 28);
+  ta_UiSliderConfig config;
+  float value = 0.0f;
+  int res;
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.step = 10.0f;
+  config.suffix = "%";
+  config.precision = 0;
+  config.flags = TA_UI_SLIDER_HASHMARKS;
+
+  ta_input_mousemove(ctx, 110, 94);
+  begin(ctx);
+  res = ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
+  end(ctx);
+  assert(res == 0);
+  assert(ctx->hover == 501);
+
+  ta_input_mousedown(ctx, 110, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 110, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
+  end(ctx);
+  assert(value == 60.0f);
+  assert(ctx->focus == 501);
+}
+
 static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect number_rect = ta_rect(0, 240, 200, 28);
   ta_Rect radio_rect = ta_rect(0, 280, 200, 28);
@@ -1732,6 +1763,7 @@ int main(void) {
   test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
+  test_slider_ex(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_long_list(ctx, &ui);
