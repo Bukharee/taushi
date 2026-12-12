@@ -122,7 +122,7 @@ static void select_move_active(ta_Context *context, int count)
 }
 
 static void select_draw_control(ta_Context *context, const ta_Ui *ui,
-  ta_Rect rect, const char *label, ta_Id id)
+  ta_Rect rect, const char *prefix, const char *value, ta_Id id)
 {
   const ta_UiTheme *theme = ui->theme;
   int focus = context->focus == id;
@@ -132,22 +132,38 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
   int icon_size = theme->icon_size - 2;
   ta_Rect icon_rect = ta_rect(rect.x + rect.w - theme->pad_x - icon_size,
     rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
-  ta_Rect label_rect = tui_inset(rect, theme->pad_x);
-  label_rect.w -= icon_size + 4;
+  ta_Rect content_rect = tui_inset(rect, theme->pad_x);
+  ta_Rect prefix_rect = content_rect;
+  ta_Rect value_rect;
+  int value_width;
+  content_rect.w -= icon_size + 6;
+  prefix_rect = content_rect;
+  value_width = value ? context->text_width(ui->fonts.body, value,
+    (int) strlen(value)) : 0;
+  value_rect = content_rect;
+  value_rect.x = content_rect.x + content_rect.w - value_width;
+  value_rect.w = value_width + 1;
+  prefix_rect.w -= value_width + 6;
+  if (prefix_rect.w < 0) { prefix_rect.w = 0; }
   if (focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(context, rect, (float) theme->radius_md,
-      theme->focus_width, theme->border_strong);
+      theme->focus_width, theme->focus_ring);
   }
   ta_ui_frame(context, ui, rect, fill, border, (float) theme->radius_md,
     theme->border_width);
-  ta_ui_label(context, ui, ui->fonts.body, label_rect, label ? label : "",
-    theme->text, TA_UI_TEXT_LEFT);
+  if (prefix) {
+    ta_ui_label(context, ui, ui->fonts.label, prefix_rect, prefix,
+      theme->text_muted, TA_UI_TEXT_LEFT);
+  }
+  ta_ui_label(context, ui, ui->fonts.body, value_rect, value ? value : "",
+    theme->text, TA_UI_TEXT_RIGHT);
   ta_ui_icon(context, ui, TA_UI_ICON_CHEVRON_DOWN, icon_rect,
     theme->text_muted);
 }
 
-int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
-  const char *const *labels, int count, int *selected, ta_Id id)
+static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
+  const char *prefix, const char *const *labels, int count, int *selected,
+  ta_Id id)
 {
   const ta_UiTheme *theme;
   int interactive;
@@ -240,7 +256,7 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     opened = 1;
   }
 
-  select_draw_control(context, ui, rect,
+  select_draw_control(context, ui, rect, prefix,
     *selected >= 0 && *selected < count ? labels[*selected] : "", id);
 
   if (context->ui_popup_owner == id && !opened) {
@@ -315,4 +331,17 @@ int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     }
   }
   return changed;
+}
+
+int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id)
+{
+  return select_impl(context, ui, rect, NULL, labels, count, selected, id);
+}
+
+int ta_ui_select_labeled(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const char *const *labels, int count, int *selected,
+  ta_Id id)
+{
+  return select_impl(context, ui, rect, label, labels, count, selected, id);
 }

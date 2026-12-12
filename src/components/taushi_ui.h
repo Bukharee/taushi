@@ -172,6 +172,12 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active);
 int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *selected, ta_Id id);
+/* Same select with a muted property label on the left and the committed value
+** right-aligned. The popup, keyboard model and accessibility node are
+** identical to ta_ui_select. */
+int ta_ui_select_labeled(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const char *const *labels, int count, int *selected,
+  ta_Id id);
 /* A labelled menu button with a modal popup list. Returns nonzero when an item
 ** commits and writes its value to `chosen`; returns zero when cancelled or
 ** still open. The popup is a core root, so panels cannot clip it. */

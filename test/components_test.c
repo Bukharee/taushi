@@ -973,6 +973,41 @@ static void test_select_pointer(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->popup_modal == 0);
 }
 
+static void test_select_labeled(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "Low", "Medium", "High" };
+  ta_Rect rect = ta_rect(0, 0, 200, 28);
+  const ta_AccessibilityNode *node;
+  int selected = 1;
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_select_labeled(ctx, ui, rect, "Quality", labels, 3, &selected, 79);
+  end(ctx);
+  assert(selected == 1);
+  node = ta_accessibility_find_node(ctx, 79);
+  assert(node && strcmp(node->value, "Medium") == 0);
+  assert(ctx->ui_popup_owner == 0);
+
+  ta_input_mousemove(ctx, 40, 14);
+  ta_input_mousedown(ctx, 40, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select_labeled(ctx, ui, rect, "Quality", labels, 3, &selected, 79);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select_labeled(ctx, ui, rect, "Quality", labels, 3, &selected, 79);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 79);
+
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  ta_ui_select_labeled(ctx, ui, rect, "Quality", labels, 3, &selected, 79);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(ctx->ui_popup_owner == 0);
+  assert(selected == 1);
+}
+
 static void test_select_keyboard(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
@@ -1677,6 +1712,7 @@ int main(void) {
   test_number_and_radio(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
+  test_select_labeled(ctx, &ui);
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
   test_select_outside_click(ctx, &ui);
