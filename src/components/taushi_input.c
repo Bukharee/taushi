@@ -657,7 +657,7 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   if (label) {
-    ta_Rect label_rect = tui_inset(rect, t->pad_x + t->pad_x / 2);
+    ta_Rect label_rect = tui_inset(rect, t->pad_x + t->pad_x / 4);
     ta_ui_label(ctx, ui, ui->fonts.label, label_rect, label,
       t->field_label, TA_UI_TEXT_LEFT);
   }
