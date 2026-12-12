@@ -897,13 +897,14 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     (ctx->ui_popup_owner == id ? TA_OPT_POPUP_CHILD : 0));
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
-  swatch_size = t->icon_size;
-  swatch = ta_rect(rect.x + rect.w - t->pad_x - swatch_size,
+  swatch_size = t->control_md - t->pad_x;
+  swatch = ta_rect(rect.x + rect.w - t->pad_x - t->pad_x / 2 - swatch_size,
     rect.y + (rect.h - swatch_size) / 2, swatch_size, swatch_size);
   ta_ui_frame(ctx, ui, rect, hovered ? t->input_hover : t->input,
     tui_with_alpha(t->border, 0), (float) t->radius_md, 0);
   ta_ui_label(ctx, ui, ui->fonts.label,
-    ta_rect(rect.x + t->pad_x, rect.y, rect.w / 2, rect.h), label,
+    ta_rect(rect.x + t->pad_x + t->pad_x / 2, rect.y, rect.w / 2, rect.h),
+    label,
     t->field_label, TA_UI_TEXT_LEFT);
   for (index = 0; index < 9 && hex[index]; index++) {
     upper[index] = hex[index];

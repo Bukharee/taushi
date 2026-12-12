@@ -137,7 +137,9 @@ Use the text layout for all geometry:
 - selection rectangles behind the text (one per line eventually; one rectangle
   for the first single-line slice),
 - caret at the cursor cluster,
-- clip to the field inset,
+- clip to the field inset; selection and caret rects stay inside it, and a
+  partially visible text run uses a balanced painter clip instead of an
+  absolute clip set,
 - horizontal scroll to keep the caret visible,
 - focus ring outside the field,
 - placeholder when empty and unfocused,

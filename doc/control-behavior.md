@@ -110,6 +110,24 @@ with a different implementation. Revisit that only as a deliberate
 10. **Focus is restored only by the host or a deliberate control action.**
     Clicking outside a text field commits/clears focus. Escape cancels.
 
+### Clip semantics
+
+- `ta_push_clip_rect` / `ta_pop_clip_rect` intersect only the CPU cull stack.
+  They emit no painter command and only constrain CPU-side culling and rect
+  intersection.
+- `ta_clip_push` / `ta_clip_pop` intersect the same cull stack and also emit
+  a matching `TA_GPU_CLIP_PUSH` / `TA_GPU_CLIP_POP` pair for the painter. Use
+  them around scroll viewports, popups and any draw whose pixels must be
+  bounded in the display list.
+- Every painter clip push has a matching pop on every return path. Partially
+  visible text and icon runs push and pop their own painter clip; fully
+  visible runs are culled only. Each focus-outline corner arc pushes and pops
+  one painter clip.
+- Labels use cull-only pushes; the text service adds a painter clip only when
+  a run is partially visible.
+- Do not emit an absolute clip set from a control. It would replace the clip
+  established by an enclosing scroll viewport or popup.
+
 ## State and token mapping
 
 | State | Fill | Border/ring | Text |
@@ -271,7 +289,19 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
 - Up/Down, Page Up/Page Down and typed edits update the model immediately; the
   displayed buffer is normalized on commit.
 - Never allow a model value that is not representable by the configured range.
-- Optional drag-to-scrub belongs to the editor, not to every field.
+- Drag-scrub lives on the left 32px strip (the whole field when it is
+  narrower). Horizontal pointer movement is multiplied by `step` (1 when
+  `step` is 0), with Shift scaling by 0.1x and Alt/Option by 10x; the
+  multipliers compose and the result clamps to `[min, max]`. This is the
+  inverse of the keyboard step modifiers. The model and formatted buffer
+  update while dragging, release ends the scrub, and scrubbing is suppressed
+  while a modal popup is open.
+- The value area outside the scrub strip remains a text box: a press there
+  places the caret, supports selection and edits the buffer as above. During
+  a scrub the text box is non-interactive so the drag cannot start a text
+  selection.
+- Escape restores the last committed model value, discards typed text that has
+  not been committed, reformats the buffer and clears focus.
 
 ## Button
 
@@ -303,18 +333,80 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
 - Check mark is an icon in a token color, not a font glyph.
 - Disabled state dims both box and label.
 
+## Toggle group
+
+`ta_ui_toggle_group` is a single-select segmented control. An optional
+property label sits on the left and the segments share one rounded cluster on
+the right.
+
+- Click a segment to select it. Press and release must land on the same
+  segment; releasing over a different segment or outside leaves the selection
+  unchanged.
+- Enter (on key press) or Space (on key release) selects the focused segment.
+- Left/Up and Right/Down move selection and focus to the previous/next
+  segment, wrapping at the ends. Home/End move to the first/last segment.
+  Selection and focus move together for these keys.
+- Each segment is a separate Tab stop. Tab alone can focus a segment without
+  changing the selection; Enter or Space then selects it.
+- The selected segment uses the pressed surface, hover uses the hover surface,
+  and labels use normal/muted text.
+- The API does not expose a disabled segment state yet.
+
 ## Slider
 
-- Clicking the track moves the thumb to that position and starts dragging.
-- Dragging continues while the pointer is outside the control.
-- Keyboard: Left/Down decrement, Right/Up increment, Home/End jump to bounds,
-  Shift for a fine step. (Keyboard control is not implemented in the themed
-  slider yet.)
-- Value label follows the theme font and precision; it does not overlap the
-  track.
-- Click and keyboard value changes ease the filled portion over 120ms. Direct
-  dragging snaps to the pointer so the control never lags behind it.
-- Focus ring is visible while dragging. Disabled slider is inert.
+Two themed sliders share the slider role and core keyboard behavior:
+
+- `ta_ui_slider` is the original control: a track with an optional label and
+  right-aligned value, continuous pointer movement, keyboard steps of 1% of
+  the range and an eased fill.
+- `ta_ui_slider_ex` is the property-panel control configured by
+  `ta_UiSliderConfig`: the label sits inside the filled track, the value is
+  right-aligned inside it, the track uses `track`/`track_active`, and the
+  optional marks and thumb use `hashmark`/`slider_thumb`. It has no easing.
+
+Behavior shared by both:
+
+- Clicking anywhere in the control focuses it and moves the value to the
+  pointer position, then starts dragging. Dragging continues while the
+  pointer is outside the control; release ends it.
+- Left/Down decrement and Right/Up increment. Home/End target the configured
+  minimum and maximum. Shift applies a 0.1x fine step. `ta_ui_slider_ex`
+  steps by `config->step` (or `range / 100` when it is 0), applies a 10x
+  coarse step with Alt/Option, and snaps pointer and keyboard results to the
+  step grid when `config->step` is nonzero. `ta_ui_slider` uses `range / 100`
+  as its keyboard step and has no step grid.
+- `TA_UI_SLIDER_HASHMARKS` draws nine tick marks and a thumb only while the
+  property slider is hovered or focused. Without the flag it draws only the
+  fill, label and value.
+- Both format the value with precision and suffix and draw the label and value
+  inside the control rect over the track.
+- `ta_ui_slider` eases click and keyboard value changes over 120ms through
+  `ta_set_time`; direct dragging snaps so the control never lags the pointer.
+  Without a host clock it snaps.
+- Focus ring outside. Both register the slider role with a label, display
+  value, numeric value, minimum and maximum; an accessibility set-value
+  request is clamped to the slider range. Neither slider implements a disabled
+  state yet.
+
+## Color input
+
+`ta_ui_color_input` is a property-row color control, not a text field.
+
+- The row draws an optional label on the left, the current `#RRGGBB` value in
+  uppercase, and a swatch filled from that value on the right. `hex` is
+  caller-owned and the capacity must be at least 10 bytes.
+- The hex text is display-only. Free-form hex entry is not implemented yet.
+- A click on the row opens a palette popup with eight fixed preset swatches in
+  a 4x2 grid. The popup is a modal core root, so it draws above panels and
+  blocks pointer input to the UI underneath; the opener remains a popup
+  child.
+- Clicking a swatch writes its uppercase hex value, closes the popup and
+  returns focus to the opener. Clicking outside closes the popup without
+  changing the value and also returns focus to the opener; the control
+  underneath is not activated.
+- The palette is pointer-only so far: swatch traversal and Escape dismissal
+  are not implemented. The hovered swatch draws a focus-ring outline. Disabled
+  state is also not exposed yet.
 
 ## Tabs
 
@@ -423,20 +515,32 @@ Still a gap for menus:
 | Text: IME marked text | implemented |
 | Text: host spellcheck underline | implemented |
 | Text: undo/redo with bounded history | implemented |
+| Text: multi-line editing and rich text | gap |
 | Spellcheck suggestions, grammar and ignore-word | gap |
 | Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
 | Number field: range, step, commit/clamp | implemented |
 | Number field: Page Up/Down, Shift 10x, Alt 0.1x | implemented |
 | Number field: locale decimal separator | implemented |
+| Number field: drag-scrub from left strip, Shift 0.1x, Alt 10x, clamp | implemented |
+| Number field: Escape restores the last committed value | implemented |
 | Button: release semantics and Space activation | implemented |
-| Slider keyboard control | implemented |
+| Slider: keyboard control in both variants | implemented |
+| Slider: property variant with filled track, step rounding, hashmarks/thumb and accessible numeric value | implemented |
+| Slider: disabled state | gap |
 | Tabs keyboard navigation | implemented |
 | Checkbox/Space and section keyboard toggle | implemented |
 | Radio button (click/Space) | implemented |
 | Radio group arrow navigation | implemented |
+| Toggle group: pointer, Space/Enter, arrows/Home/End | implemented |
+| Toggle group: disabled segments | gap |
 | Select/dropdown with modal popup, active option and type-ahead | implemented |
 | Menu: modal popup, arrows/Home/End, Enter commit, Escape/outside cancel | implemented |
 | Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip` |
+| Color input: label, uppercase hex, swatch and modal palette | implemented |
+| Color input: free-form hex entry | gap |
+| Color input: palette keyboard traversal and Escape close | gap |
+| Color input: disabled state | gap |
+| Clipping: balanced painter push/pop for partial text/icons and focus rings | implemented |
 | Nested submenus, menu-bar traversal and menu type-ahead | gap |
 | Accessibility tree | first slice implemented: fixed core registry + macOS elements; flat tree and gaps in `doc/accessibility.md` |
 | Native text-field context menu | implemented |
@@ -456,6 +560,13 @@ public input API. At minimum:
 - numeric mode rejects invalid characters and sanitizes paste,
 - number fields step by page, fine-step with Alt and format with the
   configured decimal separator,
+- number fields drag-scrub from the left strip by step, compose Shift 0.1x
+  and Alt 10x, and restore the committed value on Escape,
+- property sliders round pointer changes to the configured step,
+- toggle groups select a segment on pointer release,
+- color inputs open the palette and commit the clicked swatch,
+- painter clip pushes and pops stay balanced for partially clipped text and
+  focus-ring corner arcs,
 - focus ring renders without changing the fill,
 - disabled controls never take focus,
 - select popups keep the active and committed values separate, wrap with
