@@ -150,8 +150,11 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
     ta_ui_focus_outline(context, rect, (float) theme->radius_md,
       theme->focus_width, theme->focus_ring);
   }
-  ta_ui_frame(context, ui, rect, fill, border, (float) theme->radius_md,
-    theme->border_width);
+  /* A labeled select is usually a row inside a form; keep its surface flat
+  ** like the surrounding rows instead of framing it as a standalone field. */
+  ta_ui_frame(context, ui, rect, fill,
+    prefix ? tui_with_alpha(border, 0) : border, (float) theme->radius_md,
+    prefix ? 0 : theme->border_width);
   if (prefix) {
     ta_ui_label(context, ui, ui->fonts.label, prefix_rect, prefix,
       theme->field_label, TA_UI_TEXT_LEFT);
