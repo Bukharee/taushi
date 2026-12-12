@@ -959,7 +959,10 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           popup_rect.y + t->pad_y +
             row * (item_size / 2 + t->pad_y),
           item_size, item_size / 2);
-        ta_Id item_id = id ^ (ta_Id) (0x71u + (unsigned) index);
+        ta_Id item_id;
+        ta_push_id(ctx, &id, (int) sizeof(id));
+        item_id = ta_get_id(ctx, &index, (int) sizeof(index));
+        ta_pop_id(ctx);
         ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
         ta_ui_round_rect(ctx, item, (float) t->radius_xs,
           color_input_parse(palette[index], ta_color(255, 255, 255, 255)));
