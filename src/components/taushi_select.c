@@ -153,7 +153,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
     theme->border_width);
   if (prefix) {
     ta_ui_label(context, ui, ui->fonts.label, prefix_rect, prefix,
-      theme->text_muted, TA_UI_TEXT_LEFT);
+      theme->field_label, TA_UI_TEXT_LEFT);
   }
   ta_ui_label(context, ui, ui->fonts.body, value_rect, value ? value : "",
     theme->text, TA_UI_TEXT_RIGHT);

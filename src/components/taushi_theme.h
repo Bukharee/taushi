@@ -29,6 +29,8 @@ typedef struct {
   ta_Color text_muted;
   ta_Color text_faint;
   ta_Color text_disabled;
+  /* Label inside an inset field; lighter than secondary text. */
+  ta_Color field_label;
   ta_Color border;
   ta_Color border_strong;
   ta_Color input;

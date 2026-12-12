@@ -172,6 +172,7 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->text_muted = rgba(166, 166, 172, 255);
   t->text_faint = rgba(116, 116, 122, 255);
   t->text_disabled = rgba(166, 166, 172, 128);
+  t->field_label = rgba(200, 200, 205, 255);
   t->border = white_alpha(28);
   t->border_strong = white_alpha(44);
   t->input = white_alpha(14);
@@ -219,6 +220,7 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->text_muted = rgba(161, 161, 161, 255);
   t->text_faint = rgba(115, 115, 115, 255);
   t->text_disabled = rgba(161, 161, 161, 128);
+  t->field_label = rgba(189, 189, 189, 255);
   t->border = white_alpha(26);
   t->border_strong = white_alpha(38);
   t->input = white_alpha(13);
