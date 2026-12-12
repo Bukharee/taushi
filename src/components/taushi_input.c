@@ -53,7 +53,7 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
     ta_Rect pr = tui_inset(rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,
-      t->text_faint, TA_UI_TEXT_LEFT);
+      t->text_muted, TA_UI_TEXT_LEFT);
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
