@@ -88,6 +88,10 @@ only; it is not part of the installed package yet.
 The CPU reference demo and the Metal demo both settle to
 `all 475 tiles cached` and skip painting when nothing changes.
 
+The native editor in `areator/apps/editor-native` is the current integration
+test. It consumes taushi from a sibling checkout (`-DTAUSHI_DIR=...`) and uses
+the component kit for its inspector gallery and control surfaces.
+
 ## Current state
 
 - Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
@@ -95,9 +99,13 @@ The CPU reference demo and the Metal demo both settle to
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
-  selects, menus and badges. Number fields step with Up/Down, Page Up/Page Down
-  (10x) and an Alt/Option fine step, and can format with a locale decimal
-  separator through `ta_ui_number_input_ex`. Tab order is explicit through
+  selects, menus, color inputs, toggle groups and badges. Number fields
+  drag-scrub from the left strip and step with Up/Down, Page Up/Page Down (10x)
+  and an Alt/Option fine step, and can format with a locale decimal separator
+  through `ta_ui_number_input_ex`. `ta_ui_slider_ex` draws a filled track with
+  optional hashmarks and a thumb and honors focus/keyboard step changes.
+  `ta_ui_color_input` opens a palette popup; `ta_ui_toggle_group` is a single
+  segmented control with arrow-key navigation. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
   with arrow-key selection over its caller-laid-out rows. Tab pills slide
