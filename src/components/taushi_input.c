@@ -657,15 +657,15 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   if (label) {
-    ta_Rect label_rect = tui_inset(rect, t->pad_x);
+    ta_Rect label_rect = tui_inset(rect, t->pad_x + t->pad_x / 2);
     ta_ui_label(ctx, ui, ui->fonts.label, label_rect, label,
       t->field_label, TA_UI_TEXT_LEFT);
   }
   snprintf(text, sizeof(text), "%.*f%s", config->precision, (double) *value,
     config->suffix ? config->suffix : "");
   text_width = ctx->text_width(ui->fonts.mono, text, (int) strlen(text));
-  value_rect = tui_inset(rect, t->pad_x);
-  value_rect.x = rect.x + rect.w - t->pad_x - text_width;
+  value_rect = tui_inset(rect, t->pad_x + t->pad_x / 2);
+  value_rect.x = rect.x + rect.w - (t->pad_x + t->pad_x / 2) - text_width;
   value_rect.w = text_width + 1;
   ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, text, t->text,
     TA_UI_TEXT_LEFT);
