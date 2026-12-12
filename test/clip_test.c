@@ -3,6 +3,7 @@
 #include <string.h>
 #include "taushi.h"
 #include "taushi_cpu.h"
+#include "taushi_ui.h"
 
 #define WIDTH 200
 #define HEIGHT 100
@@ -60,5 +61,45 @@ int main(void) {
   assert(pixel_at(10, 10) == 0xff0000ffu);
   assert(pixel_at(120, 10) == 0xff00ff00u);
   assert(pixel_at(120, 80) == 0xffff0000u);
+
+  /* A focus outline draws four clipped corner rings. Those clips must be
+  ** balanced painter pushes, not absolute CLIP_SET commands that survive the
+  ** surrounding cull clip. */
+  memset(pixels, 0, sizeof(pixels));
+  ta_begin(context);
+  ta_draw_rect(context, ta_rect(0, 0, WIDTH, HEIGHT),
+    ta_color(0, 0, 0, 255));
+  ta_push_clip_rect(context, ta_rect(0, 0, 100, 50));
+  ta_ui_focus_outline(context, ta_rect(20, 20, 50, 28),
+    6.0f, 2, ta_color(0, 160, 255, 255));
+  ta_pop_clip_rect(context);
+  ta_draw_rect(context, ta_rect(120, 60, 40, 30),
+    ta_color(0, 255, 0, 255));
+  ta_end(context);
+  ta_get_frame(context, &frame);
+  frame.flags |= TA_FRAME_FORCE_PAINT;
+  assert(cpu.backend.vt->submit(&cpu.backend, &frame,
+    &(ta_PaintStats) { 0 }) >= 0);
+  assert(pixel_at(130, 70) == 0xff00ff00u);
+
+  /* Partially clipped text used to emit an absolute CLIP_SET and reset the
+  ** painter to unclipped. The run must instead push and pop its own clip. */
+  memset(pixels, 0, sizeof(pixels));
+  ta_begin(context);
+  ta_draw_rect(context, ta_rect(0, 0, WIDTH, HEIGHT),
+    ta_color(0, 0, 0, 255));
+  ta_push_clip_rect(context, ta_rect(0, 0, 20, 20));
+  context->text = NULL;
+  ta_draw_text(context, NULL, "hello", 5, ta_vec2(10, 10),
+    ta_color(255, 255, 255, 255));
+  ta_pop_clip_rect(context);
+  ta_draw_rect(context, ta_rect(120, 60, 40, 30),
+    ta_color(0, 255, 0, 255));
+  ta_end(context);
+  ta_get_frame(context, &frame);
+  frame.flags |= TA_FRAME_FORCE_PAINT;
+  assert(cpu.backend.vt->submit(&cpu.backend, &frame,
+    &(ta_PaintStats) { 0 }) >= 0);
+  assert(pixel_at(130, 70) == 0xff00ff00u);
   return 0;
 }

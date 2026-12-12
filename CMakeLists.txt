@@ -286,7 +286,7 @@ if(TAUSHI_BUILD_TESTS)
   add_test(NAME cpu_texture_filter_test COMMAND cpu_texture_filter_test)
 
   taushi_test(clip_test test/clip_test.c)
-  target_link_libraries(clip_test PRIVATE taushi_cpu)
+  target_link_libraries(clip_test PRIVATE taushi_cpu taushi_components)
   add_test(NAME clip_test COMMAND clip_test)
 
   taushi_test(cache_fuzz_test test/cache_fuzz_test.c)

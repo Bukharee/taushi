@@ -1013,9 +1013,10 @@ void ta_draw_text(ta_Context *context, ta_Font font, const char *string, int len
     position.x, position.y, context->text_width(font, string, length), context->text_height(font));
   int clip_result = ta_check_clip(context, rect);
   if (clip_result == TA_CLIP_ALL) { return; }
-  if (clip_result == TA_CLIP_PART) {
-    ta_set_clip(context, ta_get_clip_rect(context));
-  }
+  /* A partial text run gets a real painter clip. An absolute CLIP_SET here
+  ** would clobber a surrounding scroll-viewport clip and is the reason a
+  ** label inside a panel could leak into the next panel's paint. */
+  if (clip_result == TA_CLIP_PART) { ta_clip_push(context, rect); }
   if (length < 0) { length = (int) strlen(string); }
   if (context->text && context->text->draw_text) {
     context->text->draw_text(context->text->user, context, font, string, length, position, color, rect);
@@ -1023,22 +1024,20 @@ void ta_draw_text(ta_Context *context, ta_Font font, const char *string, int len
     /* no text service: keep layout/commands visible for debugging */
     ta_draw_rect(context, rect, color);
   }
-  if (clip_result) { ta_set_clip(context, unclipped_rect); }
+  if (clip_result == TA_CLIP_PART) { ta_clip_pop(context); }
 }
 
 
 void ta_draw_icon(ta_Context *context, int id, ta_Rect rect, ta_Color color) {
   int clip_result = ta_check_clip(context, rect);
   if (clip_result == TA_CLIP_ALL) { return; }
-  if (clip_result == TA_CLIP_PART) {
-    ta_set_clip(context, ta_get_clip_rect(context));
-  }
+  if (clip_result == TA_CLIP_PART) { ta_clip_push(context, rect); }
   if (context->text && context->text->draw_icon) {
     context->text->draw_icon(context->text->user, context, id, rect, color);
   } else {
     ta_draw_rect(context, rect, color);
   }
-  if (clip_result) { ta_set_clip(context, unclipped_rect); }
+  if (clip_result == TA_CLIP_PART) { ta_clip_pop(context); }
 }
 
 

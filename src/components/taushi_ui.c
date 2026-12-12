@@ -80,32 +80,34 @@ void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, float radius,
   clip = focus_intersect(previous_clip,
     ta_rect(rect.x - thickness, rect.y - thickness,
       corner_radius + thickness, corner_radius + thickness));
-  ta_set_clip(ctx, clip);
+  ta_clip_push(ctx, clip);
   ta_ui_circle_ring(ctx, ring, thickness, color);
+  ta_clip_pop(ctx);
 
   ring.x = rect.x + rect.w - corner_radius * 2 - thickness;
   clip = focus_intersect(previous_clip,
     ta_rect(rect.x + rect.w - corner_radius, rect.y - thickness,
       corner_radius + thickness, corner_radius + thickness));
-  ta_set_clip(ctx, clip);
+  ta_clip_push(ctx, clip);
   ta_ui_circle_ring(ctx, ring, thickness, color);
+  ta_clip_pop(ctx);
 
   ring.y = rect.y + rect.h - corner_radius * 2 - thickness;
   clip = focus_intersect(previous_clip,
     ta_rect(rect.x + rect.w - corner_radius,
       rect.y + rect.h - corner_radius,
       corner_radius + thickness, corner_radius + thickness));
-  ta_set_clip(ctx, clip);
+  ta_clip_push(ctx, clip);
   ta_ui_circle_ring(ctx, ring, thickness, color);
+  ta_clip_pop(ctx);
 
   ring.x = rect.x - thickness;
   clip = focus_intersect(previous_clip,
     ta_rect(rect.x - thickness, rect.y + rect.h - corner_radius,
       corner_radius + thickness, corner_radius + thickness));
-  ta_set_clip(ctx, clip);
+  ta_clip_push(ctx, clip);
   ta_ui_circle_ring(ctx, ring, thickness, color);
-
-  ta_set_clip(ctx, previous_clip);
+  ta_clip_pop(ctx);
 }
 
 void ta_ui_circle_ring(ta_Context *ctx, ta_Rect rect, int thickness,
