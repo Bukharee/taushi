@@ -754,3 +754,144 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   return res;
 }
+
+static ta_Color color_input_parse(const char *hex, ta_Color fallback) {
+  unsigned int value = 0;
+  if (!hex || hex[0] != '#') { return fallback; }
+  if (sscanf(hex + 1, "%6x", &value) != 1) { return fallback; }
+  return ta_color((int) ((value >> 16) & 0xff), (int) ((value >> 8) & 0xff),
+    (int) (value & 0xff), 255);
+}
+
+static ta_Rect color_input_popup_rect(const ta_UiTheme *theme, ta_Rect anchor) {
+  int width = theme->pad_x * 2 + 4 * (theme->control_sm + theme->pad_y);
+  int height = theme->pad_y * 2 + 2 * (theme->control_sm / 2 + theme->pad_y);
+  ta_Rect popup = ta_rect(anchor.x, anchor.y + anchor.h + 4, width, height);
+  if (popup.y + popup.h > 10000) { popup.y = anchor.y - popup.h - 4; }
+  return popup;
+}
+
+static void color_input_close(ta_Context *ctx, ta_Id id) {
+  ta_Container *popup;
+  ta_push_id(ctx, &id, (int) sizeof(id));
+  popup = ta_get_container(ctx, "!color");
+  ta_pop_id(ctx);
+  if (popup) { popup->open = 0; }
+  if (ctx->ui_popup_owner == id) {
+    ctx->ui_popup_owner = 0;
+    ctx->popup_modal = 1;
+  }
+  ta_set_focus(ctx, id);
+}
+
+int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, char *hex, int capacity, ta_Id id)
+{
+  static const char *const palette[8] = {
+    "#FFFFFF", "#000000", "#2569AD", "#00A355",
+    "#F49500", "#FF6467", "#A855F7", "#14B8A6"
+  };
+  const ta_UiTheme *t;
+  int hovered;
+  int focused;
+  int changed = 0;
+  int swatch_size;
+  ta_Rect swatch;
+  char upper[10];
+  int index;
+  if (!ctx || !ui || !ui->theme || !hex || capacity < 10) { return 0; }
+  t = ui->theme;
+  if (!id) { id = ta_get_id(ctx, &hex, (int) sizeof(hex)); }
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE |
+    (ctx->ui_popup_owner == id ? TA_OPT_POPUP_CHILD : 0));
+  hovered = ctx->hover == id;
+  focused = ctx->focus == id;
+  swatch_size = t->icon_size;
+  swatch = ta_rect(rect.x + rect.w - t->pad_x - swatch_size,
+    rect.y + (rect.h - swatch_size) / 2, swatch_size, swatch_size);
+  ta_ui_frame(ctx, ui, rect, hovered ? t->input_hover : t->input,
+    tui_with_alpha(t->border, 0), (float) t->radius_md, 0);
+  ta_ui_label(ctx, ui, ui->fonts.label,
+    ta_rect(rect.x + t->pad_x, rect.y, rect.w / 2, rect.h), label,
+    t->field_label, TA_UI_TEXT_LEFT);
+  for (index = 0; index < 9 && hex[index]; index++) {
+    upper[index] = hex[index];
+    if (upper[index] >= 'a' && upper[index] <= 'f') {
+      upper[index] = (char) (upper[index] - 'a' + 'A');
+    }
+  }
+  upper[index] = '\0';
+  {
+    int text_width = ctx->text_width(ui->fonts.mono, upper, -1);
+    ta_ui_label(ctx, ui, ui->fonts.mono,
+      ta_rect(swatch.x - t->pad_x - text_width, rect.y, text_width + 1,
+        rect.h), upper, t->text, TA_UI_TEXT_LEFT);
+  }
+  ta_ui_round_rect(ctx, swatch, (float) t->radius_xs,
+    color_input_parse(hex, ta_color(255, 255, 255, 255)));
+  ta_ui_focus_outline(ctx, swatch, (float) t->radius_xs, 1,
+    tui_with_alpha(t->border_strong, 80));
+  if (focused && ctx->focus_visible && t->focus_width > 0) {
+    ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
+      t->focus_ring);
+  }
+  if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
+      ctx->mouse_pressed_id == id && ctx->ui_popup_owner != id) {
+    ta_Rect popup_rect = color_input_popup_rect(t, rect);
+    ta_push_id(ctx, &id, (int) sizeof(id));
+    ta_open_popup_at(ctx, "!color", popup_rect);
+    ta_pop_id(ctx);
+    ctx->ui_popup_owner = id;
+    ctx->popup_modal = 1;
+    ctx->ui_popup_frame = ctx->frame;
+    ta_set_focus(ctx, id);
+    focused = 1;
+  }
+  if (ctx->ui_popup_owner == id) {
+    ta_Rect popup_rect = color_input_popup_rect(t, rect);
+    int open;
+    ctx->ui_popup_frame = ctx->frame;
+    ta_push_id(ctx, &id, (int) sizeof(id));
+    open = ta_begin_popup_at(ctx, "!color", popup_rect);
+    ta_pop_id(ctx);
+    if (!open) {
+      color_input_close(ctx, id);
+    } else {
+      ctx->popup_modal = 1;
+      for (index = 0; index < 8; index++) {
+        int column = index % 4;
+        int row = index / 4;
+        int item_size = t->control_sm;
+        ta_Rect item = ta_rect(popup_rect.x + t->pad_x +
+          column * (item_size + t->pad_y),
+          popup_rect.y + t->pad_y +
+            row * (item_size / 2 + t->pad_y),
+          item_size, item_size / 2);
+        ta_Id item_id = id ^ (ta_Id) (0x71u + (unsigned) index);
+        ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
+        ta_ui_round_rect(ctx, item, (float) t->radius_xs,
+          color_input_parse(palette[index], ta_color(255, 255, 255, 255)));
+        if (ctx->hover == item_id) {
+          ta_ui_focus_outline(ctx, item, (float) t->radius_xs,
+            t->focus_width, t->focus_ring);
+        }
+        if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
+            ctx->hover == item_id) {
+          snprintf(hex, (size_t) capacity, "%s", palette[index]);
+          changed = 1;
+          color_input_close(ctx, id);
+        }
+      }
+      ta_end_window(ctx);
+    }
+  }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_BUTTON, rect, label, upper);
+    if (node) {
+      node->is_focused = focused;
+      node->is_expanded = ctx->ui_popup_owner == id;
+    }
+  }
+  return changed;
+}

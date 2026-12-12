@@ -187,6 +187,8 @@ typedef struct {
 int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, const ta_UiSliderConfig *config,
   ta_Id id);
+int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, char *hex, int capacity, ta_Id id);
 int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *checked);
 int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,

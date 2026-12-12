@@ -677,6 +677,43 @@ static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->focus == 501);
 }
 
+static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 200, 200, 28);
+  char hex[10] = "#FFFFFF";
+  int changed;
+  ta_input_mousemove(ctx, 100, 214);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  ta_input_mousedown(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 503);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  ta_input_mousemove(ctx, 40, 244);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  ta_input_mousedown(ctx, 40, 244, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  ta_input_mouseup(ctx, 40, 244, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 503);
+  end(ctx);
+  assert(changed == 1);
+  assert(strcmp(hex, "#000000") == 0);
+  assert(ctx->ui_popup_owner == 0);
+}
+
 static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect number_rect = ta_rect(0, 240, 200, 28);
   ta_Rect radio_rect = ta_rect(0, 280, 200, 28);
@@ -1787,6 +1824,7 @@ int main(void) {
   test_text_input_selection(ctx, &ui, &theme);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
+  test_color_input(ctx, &ui);
   test_slider_ex(ctx, &ui);
   test_toggle_group(ctx, &ui);
   test_radio_group(ctx, &ui);
