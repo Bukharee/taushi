@@ -80,5 +80,36 @@ int main(void) {
   assert(blue_at(3) > 35 && blue_at(3) < 100);
   assert(green_at(3) > 150 && green_at(3) < 220);
 
+  {
+    unsigned char mask[8] = { 0, 64, 128, 255, 255, 128, 64, 0 };
+    unsigned char patch[2] = { 12, 240 };
+    ta_TextureDesc coverage;
+    ta_TextureId coverage_texture;
+    ta_TextureUpdate update;
+    memset(&coverage, 0, sizeof(coverage));
+    coverage.width = 4;
+    coverage.height = 2;
+    coverage.format = TA_TEXTURE_R8;
+    coverage.native = mask;
+    assert(cpu.backend.vt->create_texture(&cpu.backend, &coverage,
+      &coverage_texture));
+    update.x = 1;
+    update.y = 1;
+    update.w = 2;
+    update.h = 1;
+    update.stride = 2;
+    update.pixels = patch;
+    assert(cpu.backend.vt->update_texture(&cpu.backend, coverage_texture,
+      &update));
+    update.x = 3;
+    update.w = 2;
+    assert(!cpu.backend.vt->update_texture(&cpu.backend, coverage_texture,
+      &update));
+    update.x = 0;
+    update.w = 1;
+    assert(!cpu.backend.vt->update_texture(&cpu.backend,
+      (ta_TextureId) (coverage_texture + 0x10000u), &update));
+  }
+
   return 0;
 }

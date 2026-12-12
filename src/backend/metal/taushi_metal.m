@@ -214,6 +214,8 @@ static const char *cache_shader =
 @property (nonatomic, assign) uint32_t maxDrawVerts;
 @property (nonatomic, assign) uint32_t *textureGens;
 @property (nonatomic, assign) unsigned char *textureLinear;
+@property (nonatomic, assign) unsigned char *textureR8;
+@property (nonatomic, assign) unsigned char *uploadScratch;
 - (instancetype)initWithView:(NSView*)view width:(int)width height:(int)height
   tileSize:(int)tileSize config:(const ta_MetalConfig*)config;
 - (void)resize:(int)width height:(int)height;
@@ -244,6 +246,7 @@ static const char *cache_shader =
   TaMetalDraw *_draws;
   uint32_t *_textureGens;
   unsigned char *_textureLinear;
+  unsigned char *_textureR8;
   unsigned char *_uploadScratch;
   unsigned char *_seen;
   ta_Rect *_runs;
@@ -365,11 +368,14 @@ static const char *cache_shader =
   _textureGens = ta_memory_calloc((size_t) _maxTextures,
     sizeof(uint32_t));
   _textureLinear = ta_memory_calloc((size_t) _maxTextures, 1);
+  _textureR8 = ta_memory_calloc((size_t) _maxTextures, 1);
   _uploadScratch = ta_memory_alloc(TA_METAL_UPLOAD_SCRATCH);
   self.textureGens = _textureGens;
   self.textureLinear = _textureLinear;
+  self.textureR8 = _textureR8;
+  self.uploadScratch = _uploadScratch;
   if (!_drawVerts || !_draws || !_textureGens || !_textureLinear ||
-      !_uploadScratch) {
+      !_textureR8 || !_uploadScratch) {
     return nil;
   }
   for (NSUInteger slot = 0; slot < TA_METAL_FRAME_SLOTS; slot++) {
@@ -407,6 +413,7 @@ static const char *cache_shader =
   ta_memory_free(_runs);
   ta_memory_free(_textureGens);
   ta_memory_free(_textureLinear);
+  ta_memory_free(_textureR8);
   ta_memory_free(_uploadScratch);
 }
 
@@ -512,6 +519,7 @@ static const char *cache_shader =
 
   _textures[index] = texture;
   _textureLinear[index] = (desc->flags & TA_TEXTURE_SMOOTH) ? 1 : 0;
+  _textureR8[index] = (desc->format == TA_TEXTURE_R8) ? 1 : 0;
   return (ta_TextureId) ((_textureGens[index] << 16) |
     (uint32_t) (index + 1));
 }
@@ -1047,8 +1055,50 @@ static void metal_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
 static int metal_update_texture(ta_Backend *backend, ta_TextureId texture,
   const ta_TextureUpdate *update)
 {
-  (void) backend; (void) texture; (void) update;
-  return 0;
+  TaMetalState *state = state_from_backend(backend);
+  uint32_t index = texture & 0xffffu;
+  uint32_t generation = texture >> 16;
+  id<MTLTexture> target;
+  if (!update || index == 0 || index > state.maxTextures ||
+      state.textureGens[index - 1] != generation) {
+    return 0;
+  }
+  target = state.textures[index - 1];
+  if (!target || [target isKindOfClass:[NSNull class]]) { return 0; }
+  if (update->w <= 0 || update->h <= 0 || update->x < 0 || update->y < 0 ||
+      update->x + update->w > (int) target.width ||
+      update->y + update->h > (int) target.height ||
+      !update->pixels || update->stride < update->w) {
+    return 0;
+  }
+  if (state.textureR8[index - 1]) {
+    unsigned char *scratch = (unsigned char*) state.uploadScratch;
+    size_t bytes = (size_t) update->w * (size_t) update->h * 4u;
+    int row;
+    if (bytes > TA_METAL_UPLOAD_SCRATCH) { return 0; }
+    for (row = 0; row < update->h; row++) {
+      const unsigned char *source = (const unsigned char*) update->pixels +
+        (size_t) row * (size_t) update->stride;
+      unsigned char *destination = scratch + (size_t) row *
+        (size_t) update->w * 4u;
+      int column;
+      for (column = 0; column < update->w; column++) {
+        destination[column * 4 + 0] = 255;
+        destination[column * 4 + 1] = 255;
+        destination[column * 4 + 2] = 255;
+        destination[column * 4 + 3] = source[column];
+      }
+    }
+    [target replaceRegion:MTLRegionMake2D(update->x, update->y, update->w,
+      update->h) mipmapLevel:0 withBytes:scratch
+      bytesPerRow:(NSUInteger) update->w * 4u];
+  } else {
+    [target replaceRegion:MTLRegionMake2D(update->x, update->y, update->w,
+      update->h) mipmapLevel:0 withBytes:update->pixels
+      bytesPerRow:(NSUInteger) update->stride];
+  }
+  [state invalidateCache];
+  return 1;
 }
 
 static int metal_submit(ta_Backend *backend, const ta_Frame *frame,

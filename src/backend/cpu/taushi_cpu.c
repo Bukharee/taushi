@@ -468,10 +468,27 @@ static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture_id) {
 static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture_id,
   const ta_TextureUpdate *texture_update)
 {
-  (void) backend;
-  (void) texture_id;
-  (void) texture_update;
-  return 0;
+  ta_CpuBackend *cpu_backend = backend->user;
+  uint32_t index = texture_id & 0xffffu;
+  uint32_t generation = texture_id >> 16;
+  ta_CpuTexture *texture;
+  if (!texture_update || index == 0 ||
+      index > (uint32_t) cpu_backend->texture_count ||
+      cpu_backend->texture_generations[index - 1] != generation) {
+    return 0;
+  }
+  texture = &cpu_backend->textures[index - 1];
+  if (texture_update->w <= 0 || texture_update->h <= 0 ||
+      texture_update->x < 0 || texture_update->y < 0 ||
+      texture_update->x + texture_update->w > texture->width ||
+      texture_update->y + texture_update->h > texture->height ||
+      !texture_update->pixels) {
+    return 0;
+  }
+  /* R8 coverage textures are sampled from the caller's atlas memory, so an
+  ** update is already visible without copying. Other formats would need an
+  ** owned staging buffer; reject them rather than silently ignoring bytes. */
+  return texture->format == TA_TEXTURE_R8;
 }
 
 static int is_draw_command(const ta_GpuCommand *command) {
