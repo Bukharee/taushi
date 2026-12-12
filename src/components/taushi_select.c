@@ -133,7 +133,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
   int icon_size = theme->icon_size - 2;
   ta_Rect icon_rect = ta_rect(rect.x + rect.w - theme->pad_x - icon_size,
     rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
-  ta_Rect content_rect = tui_inset(rect, theme->pad_x);
+  ta_Rect content_rect = tui_inset(rect, theme->pad_x + theme->pad_x / 2);
   ta_Rect prefix_rect = content_rect;
   ta_Rect value_rect;
   int value_width;
