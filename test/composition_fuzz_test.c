@@ -18,6 +18,7 @@ static ta_CacheTile full_tiles[MAX_TILES];
 static ta_CpuBackend cached;
 static ta_CpuBackend full;
 static ta_GpuCommand commands[128];
+static ta_Vertex vertices[16];
 static ta_Frame frame;
 static uint64_t rng_state = 0x9e3779b97f4a7c15ull;
 
@@ -90,8 +91,10 @@ static ta_Rect add_random_shape(void) {
 static void build_frame(void) {
   int group;
   memset(commands, 0, sizeof(commands));
+  memset(vertices, 0, sizeof(vertices));
   memset(&frame, 0, sizeof(frame));
   frame.commands = commands;
+  frame.vertices = vertices;
 
   {
     ta_GpuCommand *background = add_command(TA_GPU_RECT);
@@ -143,6 +146,50 @@ static void build_frame(void) {
       end->y = (float) bounds.y;
       end->w = (float) bounds.w;
       end->h = (float) bounds.h;
+    }
+  }
+
+  {
+    int min_x = WIDTH, min_y = HEIGHT, max_x = 0, max_y = 0;
+    int corner;
+    for (corner = 0; corner < 3; corner++) {
+      vertices[corner].x = (float) random_range(0, WIDTH - 1);
+      vertices[corner].y = (float) random_range(0, HEIGHT - 1);
+      vertices[corner].color = random_color(255);
+      if ((int) vertices[corner].x < min_x) { min_x = (int) vertices[corner].x; }
+      if ((int) vertices[corner].y < min_y) { min_y = (int) vertices[corner].y; }
+      if ((int) vertices[corner].x > max_x) { max_x = (int) vertices[corner].x; }
+      if ((int) vertices[corner].y > max_y) { max_y = (int) vertices[corner].y; }
+    }
+    {
+      ta_GpuCommand *triangle = add_command(TA_GPU_TRIANGLES);
+      triangle->x = (float) min_x;
+      triangle->y = (float) min_y;
+      triangle->w = (float) (max_x - min_x + 1);
+      triangle->h = (float) (max_y - min_y + 1);
+      triangle->data0 = 0;
+      triangle->data1 = 3;
+    }
+    vertices[3].x = (float) random_range(0, WIDTH - 1);
+    vertices[3].y = (float) random_range(0, HEIGHT - 1);
+    vertices[3].color = random_color(255);
+    vertices[4].x = (float) random_range(0, WIDTH - 1);
+    vertices[4].y = (float) random_range(0, HEIGHT - 1);
+    vertices[4].color = random_color(255);
+    {
+      ta_GpuCommand *line = add_command(TA_GPU_LINES);
+      int line_min_x = (int) ta_min(vertices[3].x, vertices[4].x);
+      int line_min_y = (int) ta_min(vertices[3].y, vertices[4].y);
+      int line_max_x = (int) ta_max(vertices[3].x, vertices[4].x);
+      int line_max_y = (int) ta_max(vertices[3].y, vertices[4].y);
+      line->x = (float) line_min_x;
+      line->y = (float) line_min_y;
+      line->w = (float) (line_max_x - line_min_x + 1);
+      line->h = (float) (line_max_y - line_min_y + 1);
+      line->p0 = 3.0f;
+      line->data0 = 3;
+      line->data1 = 2;
+      frame.vertex_count = 5;
     }
   }
 }
