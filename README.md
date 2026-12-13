@@ -106,7 +106,9 @@ the component kit for its inspector gallery and control surfaces.
   manual rect math; solved rows use the same fixed `TA_MAX_WIDTHS` storage as
   `ta_layout_row` and never allocate, and a row longer than that is refused
   (returning zero) rather than silently laid out differently. The color-input
-  palette already builds its 4x2 swatch grid this way.
+  palette builds its 4x2 swatch grid this way, and tabs and toggle groups
+  solve their strips with `ta_flex_layout` into a local buffer, falling back to
+  their incremental placement when a strip is longer than that buffer.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
