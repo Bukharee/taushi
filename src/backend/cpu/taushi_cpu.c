@@ -7,7 +7,12 @@
 
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include "taushi_cpu.h"
+
+static double cpu_now_ms(void) {
+  return (double) clock() * 1000.0 / (double) CLOCKS_PER_SEC;
+}
 
 typedef struct {
   ta_CpuBackend *backend;
@@ -1015,6 +1020,8 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   int dirty_tile_count;
   int tile_index;
   uint32_t command_index;
+  double submit_start = cpu_now_ms();
+  double phase_start;
 
   memset(stats, 0, sizeof(*stats));
   stats->status = TA_PAINT_STATUS_SKIPPED;
@@ -1041,8 +1048,11 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
     ta_cache_invalidate(&cpu_backend->cache);
   }
+  phase_start = cpu_now_ms();
   dirty_tile_count = ta_cache_update_binned(&cpu_backend->cache, frame,
     &cache_stats);
+  stats->hash_time_ms = cpu_now_ms() - phase_start;
+  stats->bin_time_ms = stats->hash_time_ms;
   stats->hash_skipped = cache_stats.hash_skipped;
   stats->commands_binned = cache_stats.commands_binned;
   stats->max_commands_per_tile = cache_stats.max_commands_per_tile;
@@ -1051,11 +1061,13 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   if (dirty_tile_count == 0) {
     stats->tiles_skipped = stats->tiles_total;
     stats->frame_id = frame->frame_id;
+    stats->submit_time_ms = cpu_now_ms() - submit_start;
     return TA_PAINT_STATUS_SKIPPED;
   }
   stats->tiles_painted = (uint32_t) dirty_tile_count;
   stats->tiles_skipped =
     stats->tiles_total - (uint32_t) dirty_tile_count;
+  phase_start = cpu_now_ms();
   for (tile_index = 0;
       tile_index < cpu_backend->cache.cols * cpu_backend->cache.rows;
       tile_index++) {
@@ -1072,6 +1084,7 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
       replay(cpu_backend, frame, tile_rect);
     }
   }
+  stats->paint_time_ms = cpu_now_ms() - phase_start;
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
     if (is_draw_command(&frame->commands[command_index])) {
@@ -1084,6 +1097,7 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   stats->frame_id = frame->frame_id;
   stats->painted = 1;
   stats->status = TA_PAINT_STATUS_PAINTED;
+  stats->submit_time_ms = cpu_now_ms() - submit_start;
   return TA_PAINT_STATUS_PAINTED;
 }
 
