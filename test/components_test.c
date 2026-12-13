@@ -2121,6 +2121,234 @@ static void test_menu_scroll(ta_Context *ctx, const ta_Ui *ui) {
   ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
 }
 
+static void test_menu_submenu(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiMenuItem children[2] = {
+    { "Open", 100, NULL, 0 },
+    { "Save", 200, NULL, 0 }
+  };
+  ta_UiMenuItem root[3] = {
+    { "File", 1, children, 2 },
+    { "Edit", 2, NULL, 0 },
+    { "View", 3, NULL, 0 }
+  };
+  const ta_UiTheme *theme = ui->theme;
+  const int root_width = 160;
+  ta_Rect rect = ta_rect(100, 100, root_width, 28);
+  int chosen = -1;
+  int res = 0;
+  ta_Rect popup;
+  int root_height = 3 * theme->control_sm + theme->pad_y * 2;
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+  ta_set_focus(ctx, 0);
+
+  /* Open with the pointer. */
+  ta_input_mousemove(ctx, 120, 114);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 601);
+  assert(ctx->ui_menu_levels == 1);
+  popup = menu_popup_container_rect(ctx, 601);
+  assert(popup.h == root_height);
+
+  /* Hovering a row with children opens its submenu instead of committing. */
+  {
+    int x = popup.x + theme->pad_x + 8;
+    int y = popup.y + theme->pad_y + theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+    /* The hover root follows the pointer one frame later. */
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+  }
+  assert(ctx->ui_popup_owner == 601);
+  assert(ctx->ui_menu_levels == 2);
+  assert(ctx->ui_menu_path[0] == 0);
+  assert(ctx->ui_menu_active == 0);
+  assert(chosen == -1);
+
+  /* One more frame lays out the union of both panels. */
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+
+  /* The submenu sits beside the root panel, inside the viewport. */
+  popup = menu_popup_container_rect(ctx, 601);
+  assert(popup.x >= 0 && popup.x + popup.w <= 800);
+  assert(popup.w > root_width);
+
+  /* Clicking a submenu row commits its value and closes the menu. */
+  {
+    int submenu_y = popup.y + theme->pad_y;
+    int x = popup.x + root_width + 2 + theme->pad_x + 4;
+    int y = submenu_y + theme->pad_y + theme->control_sm +
+      theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    res = ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+  }
+  assert(res == 1);
+  assert(chosen == 200);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Reopen by clicking the opener, then drive the submenu from keys. */
+  ta_input_mousemove(ctx, 120, 114);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 601);
+  assert(ctx->ui_menu_levels == 1);
+
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(ctx->ui_menu_levels == 2);
+
+  /* Escape unwinds one level and leaves the root menu open. */
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(ctx->ui_popup_owner == 601);
+  assert(ctx->ui_menu_levels == 1);
+  assert(ctx->ui_menu_active == 0);
+
+  /* A second Escape closes the menu. */
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Hovering a leaf row in the parent panel closes the submenu. */
+  ta_input_mousemove(ctx, 120, 114);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 601);
+  popup = menu_popup_container_rect(ctx, 601);
+  {
+    int x = popup.x + theme->pad_x + 8;
+    int y = popup.y + theme->pad_y + theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+  }
+  assert(ctx->ui_menu_levels == 2);
+  {
+    int x = popup.x + theme->pad_x + 8;
+    int y = popup.y + theme->pad_y + theme->control_sm +
+      theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+    end(ctx);
+  }
+  assert(ctx->ui_menu_levels == 1);
+  assert(ctx->ui_menu_active == 1);
+
+  /* Close by clicking the opener. */
+  ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", root, 3, &chosen, 601);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Nesting stops at TA_MENU_DEPTH instead of overrunning its arrays. */
+  {
+    ta_UiMenuItem level4[1] = { { "Level 5", 500, NULL, 0 } };
+    ta_UiMenuItem level3[1] = { { "Level 4", 400, level4, 1 } };
+    ta_UiMenuItem level2[1] = { { "Level 3", 300, level3, 1 } };
+    ta_UiMenuItem level1[1] = { { "Level 2", 200, level2, 1 } };
+    ta_UiMenuItem level0[1] = { { "Level 1", 100, level1, 1 } };
+    int depth;
+    ta_input_mousemove(ctx, 120, 114);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Deep", level0, 1, &chosen, 602);
+    end(ctx);
+    ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Deep", level0, 1, &chosen, 602);
+    end(ctx);
+    ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Deep", level0, 1, &chosen, 602);
+    end(ctx);
+    assert(ctx->ui_popup_owner == 602);
+    for (depth = 0; depth < TA_MENU_DEPTH; depth++) {
+      ta_input_keydown(ctx, TA_KEY_RIGHT);
+      begin(ctx);
+      ta_ui_menu(ctx, ui, rect, "Deep", level0, 1, &chosen, 602);
+      end(ctx);
+      ta_input_keyup(ctx, TA_KEY_RIGHT);
+      assert(ctx->ui_menu_levels <= TA_MENU_DEPTH);
+    }
+    assert(ctx->ui_menu_levels == TA_MENU_DEPTH);
+    for (depth = 0; depth < TA_MENU_DEPTH; depth++) {
+      ta_input_keydown(ctx, TA_KEY_ESCAPE);
+      begin(ctx);
+      ta_ui_menu(ctx, ui, rect, "Deep", level0, 1, &chosen, 602);
+      end(ctx);
+      ta_input_keyup(ctx, TA_KEY_ESCAPE);
+    }
+    assert(ctx->ui_popup_owner == 0);
+  }
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+}
+
 static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect target = ta_rect(100, 100, 80, 24);
   ta_Id id = 601;
@@ -2295,6 +2523,7 @@ int main(void) {
   test_menu_popup_clamp(ctx, &ui);
   test_menu_type_ahead(ctx, &ui);
   test_menu_scroll(ctx, &ui);
+  test_menu_submenu(ctx, &ui);
   test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
