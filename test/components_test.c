@@ -946,6 +946,91 @@ static void test_form_row(void) {
   assert(control.x == 0 && control.w == 300);
 }
 
+/* The helpers compose: dock a frame, stack rows in the sidebar, split a form
+** row and drive a control placed by that math. */
+static void test_layout_frame(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiDockSizes sizes;
+  ta_UiDock dock;
+  ta_UiStack stack;
+  ta_Rect bounds = ta_rect(0, 0, 800, 600);
+  ta_Rect first, second, label, control;
+  char buffer[32] = "frame";
+
+  sizes.header = 32;
+  sizes.footer = 24;
+  sizes.sidebar = 180;
+  sizes.gap = 8;
+  ta_ui_dock(bounds, &sizes, &dock);
+
+  /* Header spans the frame; the sidebar and main share the body between the
+  ** header and footer and are separated by the gap. */
+  assert(dock.header.x == 0 && dock.header.y == 0 && dock.header.w == 800);
+  assert(dock.header.h == 32);
+  assert(dock.main.x == 188 && dock.main.y == 40);
+  assert(dock.main.w == 612 && dock.main.h == 528);
+  assert(dock.sidebar.x == 0 && dock.sidebar.y == 40);
+  assert(dock.sidebar.w == 180 && dock.sidebar.h == 528);
+  assert(dock.footer.y == 576 && dock.footer.h == 24);
+
+  /* Stacked rows in the sidebar do not overlap and honour the gap. */
+  ta_ui_stack_begin(&stack, dock.sidebar, 6);
+  first = ta_ui_stack_row(&stack, 28);
+  second = ta_ui_stack_row(&stack, 28);
+  assert(first.y == dock.sidebar.y && first.h == 28);
+  assert(second.y == first.y + 34);
+  assert(ta_ui_stack_used(&stack) == 68);
+
+  /* A form row inside the main region leaves the control the rest. */
+  ta_ui_stack_begin(&stack, dock.main, 6);
+  first = ta_ui_stack_row(&stack, 28);
+  ta_ui_form_row(first, 80, 12, &label, &control);
+  assert(label.x == dock.main.x && label.w == 80);
+  assert(control.x == dock.main.x + 92);
+  assert(control.x + control.w == dock.main.x + dock.main.w);
+
+  /* The control placed by that math still takes input. */
+  {
+    int x = control.x + control.w / 2;
+    int y = control.y + control.h / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_text_input(ctx, ui, control, buffer, sizeof(buffer), 701, NULL, 0);
+    end(ctx);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_text_input(ctx, ui, control, buffer, sizeof(buffer), 701, NULL, 0);
+    end(ctx);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_text_input(ctx, ui, control, buffer, sizeof(buffer), 701, NULL, 0);
+    end(ctx);
+  }
+  assert(ctx->focus == 701);
+
+  /* A button in a stacked sidebar row responds where the stack put it. */
+  {
+    ta_UiButtonDesc desc;
+    int x = second.x + second.w / 2;
+    int y = second.y + second.h / 2;
+    memset(&desc, 0, sizeof(desc));
+    desc.label = "Row";
+    desc.id = 702;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_button(ctx, ui, second, &desc);
+    end(ctx);
+    assert(ctx->hover == 702);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_button(ctx, ui, second, &desc);
+    end(ctx);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_button(ctx, ui, second, &desc);
+    end(ctx);
+  }
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2848,6 +2933,7 @@ int main(void) {
   test_dock();
   test_stack();
   test_form_row();
+  test_layout_frame(ctx, &ui);
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
