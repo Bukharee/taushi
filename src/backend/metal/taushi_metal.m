@@ -713,14 +713,22 @@ static int metal_command_supported(ta_GpuCommandType type) {
   glyph_buf = _glyphBufs[slot];
   vert_buf = _vertBufs[slot];
   tex_buf = _texBufs[slot];
-  memcpy(cmd_buf.contents, frame->commands,
-    frame->command_count * sizeof(ta_GpuCommand));
-  memcpy(glyph_buf.contents, frame->glyphs,
-    frame->glyph_count * sizeof(ta_Glyph));
-  memcpy(vert_buf.contents, frame->vertices,
-    frame->vertex_count * sizeof(ta_Vertex));
-  memcpy(tex_buf.contents, frame->textures,
-    frame->texture_count * sizeof(ta_TextureRevision));
+  if (frame->command_count > 0) {
+    memcpy(cmd_buf.contents, frame->commands,
+      frame->command_count * sizeof(ta_GpuCommand));
+  }
+  if (frame->glyph_count > 0) {
+    memcpy(glyph_buf.contents, frame->glyphs,
+      frame->glyph_count * sizeof(ta_Glyph));
+  }
+  if (frame->vertex_count > 0) {
+    memcpy(vert_buf.contents, frame->vertices,
+      frame->vertex_count * sizeof(ta_Vertex));
+  }
+  if (frame->texture_count > 0) {
+    memcpy(tex_buf.contents, frame->textures,
+      frame->texture_count * sizeof(ta_TextureRevision));
+  }
   stats->bytes_uploaded = frame->command_count * (uint32_t) sizeof(ta_GpuCommand) +
     frame->glyph_count * (uint32_t) sizeof(ta_Glyph) +
     frame->vertex_count * (uint32_t) sizeof(ta_Vertex) +
