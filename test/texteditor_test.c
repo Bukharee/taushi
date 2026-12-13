@@ -7,7 +7,9 @@
 #include "taushi_utf8.h"
 
 #define EDITOR_ID 0x23456789u
+#define SINGLE_LINE_ID 0x2345678au
 #define EDITOR_RECT ta_rect(10, 40, 120, 80)
+#define SINGLE_LINE_RECT ta_rect(10, 130, 120, 20)
 
 static ta_Context *ctx;
 static ta_TextEditorState editor;
@@ -93,6 +95,26 @@ static int mouse_frame(char *buffer, int capacity, int x, int y, int down,
   ta_end(ctx);
   ctx->mouse_pressed = 0;
   ctx->mouse_click_count = 1;
+  return result;
+}
+
+static int mixed_frame(char *buffer, int capacity, char *single,
+  int single_capacity, const char *input, int key, ta_EditCommand command)
+{
+  int result = 0;
+  ta_begin(ctx);
+  if (input) { ta_input_text(ctx, input); }
+  if (key) { ta_input_keydown(ctx, key); }
+  if (command) { ta_input_edit(ctx, command); }
+  if (key) { ta_input_keyup(ctx, key); }
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 160))) {
+    result = ta_text_editor_ex(ctx, buffer, capacity, &editor, EDITOR_ID,
+      EDITOR_RECT, 0);
+    result |= ta_textbox_raw(ctx, single, single_capacity, SINGLE_LINE_ID,
+      SINGLE_LINE_RECT, 0);
+    ta_end_window(ctx);
+  }
+  ta_end(ctx);
   return result;
 }
 
@@ -544,6 +566,123 @@ int main(void) {
   assert(ctx->composition_text[0] == '\0');
   assert(editor.cursor == 5);
   assert(ta_utf8_validate(buffer, strlen(buffer)));
+
+  /* Capacity exhaustion drops input at a code-point boundary instead of
+  ** overrunning the buffer, and a full buffer cannot accept a newline. */
+  {
+    char small[8];
+    reset_editor(small, sizeof(small), "");
+    input_frame(small, sizeof(small), "abcdefghij", 0, 0);
+    assert(strcmp(small, "abcdefg") == 0);
+    assert(editor.cursor == 7);
+    input_frame(small, sizeof(small), NULL, TA_KEY_RETURN, 0);
+    assert(strcmp(small, "abcdefg") == 0);
+    assert(ctx->focus == EDITOR_ID);
+    input_frame(small, sizeof(small), "Z", 0, 0);
+    assert(strcmp(small, "abcdefg") == 0);
+
+    reset_editor(small, sizeof(small), "abcde");
+    input_frame(small, sizeof(small), "\xf0\x9f\x98\x80", 0, 0);
+    assert(strcmp(small, "abcde") == 0);
+    assert(editor.cursor == 5);
+    input_frame(small, sizeof(small), "\xc3\xa9", 0, 0);
+    assert(strcmp(small, "abcde\xc3\xa9") == 0);
+    assert(strlen(small) == 7);
+    assert(ta_utf8_validate(small, strlen(small)));
+
+    reset_editor(small, sizeof(small), "abc");
+    editor.anchor = 0;
+    editor.cursor = 3;
+    clipboard_set(NULL, "0123456789", 10);
+    input_frame(small, sizeof(small), NULL, 0, TA_EDIT_PASTE);
+    assert(strcmp(small, "0123456") == 0);
+    assert(strlen(small) == 7);
+    assert(ta_utf8_validate(small, strlen(small)));
+    input_frame(small, sizeof(small), NULL, 0, TA_EDIT_UNDO);
+    assert(strcmp(small, "abc") == 0);
+  }
+
+  /* The fixed history stays bounded under repeated replacements. */
+  reset_editor(buffer, sizeof(buffer), "12345678");
+  clipboard_set(NULL, "12345678", 8);
+  {
+    int cycle;
+    for (cycle = 0; cycle < TA_TEXTBOX_HISTORY_CAPACITY + 8; cycle++) {
+      input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_SELECT_ALL);
+      input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_PASTE);
+      assert(strcmp(buffer, "12345678") == 0);
+      assert(editor.history.entry_count <= TA_TEXTBOX_HISTORY_CAPACITY);
+      assert(editor.history.text_used <= TA_TEXTBOX_HISTORY_TEXT_CAPACITY);
+    }
+  }
+  assert(editor.history.entry_count == TA_TEXTBOX_HISTORY_CAPACITY);
+  {
+    int retained = editor.history.entry_index;
+    int undo_count = 0;
+    while (input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO) &
+        TA_RES_CHANGE) {
+      undo_count++;
+      assert(undo_count <= retained);
+      assert(ta_utf8_validate(buffer, strlen(buffer)));
+    }
+    assert(undo_count == retained);
+    while (input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO) &
+        TA_RES_CHANGE) {
+      undo_count--;
+      assert(undo_count >= 0);
+    }
+    assert(undo_count == 0);
+    assert(strcmp(buffer, "12345678") == 0);
+  }
+
+  /* A text with more lines than the fixed layout table still edits safely and
+  ** reports that the table was truncated. */
+  {
+    char many[2048];
+    size_t offset = 0;
+    int line;
+    ta_set_focus(ctx, 0);
+    memset(&editor, 0, sizeof(editor));
+    for (line = 0; line < 300; line++) {
+      many[offset++] = 'a';
+      many[offset++] = 'b';
+      if (line + 1 < 300) { many[offset++] = '\n'; }
+    }
+    many[offset] = '\0';
+    ta_set_focus(ctx, EDITOR_ID);
+    draw_frame(many, sizeof(many), 0);
+    assert(editor.line_count == TA_TEXT_EDITOR_LINE_CAPACITY);
+    assert(editor.line_truncated);
+    assert(strlen(many) == offset);
+  }
+
+  /* Accessibility can replace the whole value through the existing action. */
+  reset_editor(buffer, sizeof(buffer), "a");
+  ta_accessibility_request_set_value(ctx, EDITOR_ID, "one\ntwo");
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(strcmp(buffer, "one\ntwo") == 0);
+  assert(editor.cursor == 7);
+  assert(ctx->focus == EDITOR_ID);
+
+  /* A single-line text box in the same frame still submits on Enter and never
+  ** inserts the newline; the unfocused editor is untouched. */
+  {
+    char single[32];
+    int result;
+    reset_editor(buffer, sizeof(buffer), "editor");
+    strcpy(single, "");
+    ta_set_focus(ctx, SINGLE_LINE_ID);
+    mixed_frame(buffer, sizeof(buffer), single, sizeof(single), "abc", 0, 0);
+    assert(strcmp(single, "abc") == 0);
+    assert(strcmp(buffer, "editor") == 0);
+    result = mixed_frame(buffer, sizeof(buffer), single, sizeof(single), NULL,
+      TA_KEY_RETURN, 0);
+    assert((result & TA_RES_SUBMIT) != 0);
+    assert(ctx->focus == 0);
+    assert(strcmp(single, "abc") == 0);
+    assert(strchr(single, '\n') == NULL);
+    assert(strcmp(buffer, "editor") == 0);
+  }
 
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");
