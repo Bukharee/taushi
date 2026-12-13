@@ -96,12 +96,15 @@ the component kit for its inspector gallery and control surfaces.
 
 - Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
   text controls.
-- Flex layout (`ta_flex_layout`): row or column, optional wrapping, grow and
-  shrink weights bounded by min/max, gap, line gap, padding, main-axis
-  justification and cross-axis alignment. Shares are apportioned exactly, so
-  items always fill the box without drift. It is a pure function over
-  caller-owned arrays: no allocation, no frame state, usable by hosts, tests
-  and components. `ta_flex_measure` reports the size the content needs.
+- Flex layout: row or column, optional wrapping, grow and shrink weights
+  bounded by min/max, gap, line gap, padding, main-axis justification and
+  cross-axis alignment. Shares are apportioned exactly, so items always fill
+  the box without drift. `ta_flex_layout` is a pure function over
+  caller-owned arrays and `ta_flex_measure` reports the size the content
+  needs. Inside a window or panel, `ta_layout_flex` starts a flex row and the
+  usual `ta_layout_next` calls return its rectangles, so layout needs no
+  manual rect math; the solved rows use the same fixed `TA_MAX_WIDTHS` storage
+  as `ta_layout_row` and never allocate.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
