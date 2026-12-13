@@ -219,9 +219,13 @@ int main(int argc, char **argv) {
     }
     if (!running) { break; }
 
-    process_frame(context, WIDTH, HEIGHT);
-    ta_get_frame(context, &frame);
-    frame.time = SDL_GetTicks() / 1000.0;
+    {
+      double now = SDL_GetTicks() / 1000.0;
+      ta_set_time(context, now);
+      process_frame(context, WIDTH, HEIGHT);
+      ta_get_frame(context, &frame);
+      frame.time = now;
+    }
     frame.flags = TA_FRAME_ALLOW_SKIP;
     painted = backend->vt->submit(backend, &frame, &stats);
 
