@@ -141,7 +141,9 @@ int ta_cache_init(ta_Cache *cache, int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity);
 
 /* Resize the cached surface, keeping the existing tile storage. All tiles are
-** invalidated. Returns 0 if the storage is too small for the new size. */
+** invalidated. Returns 0 if the storage is too small for the new size. Tile
+** lists are tied to the grid geometry, so a successful resize disables them;
+** call ta_cache_enable_bins() again with new storage before the next update. */
 int ta_cache_resize(ta_Cache *cache, int width, int height);
 
 /* Hash a frame's display list into the tile grid and compare it with the
