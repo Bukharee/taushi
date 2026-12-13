@@ -41,6 +41,8 @@ int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,
   return width;
 }
 
+/* One tab's rect, walking the labels from the start. O(index), and only used
+** when the tab count is past the fixed flex storage. */
 static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int index)
 {
@@ -60,6 +62,33 @@ static ta_Rect tab_item_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return ta_rect(x, y, 0, height);
 }
 
+/* Solve every tab rect once. Returns `count` on success, or 0 when the tabs do
+** not fit the fixed storage and the caller has to fall back to tab_item_rect.
+** Fixed bases plus a gap reproduce the cumulative placement exactly, so the
+** flex path and the fallback agree. */
+static int tab_layout(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, ta_Rect *rects)
+{
+  const ta_UiTheme *t = ui->theme;
+  ta_Font font = tab_font(ui);
+  ta_FlexOptions options;
+  ta_FlexItem items[TA_MAX_WIDTHS];
+  int i;
+  if (count <= 0 || count > TA_MAX_WIDTHS) { return 0; }
+  memset(&options, 0, sizeof(options));
+  memset(items, 0, sizeof(items));
+  options.direction = TA_FLEX_ROW;
+  options.justify = TA_FLEX_START;
+  options.align = TA_FLEX_ALIGN_CENTER;
+  options.gap = t->gap / 2;
+  for (i = 0; i < count; i++) {
+    items[i].basis = ctx->text_width(font, labels[i], -1) + t->pad_x * 2;
+    items[i].cross = t->control_sm - 4;
+    if (items[i].cross > rect.h) { items[i].cross = rect.h; }
+  }
+  return ta_flex_layout(rect, &options, items, count, rects) ? count : 0;
+}
+
 static ta_TabMotionState *tab_motion_get(ta_Context *ctx, const void *key)
 {
   int i;
@@ -75,11 +104,21 @@ static ta_TabMotionState *tab_motion_get(ta_Context *ctx, const void *key)
   return NULL;
 }
 
+/* Solved rects when the row fits the fixed storage; NULL falls back to walking
+** the labels, which is the only path for very long tab bars. */
+static ta_Rect tab_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, const ta_Rect *rects, int index)
+{
+  if (rects) { return rects[index]; }
+  return tab_item_rect(ctx, ui, rect, labels, index);
+}
+
 static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
-  const char *const *labels, int count, const void *key, int active)
+  const char *const *labels, const ta_Rect *rects, int count, const void *key,
+  int active)
 {
   ta_TabMotionState *state = tab_motion_get(ctx, key);
-  ta_Rect target = tab_item_rect(ctx, ui, rect, labels, active);
+  ta_Rect target = tab_rect(ctx, ui, rect, labels, rects, active);
   ta_Rect previous_target;
   ta_Rect current;
   double elapsed;
@@ -94,7 +133,7 @@ static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     state->duration = 0.14;
     return target;
   }
-  previous_target = tab_item_rect(ctx, ui, rect, labels, state->to_index);
+  previous_target = tab_rect(ctx, ui, rect, labels, rects, state->to_index);
   if (ctx->time <= 0.0 || state->duration <= 0.0) {
     t = 1.0f;
   } else {
@@ -128,6 +167,8 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active)
 {
   const ta_UiTheme *t;
+  ta_Rect item_rects[TA_MAX_WIDTHS];
+  const ta_Rect *rects;
   int i;
   int changed = 0;
   int focus_index = -1;
@@ -135,8 +176,10 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     return 0;
   }
   t = ui->theme;
+  rects = tab_layout(ctx, ui, rect, labels, count, item_rects)
+    ? item_rects : NULL;
   for (i = 0; i < count; i++) {
-    ta_Rect item = tab_item_rect(ctx, ui, rect, labels, i);
+    ta_Rect item = tab_rect(ctx, ui, rect, labels, rects, i);
     ta_Id id = tab_id(ctx, active, labels[i]);
     ta_update_control(ctx, id, item, i == *active ? TA_OPT_FOCUSABLE : 0);
     if (ta_accessibility_consume_press(ctx, id)) {
@@ -152,7 +195,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   {
-    ta_Rect pill = tab_motion_update(ctx, ui, rect, labels, count, active,
+    ta_Rect pill = tab_motion_update(ctx, ui, rect, labels, rects, count, active,
       *active);
     ta_Color shadow = t->shadow;
     shadow.a = 22;
@@ -164,7 +207,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_round_rect(ctx, pill, (float) t->radius_sm, t->tab_active);
   }
   for (i = 0; i < count; i++) {
-    ta_Rect item = tab_item_rect(ctx, ui, rect, labels, i);
+    ta_Rect item = tab_rect(ctx, ui, rect, labels, rects, i);
     ta_Id id = tab_id(ctx, active, labels[i]);
     int hover = ctx->hover == id;
     if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
@@ -207,7 +250,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   for (i = 0; i < count; i++) {
     ta_Id id = tab_id(ctx, active, labels[i]);
     ta_AccessibilityNode *node;
-    ta_Rect item = tab_item_rect(ctx, ui, rect, labels, i);
+    ta_Rect item = tab_rect(ctx, ui, rect, labels, rects, i);
     node = ta_accessibility_register(ctx, id, TA_ACCESSIBILITY_ROLE_TAB, item,
       labels[i], NULL);
     if (node) {

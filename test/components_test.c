@@ -225,6 +225,55 @@ static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
   assert(active == 0);
 }
 
+/* A bar longer than the fixed flex storage takes the incremental path. Both
+** paths must place and hit-test the same tabs. */
+static void test_tabs_past_storage(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[20];
+  char names[20][8];
+  ta_Rect rect = ta_rect(0, 400, 800, 28);
+  const ta_UiTheme *theme = ui->theme;
+  int active = 0;
+  int x = rect.x;
+  int i;
+
+  for (i = 0; i < 20; i++) {
+    snprintf(names[i], sizeof(names[i]), "T%d", i);
+    labels[i] = names[i];
+  }
+  for (i = 0; i < 19; i++) {
+    x += ctx->text_width(0, labels[i], -1) + theme->pad_x * 2 +
+      theme->gap / 2;
+  }
+  x += (ctx->text_width(0, labels[19], -1) + theme->pad_x * 2) / 2;
+  assert(x < rect.x + rect.w);
+
+  ta_input_mousemove(ctx, x, rect.y + rect.h / 2);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
+  end(ctx);
+  ta_input_mousedown(ctx, x, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
+  end(ctx);
+  ta_input_mouseup(ctx, x, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
+  end(ctx);
+  assert(active == 19);
+
+  /* Home/End still work across the long strip. */
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
+  end(ctx);
+  assert(active == 0);
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
+  end(ctx);
+  assert(active == 19);
+}
+
 static ta_TabMotionState *find_tab_motion(ta_Context *ctx,
   const void *key)
 {
@@ -2577,6 +2626,7 @@ int main(void) {
   test_button_keyboard(ctx, &ui);
   test_focus_traversal(ctx, &ui);
   test_tabs(ctx, &ui);
+  test_tabs_past_storage(ctx, &ui);
   test_tab_motion(ctx, &ui);
   test_slider_motion(ctx, &ui);
   test_section_and_checkbox(ctx, &ui);
