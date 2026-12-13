@@ -995,6 +995,12 @@ static ta_Rect expand_rect_bounds(ta_Rect rect, int padding) {
   if (min_y < -2147483647LL) { min_y = -2147483647LL; }
   if (max_x > 2147483647LL) { max_x = 2147483647LL; }
   if (max_y > 2147483647LL) { max_y = 2147483647LL; }
+  if (max_x - min_x > 2147483647LL) {
+    max_x = min_x + 2147483647LL;
+  }
+  if (max_y - min_y > 2147483647LL) {
+    max_y = min_y + 2147483647LL;
+  }
   rect.x = (int) min_x;
   rect.y = (int) min_y;
   rect.w = (int) (max_x - min_x);
