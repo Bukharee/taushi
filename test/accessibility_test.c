@@ -263,6 +263,55 @@ static void render_accessibility_textbox(ta_Context *ctx, char *buffer,
   ta_end(ctx);
 }
 
+static void test_hierarchy_cycles(ta_Context *ctx) {
+  ta_AccessibilityNode *first;
+  ta_AccessibilityNode *second;
+  ta_AccessibilityNode *node;
+  const ta_AccessibilityNode *found;
+  int first_index;
+  int index;
+
+  ta_begin(ctx);
+  first = ta_accessibility_open_group(ctx, 400,
+    TA_ACCESSIBILITY_ROLE_GROUP, ta_rect(0, 0, 100, 100), "First");
+  assert(first && first->parent == -1);
+  first_index = ta_accessibility_node_index(ctx, 400);
+  second = ta_accessibility_open_group(ctx, 401,
+    TA_ACCESSIBILITY_ROLE_GROUP, ta_rect(0, 0, 50, 50), "Second");
+  assert(second && second->parent == first_index);
+
+  /* Re-registering the outer group inside its descendant would make a cycle.
+  ** It detaches to the root so the subtree stays reachable. */
+  node = ta_accessibility_register(ctx, 400, TA_ACCESSIBILITY_ROLE_GROUP,
+    ta_rect(0, 0, 100, 100), "First", NULL);
+  assert(node && node->parent == -1);
+  assert(ta_accessibility_is_truncated(ctx));
+  found = ta_accessibility_find_node(ctx, 401);
+  assert(found && found->parent == first_index);
+  /* Opening a group with an existing group's id cannot parent it to itself. */
+  ta_accessibility_close_group(ctx);
+  ta_accessibility_close_group(ctx);
+  first = ta_accessibility_open_group(ctx, 400,
+    TA_ACCESSIBILITY_ROLE_GROUP, ta_rect(0, 0, 100, 100), "First");
+  assert(first && first->parent == -1);
+  assert(ta_accessibility_group_depth(ctx) == 1);
+  second = ta_accessibility_register(ctx, 401, TA_ACCESSIBILITY_ROLE_GROUP,
+    ta_rect(0, 0, 50, 50), "Second", NULL);
+  assert(second && second->parent == first_index);
+  ta_accessibility_close_group(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 0);
+
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    node = &ctx->accessibility_nodes[index];
+    assert(node->parent >= -1);
+    if (node->parent >= 0) {
+      assert(node->parent < ta_accessibility_node_count(ctx));
+      assert(node->parent != index);
+    }
+  }
+  ta_end(ctx);
+}
+
 static void test_text_selection(ta_Context *ctx) {
   char buffer[32] = "a\xF0\x9F\x98\x80";
   const ta_AccessibilityNode *node;
@@ -953,6 +1002,7 @@ int main(void) {
   test_hierarchy(ctx);
   test_hierarchy_capacity(ctx);
   test_hierarchy_depth(ctx);
+  test_hierarchy_cycles(ctx);
   test_text_selection(ctx);
   test_capacity(ctx);
   test_actions(ctx);

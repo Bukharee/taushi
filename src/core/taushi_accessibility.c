@@ -38,15 +38,37 @@ static void copy_text(char *destination, int capacity, const char *source) {
 }
 
 
+/*
+** Walk a node's ancestors. Used only when a node is re-registered, to reject a
+** parent link that would make the node its own ancestor. The step bound keeps
+** a pre-existing bad link from looping forever.
+*/
+static int parent_chain_contains(const ta_Context *context, int start,
+  int target, int step_limit)
+{
+  int index = start;
+  int steps = 0;
+  while (index >= 0 && index < context->accessibility_node_count &&
+      steps <= step_limit) {
+    if (index == target) { return 1; }
+    index = context->accessibility_nodes[index].parent;
+    steps++;
+  }
+  return 0;
+}
+
+
 ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   int role, ta_Rect bounds, const char *label, const char *value)
 {
   ta_AccessibilityNode *node = NULL;
+  int node_index = -1;
   int index;
   if (!context) { return NULL; }
   for (index = 0; index < context->accessibility_node_count; index++) {
     if (context->accessibility_nodes[index].id == id) {
       node = &context->accessibility_nodes[index];
+      node_index = index;
       break;
     }
   }
@@ -56,6 +78,7 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
       return NULL;
     }
     node = &context->accessibility_nodes[context->accessibility_node_count++];
+    node_index = (int) (node - context->accessibility_nodes);
     memset(node, 0, sizeof(*node));
   }
   node->id = id;
@@ -73,6 +96,17 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   node->numeric_minimum = 0.0;
   node->numeric_maximum = 0.0;
   node->parent = context->accessibility_parent;
+  /*
+  ** A re-registered container id can be opened inside its own descendant.
+  ** Detaching it to the root keeps every node reachable instead of building a
+  ** parent cycle that would make the whole subtree disappear from the roots.
+  */
+  if (node->parent >= 0 &&
+      parent_chain_contains(context, node->parent, node_index,
+        context->accessibility_node_count)) {
+    node->parent = -1;
+    context->accessibility_truncated = 1;
+  }
   node->has_text_selection = 0;
   node->text_caret = 0;
   node->text_selection_start = 0;

@@ -26,7 +26,9 @@ Parent links are indices into the fixed node pool, not pointers. Indices are
 stable within a frame: registration only appends, and re-registering an id
 updates its slot in place. A node is always attached to the innermost open
 container scope or to the root, so no node can become unreachable through a
-dangling parent.
+dangling parent. Re-registering a container id inside its own descendant would
+form a cycle; that node detaches to the root and sets the truncated flag
+instead.
 
 Re-registering the same id in the same frame updates that node in place,
 including its parent. Registration order is the child order hosts publish.
