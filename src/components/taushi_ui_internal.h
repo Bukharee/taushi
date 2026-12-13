@@ -32,6 +32,14 @@ static inline ta_Rect tui_inset(ta_Rect r, int n) {
   return r;
 }
 
+/* Single-line inline labels keep the row's full height so their glyphs are
+** centered, not clipped, when the control is shorter than text + 2 * pad. */
+static inline ta_Rect tui_inset_x(ta_Rect r, int n) {
+  r.x += n;
+  r.w -= n * 2;
+  return r;
+}
+
 static inline ta_Rect tui_expand(ta_Rect r, int n) {
   return tui_inset(r, -n);
 }

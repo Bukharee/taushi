@@ -133,7 +133,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
   int icon_size = theme->icon_size - 2;
   ta_Rect icon_rect = ta_rect(rect.x + rect.w - theme->pad_x - icon_size,
     rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
-  ta_Rect content_rect = tui_inset(rect, theme->pad_x + theme->pad_x / 2);
+  ta_Rect content_rect = tui_inset_x(rect, theme->pad_x);
   ta_Rect prefix_rect = content_rect;
   ta_Rect value_rect;
   int value_width;
@@ -148,7 +148,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
   if (prefix_rect.w < 0) { prefix_rect.w = 0; }
   if (focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(context, rect, (float) theme->radius_md,
-      theme->focus_width, theme->focus_ring);
+      theme->focus_width, theme->border_strong);
   }
   /* A labeled select is usually a row inside a form; keep its surface flat
   ** like the surrounding rows instead of framing it as a standalone field. */
@@ -157,7 +157,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
     prefix ? 0 : theme->border_width);
   if (prefix) {
     ta_ui_label(context, ui, ui->fonts.label, prefix_rect, prefix,
-      theme->field_label, TA_UI_TEXT_LEFT);
+      theme->text_muted, TA_UI_TEXT_LEFT);
   }
   ta_ui_label(context, ui, ui->fonts.body, value_rect, value ? value : "",
     theme->text, TA_UI_TEXT_RIGHT);

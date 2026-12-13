@@ -51,7 +51,7 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   textbox_options = textbox_options_for_flags(flags);
   res = ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
-    ta_Rect pr = tui_inset(rect, t->pad_x);
+    ta_Rect pr = tui_inset_x(rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,
       t->text_muted, TA_UI_TEXT_LEFT);
   }
@@ -375,7 +375,7 @@ static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
     is_hovered ? theme->surface_hover : theme->input,
     tui_with_alpha(theme->border, 0), (float) theme->radius_md, 0);
   if (label) {
-    label_rect = tui_inset(rect, theme->pad_x);
+    label_rect = tui_inset_x(rect, theme->pad_x);
     label_rect.w -= 20;
     ta_ui_label(context, ui, ui->fonts.label, label_rect, label,
       theme->text_muted, TA_UI_TEXT_LEFT);
@@ -657,14 +657,14 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   if (label) {
-    ta_Rect label_rect = tui_inset(rect, t->pad_x + t->pad_x / 4);
+    ta_Rect label_rect = tui_inset_x(rect, t->pad_x + t->pad_x / 4);
     ta_ui_label(ctx, ui, ui->fonts.label, label_rect, label,
       t->field_label, TA_UI_TEXT_LEFT);
   }
   snprintf(text, sizeof(text), "%.*f%s", config->precision, (double) *value,
     config->suffix ? config->suffix : "");
   text_width = ctx->text_width(ui->fonts.mono, text, (int) strlen(text));
-  value_rect = tui_inset(rect, t->pad_x + t->pad_x / 4);
+  value_rect = tui_inset_x(rect, t->pad_x + t->pad_x / 4);
   value_rect.x = rect.x + rect.w - (t->pad_x + t->pad_x / 4) - text_width;
   value_rect.w = text_width + 1;
   ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, text, t->text,
@@ -765,14 +765,14 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   if (label) {
-    ta_Rect lr = tui_inset(rect, t->pad_x);
+    ta_Rect lr = tui_inset_x(rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.label, lr, label, t->text_muted,
       TA_UI_TEXT_LEFT);
   }
   snprintf(buf, sizeof(buf), "%.*f%s", precision, (double) *value,
     suffix ? suffix : "");
   value_w = ctx->text_width(ui->fonts.mono, buf, (int) strlen(buf));
-  value_rect = tui_inset(rect, t->pad_x);
+  value_rect = tui_inset_x(rect, t->pad_x);
   value_rect.x = rect.x + rect.w - t->pad_x - value_w;
   value_rect.w = value_w + 1;
   ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, buf, t->text,
@@ -816,7 +816,7 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
     (float) t->radius_md, 0);
   if (label) {
-    ta_Rect lr = tui_inset(rect, t->pad_x);
+    ta_Rect lr = tui_inset_x(rect, t->pad_x);
     lr.w -= 18;
     ta_ui_label(ctx, ui, ui->fonts.label, lr, label, t->text_muted,
       TA_UI_TEXT_LEFT);
@@ -897,15 +897,15 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     (ctx->ui_popup_owner == id ? TA_OPT_POPUP_CHILD : 0));
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
-  swatch_size = t->control_md - t->pad_x;
-  swatch = ta_rect(rect.x + rect.w - t->pad_x - t->pad_x / 2 - swatch_size,
+  swatch_size = t->control_md - t->pad_x * 3 / 2;
+  swatch = ta_rect(rect.x + rect.w - t->pad_x - swatch_size,
     rect.y + (rect.h - swatch_size) / 2, swatch_size, swatch_size);
   ta_ui_frame(ctx, ui, rect, hovered ? t->input_hover : t->input,
     tui_with_alpha(t->border, 0), (float) t->radius_md, 0);
   ta_ui_label(ctx, ui, ui->fonts.label,
-    ta_rect(rect.x + t->pad_x + t->pad_x / 2, rect.y, rect.w / 2, rect.h),
+    ta_rect(rect.x + t->pad_x, rect.y, rect.w / 2, rect.h),
     label,
-    t->field_label, TA_UI_TEXT_LEFT);
+    t->text_muted, TA_UI_TEXT_LEFT);
   for (index = 0; index < 9 && hex[index]; index++) {
     upper[index] = hex[index];
     if (upper[index] >= 'a' && upper[index] <= 'f') {
