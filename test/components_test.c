@@ -1031,6 +1031,25 @@ static void test_layout_frame(ta_Context *ctx, const ta_Ui *ui) {
   }
 }
 
+static void test_center(void) {
+  ta_Rect box;
+
+  box = ta_ui_center(ta_rect(0, 0, 800, 600), 400, 300);
+  assert(box.x == 200 && box.y == 150 && box.w == 400 && box.h == 300);
+
+  /* Odd remainders stay inside and leave the extra pixel on the far side. */
+  box = ta_ui_center(ta_rect(0, 0, 101, 101), 50, 50);
+  assert(box.x == 25 && box.y == 25 && box.w == 50 && box.h == 50);
+
+  /* A box larger than the parent shrinks to it. */
+  box = ta_ui_center(ta_rect(10, 20, 100, 50), 400, 300);
+  assert(box.x == 10 && box.y == 20 && box.w == 100 && box.h == 50);
+
+  /* Negative sizes count as zero and center at the middle. */
+  box = ta_ui_center(ta_rect(0, 0, 100, 100), -10, -10);
+  assert(box.w == 0 && box.h == 0 && box.x == 50 && box.y == 50);
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2933,6 +2952,7 @@ int main(void) {
   test_dock();
   test_stack();
   test_form_row();
+  test_center();
   test_layout_frame(ctx, &ui);
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);

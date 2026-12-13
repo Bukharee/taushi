@@ -151,6 +151,10 @@ typedef struct {
 
 void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock);
 
+/* Center a box of that size in `bounds`, which is how dialogs and empty states
+** are placed. The box shrinks to the bounds instead of sticking out. */
+ta_Rect ta_ui_center(ta_Rect bounds, int width, int height);
+
 /* Split one form row into a fixed label cell and a control cell that takes the
 ** rest, with `gap` between them. Either output may be NULL. */
 void ta_ui_form_row(ta_Rect row, int label_width, int gap,

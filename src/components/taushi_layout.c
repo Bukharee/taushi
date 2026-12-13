@@ -54,6 +54,16 @@ void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
   *second = ta_rect(bounds.x, bounds.y + size + spacing, bounds.w, remaining);
 }
 
+ta_Rect ta_ui_center(ta_Rect bounds, int width, int height)
+{
+  int box_width = layout_size(width);
+  int box_height = layout_size(height);
+  if (box_width > bounds.w) { box_width = bounds.w; }
+  if (box_height > bounds.h) { box_height = bounds.h; }
+  return ta_rect(bounds.x + (bounds.w - box_width) / 2,
+    bounds.y + (bounds.h - box_height) / 2, box_width, box_height);
+}
+
 void ta_ui_form_row(ta_Rect row, int label_width, int gap,
   ta_Rect *label, ta_Rect *control)
 {
