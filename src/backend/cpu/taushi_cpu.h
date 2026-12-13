@@ -47,6 +47,10 @@ typedef struct {
   ** frame path. */
   unsigned *alpha_scratch;
   size_t alpha_scratch_size;
+  /* Caller-visible acceleration storage is owned by the backend and rebuilt
+  ** only at creation/resize, never in the frame path. */
+  void *bins_memory;
+  size_t bins_memory_size;
 } ta_CpuBackend;
 
 int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,

@@ -722,107 +722,159 @@ static void alpha_end(CpuPaint *paint) {
   }
 }
 
+static void paint_one(CpuPaint *paint, const ta_Frame *frame,
+  uint32_t command_index)
+{
+  const ta_GpuCommand *command = &frame->commands[command_index];
+  switch (command->type) {
+    case TA_GPU_CLIP_SET:
+      paint->clip_rect = intersect(command_rect(command),
+        paint->tile_rect);
+      paint->clip_depth = 0;
+      break;
+    case TA_GPU_CLIP_PUSH:
+      if (paint->clip_depth <
+          (int) (sizeof(paint->clip_stack) /
+            sizeof(paint->clip_stack[0]))) {
+        paint->clip_stack[paint->clip_depth++] = paint->clip_rect;
+      }
+      paint->clip_rect = intersect(paint->clip_rect,
+        command_rect(command));
+      break;
+    case TA_GPU_CLIP_POP:
+      if (paint->clip_depth > 0) {
+        paint->clip_rect = paint->clip_stack[--paint->clip_depth];
+      }
+      break;
+    case TA_GPU_ALPHA_BEGIN:
+      alpha_begin(paint, command);
+      break;
+    case TA_GPU_ALPHA_END:
+      alpha_end(paint);
+      break;
+    case TA_GPU_SHAPES_BEGIN:
+      if (paint->shape_group_depth == 0) {
+        paint->shape_group_start = (int) command_index;
+      }
+      paint->shape_group_depth++;
+      break;
+    case TA_GPU_SHAPES_END:
+      if (paint->shape_group_depth > 0) {
+        paint->shape_group_depth--;
+        if (paint->shape_group_depth == 0 && paint->shape_group_start >= 0) {
+          draw_shape_group(paint, frame, paint->shape_group_start,
+            (int) command_index);
+          paint->shape_group_start = -1;
+        }
+      }
+      break;
+    case TA_GPU_RECT:
+      if (paint->shape_group_depth == 0) { draw_rect(paint, command); }
+      break;
+    case TA_GPU_CIRCLE:
+      if (paint->shape_group_depth == 0) {
+        draw_circle(paint, command, 0);
+      }
+      break;
+    case TA_GPU_RING:
+      if (paint->shape_group_depth == 0) {
+        draw_circle(paint, command, 1);
+      }
+      break;
+    case TA_GPU_DIAMOND:
+      if (paint->shape_group_depth == 0) { draw_diamond(paint, command); }
+      break;
+    case TA_GPU_TEXTURE:
+      if (paint->shape_group_depth == 0) { draw_texture(paint, command); }
+      break;
+    case TA_GPU_GLYPHS:
+      if (paint->shape_group_depth == 0) {
+        draw_glyphs(paint, frame, command);
+      }
+      break;
+    case TA_GPU_TRIANGLES:
+      if (paint->shape_group_depth == 0) {
+        draw_triangles(paint, frame, command);
+      }
+      break;
+    case TA_GPU_LINES:
+      if (paint->shape_group_depth == 0) {
+        draw_lines(paint, frame, command);
+      }
+      break;
+    /* Transforms are accepted by the ABI but not implemented by the CPU
+    ** reference path yet. The core does not emit them; a backend which does
+    ** support them owns the semantics. */
+    default:
+      break;
+  }
+}
+
+static void paint_begin(CpuPaint *paint, ta_CpuBackend *backend, ta_Rect tile) {
+  memset(paint, 0, sizeof(*paint));
+  paint->backend = backend;
+  paint->clip_rect = tile;
+  paint->tile_rect = tile;
+  paint->shape_group_start = -1;
+  clear_rect(backend, tile);
+}
+
+static void paint_finish(CpuPaint *paint) {
+  /* A malformed stream can leave a barrier open; flush inner levels so the
+  ** tile is not left transparent. The validator reports the imbalance. */
+  while (paint->alpha_depth > 0) {
+    alpha_end(paint);
+  }
+}
+
 static void replay(ta_CpuBackend *backend, const ta_Frame *frame,
   ta_Rect tile)
 {
   CpuPaint paint;
   uint32_t command_index;
-  memset(&paint, 0, sizeof(paint));
-  paint.backend = backend;
-  paint.clip_rect = tile;
-  paint.tile_rect = tile;
-  paint.shape_group_start = -1;
-  paint.alpha_depth = 0;
-  clear_rect(backend, tile);
-
+  paint_begin(&paint, backend, tile);
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
-    const ta_GpuCommand *command = &frame->commands[command_index];
-    switch (command->type) {
-      case TA_GPU_CLIP_SET:
-        paint.clip_rect = intersect(command_rect(command), tile);
-        paint.clip_depth = 0;
-        break;
-      case TA_GPU_CLIP_PUSH:
-        if (paint.clip_depth <
-            (int) (sizeof(paint.clip_stack) / sizeof(paint.clip_stack[0]))) {
-          paint.clip_stack[paint.clip_depth++] = paint.clip_rect;
-        }
-        paint.clip_rect = intersect(paint.clip_rect, command_rect(command));
-        break;
-      case TA_GPU_CLIP_POP:
-        if (paint.clip_depth > 0) {
-          paint.clip_rect = paint.clip_stack[--paint.clip_depth];
-        }
-        break;
-      case TA_GPU_ALPHA_BEGIN:
-        alpha_begin(&paint, command);
-        break;
-      case TA_GPU_ALPHA_END:
-        alpha_end(&paint);
-        break;
-      case TA_GPU_SHAPES_BEGIN:
-        if (paint.shape_group_depth == 0) {
-          paint.shape_group_start = (int) command_index;
-        }
-        paint.shape_group_depth++;
-        break;
-      case TA_GPU_SHAPES_END:
-        if (paint.shape_group_depth > 0) {
-          paint.shape_group_depth--;
-          if (paint.shape_group_depth == 0 && paint.shape_group_start >= 0) {
-            draw_shape_group(&paint, frame, paint.shape_group_start,
-              (int) command_index);
-            paint.shape_group_start = -1;
-          }
-        }
-        break;
-      case TA_GPU_RECT:
-        if (paint.shape_group_depth == 0) { draw_rect(&paint, command); }
-        break;
-      case TA_GPU_CIRCLE:
-        if (paint.shape_group_depth == 0) {
-          draw_circle(&paint, command, 0);
-        }
-        break;
-      case TA_GPU_RING:
-        if (paint.shape_group_depth == 0) {
-          draw_circle(&paint, command, 1);
-        }
-        break;
-      case TA_GPU_DIAMOND:
-        if (paint.shape_group_depth == 0) { draw_diamond(&paint, command); }
-        break;
-      case TA_GPU_TEXTURE:
-        if (paint.shape_group_depth == 0) { draw_texture(&paint, command); }
-        break;
-      case TA_GPU_GLYPHS:
-        if (paint.shape_group_depth == 0) {
-          draw_glyphs(&paint, frame, command);
-        }
-        break;
-      case TA_GPU_TRIANGLES:
-        if (paint.shape_group_depth == 0) {
-          draw_triangles(&paint, frame, command);
-        }
-        break;
-      case TA_GPU_LINES:
-        if (paint.shape_group_depth == 0) {
-          draw_lines(&paint, frame, command);
-        }
-        break;
-      /* Transforms are accepted by the ABI but not implemented by the CPU
-      ** reference path yet. The core does not emit them; a backend which does
-      ** support them owns the semantics. */
-      default:
-        break;
-    }
+    paint_one(&paint, frame, command_index);
   }
-  /* A malformed stream can leave a barrier open; flush inner levels so the
-  ** tile is not left transparent. The validator reports the imbalance. */
-  while (paint.alpha_depth > 0) {
-    alpha_end(&paint);
+  paint_finish(&paint);
+}
+
+static void replay_commands(ta_CpuBackend *backend, const ta_Frame *frame,
+  ta_Rect tile, const ta_CacheTileCommands *commands)
+{
+  CpuPaint paint;
+  uint32_t entry_index;
+  paint_begin(&paint, backend, tile);
+  for (entry_index = 0; entry_index < commands->count; entry_index++) {
+    uint32_t command_index = commands->command_indices[entry_index];
+    if (command_index >= frame->command_count) { continue; }
+    paint.clip_rect = intersect(commands->clips[entry_index], tile);
+    paint.clip_depth = 0;
+    paint_one(&paint, frame, command_index);
   }
+  paint_finish(&paint);
+}
+
+static int cpu_allocate_bins(ta_CpuBackend *cpu_backend, int width,
+  int height)
+{
+  size_t required = ta_cache_bins_memory_required(width, height,
+    cpu_backend->tile_size, TA_CACHE_DEFAULT_MAX_COMMANDS,
+    TA_CACHE_DEFAULT_COMMANDS_PER_TILE, TA_CACHE_DEFAULT_COARSE_SHIFT);
+  void *memory;
+  if (required == 0) { return 0; }
+  memory = ta_memory_alloc(required);
+  if (!memory) { return 0; }
+  if (!ta_cache_enable_bins(&cpu_backend->cache, memory, required,
+      TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
+      TA_CACHE_DEFAULT_COARSE_SHIFT)) {
+    ta_memory_free(memory);
+    return 0;
+  }
+  cpu_backend->bins_memory = memory;
+  cpu_backend->bins_memory_size = required;
+  return 1;
 }
 
 static int cpu_init(ta_Backend *backend, const ta_SurfaceDesc *description) {
@@ -837,12 +889,51 @@ static void cpu_shutdown(ta_Backend *backend) {
   ta_memory_free(cpu_backend->alpha_scratch);
   cpu_backend->alpha_scratch = NULL;
   cpu_backend->alpha_scratch_size = 0;
+  ta_cache_disable_bins(&cpu_backend->cache);
+  ta_memory_free(cpu_backend->bins_memory);
+  cpu_backend->bins_memory = NULL;
+  cpu_backend->bins_memory_size = 0;
 }
 
 static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
   ta_CpuBackend *cpu_backend = backend->user;
+  size_t required;
+  void *new_memory = NULL;
   (void) scale;
-  if (!ta_cache_resize(&cpu_backend->cache, width, height)) { return 0; }
+  required = ta_cache_bins_memory_required(width, height,
+    cpu_backend->tile_size, TA_CACHE_DEFAULT_MAX_COMMANDS,
+    TA_CACHE_DEFAULT_COMMANDS_PER_TILE, TA_CACHE_DEFAULT_COARSE_SHIFT);
+  if (required > 0) {
+    new_memory = ta_memory_alloc(required);
+    if (!new_memory) { return 0; }
+  }
+  {
+    void *old_memory = cpu_backend->bins_memory;
+    size_t old_size = cpu_backend->bins_memory_size;
+    ta_cache_disable_bins(&cpu_backend->cache);
+    if (!ta_cache_resize(&cpu_backend->cache, width, height)) {
+      if (old_memory) {
+        ta_cache_enable_bins(&cpu_backend->cache, old_memory, old_size,
+          TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
+          TA_CACHE_DEFAULT_COARSE_SHIFT);
+      }
+      ta_memory_free(new_memory);
+      return 0;
+    }
+    cpu_backend->bins_memory = NULL;
+    cpu_backend->bins_memory_size = 0;
+    ta_memory_free(old_memory);
+    if (new_memory) {
+      if (!ta_cache_enable_bins(&cpu_backend->cache, new_memory, required,
+          TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
+          TA_CACHE_DEFAULT_COARSE_SHIFT)) {
+        ta_memory_free(new_memory);
+        return 0;
+      }
+      cpu_backend->bins_memory = new_memory;
+      cpu_backend->bins_memory_size = required;
+    }
+  }
   cpu_backend->width = width;
   cpu_backend->height = height;
   return 1;
@@ -920,6 +1011,7 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
 {
   ta_CpuBackend *cpu_backend = backend->user;
   ta_PaintValidation validation;
+  ta_CacheStats cache_stats;
   int dirty_tile_count;
   int tile_index;
   uint32_t command_index;
@@ -941,8 +1033,12 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
     ta_cache_invalidate(&cpu_backend->cache);
   }
-  dirty_tile_count = ta_cache_update(&cpu_backend->cache, frame);
-  stats->hash_skipped = cpu_backend->cache.skipped ? 1u : 0u;
+  dirty_tile_count = ta_cache_update_binned(&cpu_backend->cache, frame,
+    &cache_stats);
+  stats->hash_skipped = cache_stats.hash_skipped;
+  stats->commands_binned = cache_stats.commands_binned;
+  stats->max_commands_per_tile = cache_stats.max_commands_per_tile;
+  stats->tile_list_overflows = cache_stats.tile_list_overflows;
   stats->dirty_reasons = cpu_backend->cache.dirty_reasons;
   if (dirty_tile_count == 0) {
     stats->tiles_skipped = stats->tiles_total;
@@ -955,12 +1051,18 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   for (tile_index = 0;
       tile_index < cpu_backend->cache.cols * cpu_backend->cache.rows;
       tile_index++) {
+    ta_CacheTileCommands tile_commands;
     ta_Rect tile_rect;
     if (!cpu_backend->cache.tiles[tile_index].dirty) { continue; }
     ta_cache_get_tile_rect(&cpu_backend->cache,
       tile_index % cpu_backend->cache.cols,
       tile_index / cpu_backend->cache.cols, &tile_rect);
-    replay(cpu_backend, frame, tile_rect);
+    if (ta_cache_get_tile_commands(&cpu_backend->cache, tile_index,
+        &tile_commands) && !tile_commands.overflow) {
+      replay_commands(cpu_backend, frame, tile_rect, &tile_commands);
+    } else {
+      replay(cpu_backend, frame, tile_rect);
+    }
   }
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
@@ -1027,6 +1129,12 @@ int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
       cpu_backend->alpha_scratch_size = 0;
       return 0;
     }
+  }
+  if (!cpu_allocate_bins(cpu_backend, width, height)) {
+    ta_memory_free(cpu_backend->alpha_scratch);
+    cpu_backend->alpha_scratch = NULL;
+    cpu_backend->alpha_scratch_size = 0;
+    return 0;
   }
   cpu_backend->backend.vt = &cpu_backend_functions;
   cpu_backend->backend.user = cpu_backend;
