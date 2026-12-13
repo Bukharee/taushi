@@ -197,6 +197,10 @@ static void test_full_scan_fallback(void) {
     (uint32_t) (tiny_cache.cols * tiny_cache.rows));
   commands[1].color = ta_color(0, 200, 0, 255);
   assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) > 0);
+  frame.failed = 1;
+  assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) == 0);
+  assert(!tiny_cache.skipped);
+  frame.failed = 0;
   printf("ok: a frame over the command budget falls back to a full scan\n");
 }
 
