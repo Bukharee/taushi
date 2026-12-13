@@ -922,6 +922,30 @@ static void test_stack(void) {
   assert(ta_ui_stack_room(NULL) == 0);
 }
 
+static void test_form_row(void) {
+  ta_Rect row = ta_rect(0, 100, 300, 28);
+  ta_Rect label, control;
+
+  ta_ui_form_row(row, 80, 12, &label, &control);
+  assert(label.x == 0 && label.y == 100 && label.w == 80 && label.h == 28);
+  assert(control.x == 92 && control.y == 100 && control.w == 208 &&
+    control.h == 28);
+  assert(control.x + control.w == row.x + row.w);
+
+  /* A label wider than the row leaves the control with nothing, not with a
+  ** negative width. */
+  ta_ui_form_row(row, 500, 12, &label, &control);
+  assert(label.w == 300);
+  assert(control.w == 0);
+
+  /* Either rect may be ignored, and negative sizes count as zero. */
+  ta_ui_form_row(row, 100, 8, NULL, &control);
+  assert(control.x == 108 && control.w == 192);
+  ta_ui_form_row(row, -40, -8, &label, &control);
+  assert(label.w == 0);
+  assert(control.x == 0 && control.w == 300);
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2823,6 +2847,7 @@ int main(void) {
   test_split_helpers();
   test_dock();
   test_stack();
+  test_form_row();
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);

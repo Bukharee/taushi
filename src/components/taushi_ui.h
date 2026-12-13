@@ -151,6 +151,11 @@ typedef struct {
 
 void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock);
 
+/* Split one form row into a fixed label cell and a control cell that takes the
+** rest, with `gap` between them. Either output may be NULL. */
+void ta_ui_form_row(ta_Rect row, int label_width, int gap,
+  ta_Rect *label, ta_Rect *control);
+
 /* A vertical row cursor: begin on a region, then take one full-width row at a
 ** time. Rows keep their requested height even past the bottom, so a caller
 ** that cares can consult ta_ui_stack_room() and scroll or clip instead of

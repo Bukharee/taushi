@@ -54,6 +54,36 @@ void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
   *second = ta_rect(bounds.x, bounds.y + size + spacing, bounds.w, remaining);
 }
 
+void ta_ui_form_row(ta_Rect row, int label_width, int gap,
+  ta_Rect *label, ta_Rect *control)
+{
+  ta_GridOptions options;
+  ta_GridTrack columns[2];
+  ta_GridTrack rows[1];
+  ta_GridPlacement cells[2];
+  ta_Rect rects[2];
+  int width = layout_size(label_width);
+  if (width > row.w) { width = row.w; }
+
+  memset(&options, 0, sizeof(options));
+  options.column_gap = layout_gap(gap);
+  columns[0].fixed = width;
+  columns[0].weight = 0;
+  columns[1].fixed = 0;
+  columns[1].weight = 1;
+  rows[0].fixed = 0;
+  rows[0].weight = 1;
+  cells[0].column = 0;
+  cells[0].row = 0;
+  cells[0].column_span = 1;
+  cells[0].row_span = 1;
+  cells[1] = cells[0];
+  cells[1].column = 1;
+  ta_grid_layout(row, &options, columns, 2, rows, 1, cells, 2, rects);
+  if (label) { *label = rects[0]; }
+  if (control) { *control = rects[1]; }
+}
+
 void ta_ui_stack_begin(ta_UiStack *stack, ta_Rect bounds, int gap)
 {
   if (!stack) { return; }
