@@ -25,7 +25,7 @@ Not implemented for either control:
 - bidi/RTL or full UAX #29 segmentation,
 - grammar checking and spellcheck suggestion UI,
 - password masking,
-- syntax highlighting or code-editor features (indentation, tabs stops,
+- syntax highlighting or code-editor features (indentation, tab stops,
   bracket matching, snippets).
 
 ## Ownership and memory
