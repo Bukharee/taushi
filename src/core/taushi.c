@@ -976,6 +976,33 @@ static uint32_t pack_color(ta_Color color) {
 }
 
 
+static int shape_style_padding(float outline_width, float glow_radius) {
+  float radius = outline_width > glow_radius ? outline_width : glow_radius;
+  if (radius <= 0.0f) { return 0; }
+  if (radius > 100000.0f) { radius = 100000.0f; }
+  return (int) (radius + 0.999f) + 1;
+}
+
+
+static ta_Rect expand_rect_bounds(ta_Rect rect, int padding) {
+  int64_t min_x, min_y, max_x, max_y;
+  if (rect.w <= 0 || rect.h <= 0 || padding <= 0) { return rect; }
+  min_x = (int64_t) rect.x - padding;
+  min_y = (int64_t) rect.y - padding;
+  max_x = (int64_t) rect.x + rect.w + padding;
+  max_y = (int64_t) rect.y + rect.h + padding;
+  if (min_x < -2147483647LL) { min_x = -2147483647LL; }
+  if (min_y < -2147483647LL) { min_y = -2147483647LL; }
+  if (max_x > 2147483647LL) { max_x = 2147483647LL; }
+  if (max_y > 2147483647LL) { max_y = 2147483647LL; }
+  rect.x = (int) min_x;
+  rect.y = (int) min_y;
+  rect.w = (int) (max_x - min_x);
+  rect.h = (int) (max_y - min_y);
+  return rect;
+}
+
+
 static ta_Rect composition_child_bounds(ta_Context *context,
   int begin_command_index)
 {
@@ -1060,6 +1087,10 @@ static void end_composition(ta_Context *context, ta_GpuCommandType begin_type,
       scope.command_index < context->command_count) {
     begin_command = &context->commands[scope.command_index];
     bounds = composition_child_bounds(context, scope.command_index);
+    if (begin_type == TA_GPU_SHAPES_BEGIN) {
+      bounds = expand_rect_bounds(bounds,
+        shape_style_padding(begin_command->p0, begin_command->p1));
+    }
     begin_command->x = (float) bounds.x;
     begin_command->y = (float) bounds.y;
     begin_command->w = (float) bounds.w;

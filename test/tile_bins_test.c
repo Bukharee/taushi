@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include "taushi.h"
@@ -278,6 +279,22 @@ static void test_full_scan_fallback(void) {
   printf("ok: a frame over the command budget falls back to a full scan\n");
 }
 
+static void test_large_invalidate_rect(void) {
+  ta_CacheStats stats;
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(ta_cache_update_binned(&binned, &frame, &stats) == 0);
+  ta_cache_invalidate_rect(&binned,
+    ta_rect(100, 0, INT_MAX - 50, 100));
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(binned.dirty_bounds.x == 96);
+  assert(binned.dirty_bounds.w == WIDTH - 96);
+  assert(binned.dirty_bounds.h == 128);
+  printf("ok: a huge invalidation rectangle is clamped without overflow\n");
+}
+
 static void test_dirty_work_list(void) {
   int index;
   int dirty = ta_cache_dirty_tile_count(&binned);
@@ -311,6 +328,7 @@ int main(void) {
   test_nocache_never_skips();
   test_texture_revision();
   test_skip_and_dynamic();
+  test_large_invalidate_rect();
   test_dirty_work_list();
   printf("all tile-bin tests passed\n");
   return 0;

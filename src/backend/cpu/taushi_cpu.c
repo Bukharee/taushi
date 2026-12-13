@@ -14,6 +14,13 @@ static double cpu_now_ms(void) {
   return (double) clock() * 1000.0 / (double) CLOCKS_PER_SEC;
 }
 
+#define TA_CPU_SHAPE_CHILD_CAPACITY 128
+
+typedef struct {
+  uint32_t command_index;
+  ta_Rect clip;
+} CpuShapeChild;
+
 typedef struct {
   ta_CpuBackend *backend;
   ta_Rect clip_rect;
@@ -25,6 +32,9 @@ typedef struct {
   int alpha_depth;
   int shape_group_start;
   int shape_group_depth;
+  CpuShapeChild shape_children[TA_CPU_SHAPE_CHILD_CAPACITY];
+  int shape_child_count;
+  int shape_child_overflow;
 } CpuPaint;
 
 static ta_Rect intersect(ta_Rect first_rect, ta_Rect second_rect) {
@@ -384,6 +394,26 @@ static void draw_diamond(CpuPaint *paint, const ta_GpuCommand *command) {
   }
 }
 
+static float ellipse_distance(float x, float y, float center_x,
+  float center_y, float radius_x, float radius_y)
+{
+  float normalized_x;
+  float normalized_y;
+  float length;
+  float gradient;
+  if (radius_x <= 0.0f || radius_y <= 0.0f) { return 1.0e30f; }
+  normalized_x = (x - center_x) / radius_x;
+  normalized_y = (y - center_y) / radius_y;
+  length = sqrtf(normalized_x * normalized_x +
+    normalized_y * normalized_y);
+  gradient = sqrtf((normalized_x / radius_x) * (normalized_x / radius_x) +
+    (normalized_y / radius_y) * (normalized_y / radius_y));
+  if (gradient < 1.0e-6f) {
+    return -ta_min(radius_x, radius_y);
+  }
+  return length * (length - 1.0f) / gradient;
+}
+
 static float shape_distance(const ta_GpuCommand *command, float x, float y) {
   float center_x = command->x + command->w * 0.5f;
   float center_y = command->y + command->h * 0.5f;
@@ -407,30 +437,30 @@ static float shape_distance(const ta_GpuCommand *command, float x, float y) {
       return sqrtf(outside_x * outside_x + outside_y * outside_y) +
         ta_min(ta_max(qx, qy), 0.0f) - radius;
     }
-    case TA_GPU_CIRCLE: {
-      float normalized_x = (x - center_x) / radius_x;
-      float normalized_y = (y - center_y) / radius_y;
-      float length = sqrtf(normalized_x * normalized_x +
-        normalized_y * normalized_y);
-      return (length - 1.0f) * ta_min(radius_x, radius_y);
-    }
+    case TA_GPU_CIRCLE:
+      return ellipse_distance(x, y, center_x, center_y, radius_x, radius_y);
     case TA_GPU_RING: {
-      float normalized_x = (x - center_x) / radius_x;
-      float normalized_y = (y - center_y) / radius_y;
-      float length = sqrtf(normalized_x * normalized_x +
-        normalized_y * normalized_y);
       float smallest_radius = ta_min(radius_x, radius_y);
-      float inner = smallest_radius > 0.0f
+      float inner_scale = smallest_radius > 0.0f
         ? 1.0f - command->p0 / smallest_radius : 0.0f;
-      if (inner < 0.0f) { inner = 0.0f; }
-      if (inner > 1.0f) { inner = 1.0f; }
-      return ta_max(length - 1.0f, inner - length) * smallest_radius;
+      float outer;
+      if (inner_scale < 0.0f) { inner_scale = 0.0f; }
+      if (inner_scale > 1.0f) { inner_scale = 1.0f; }
+      outer = ellipse_distance(x, y, center_x, center_y, radius_x,
+        radius_y);
+      if (inner_scale <= 0.0f) { return outer; }
+      return ta_max(outer, -ellipse_distance(x, y, center_x, center_y,
+        radius_x * inner_scale, radius_y * inner_scale));
     }
     case TA_GPU_DIAMOND: {
-      float normalized_x = fabsf(x - center_x) / radius_x;
-      float normalized_y = fabsf(y - center_y) / radius_y;
-      return (normalized_x + normalized_y - 1.0f) *
-        ta_min(radius_x, radius_y) * 1.41421356f;
+      float normalized_x = (x - center_x) / radius_x;
+      float normalized_y = (y - center_y) / radius_y;
+      float distance = fabsf(normalized_x) + fabsf(normalized_y) - 1.0f;
+      float gradient_x = (normalized_x >= 0.0f ? 1.0f : -1.0f) / radius_x;
+      float gradient_y = (normalized_y >= 0.0f ? 1.0f : -1.0f) / radius_y;
+      float gradient = sqrtf(gradient_x * gradient_x +
+        gradient_y * gradient_y);
+      return gradient > 1.0e-6f ? distance / gradient : -1.0e30f;
     }
     default:
       return 1.0e30f;
@@ -458,13 +488,18 @@ static float coverage_from_distance(float distance) {
 ** first, then the outline and glow, once each, exactly as the command contract
 ** specifies. Nested groups contribute their geometry to the outer group.
 */
+static int clip_contains_pixel(ta_Rect clip, int x, int y) {
+  return x >= clip.x && x < clip.x + clip.w &&
+    y >= clip.y && y < clip.y + clip.h;
+}
+
 static void draw_shape_group(CpuPaint *paint, const ta_Frame *frame,
-  int begin_index, int end_index)
+  int begin_index)
 {
   const ta_GpuCommand *begin = &frame->commands[begin_index];
-  /* Group bounds already describe what the combined silhouette can affect.
-  ** Clip commands inside the group are allowed to expand the clip, so using
-  ** the clip captured at the begin command would drop the whole group. */
+  /* Group bounds cover the silhouette. Each child is additionally limited by
+  ** the clip in effect at that child, so a CLIP_SET inside the group can
+  ** expand it without losing an enclosing container clip. */
   ta_Rect rect = intersect(command_rect(begin), paint->tile_rect);
   ta_Color fill = begin->color;
   ta_Color outline = unpack_color(begin->data0);
@@ -473,32 +508,27 @@ static void draw_shape_group(CpuPaint *paint, const ta_Frame *frame,
   int min_x = rect.x, min_y = rect.y;
   int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
   int x, y;
-  int shape_count = 0;
   int index;
-  for (index = begin_index + 1; index < end_index; index++) {
-    const ta_GpuCommand *command = &frame->commands[index];
-    if (command->type >= TA_GPU_RECT && command->type <= TA_GPU_DIAMOND) {
-      shape_count++;
-    }
-  }
-  if (shape_count == 0) { return; }
+  if (paint->shape_child_count == 0) { return; }
   for (y = min_y; y < max_y; y++) {
     for (x = min_x; x < max_x; x++) {
       float pixel_x = (float) x + 0.5f;
       float pixel_y = (float) y + 0.5f;
       float distance = 1.0e30f;
       float coverage;
-      for (index = begin_index + 1; index < end_index; index++) {
-        const ta_GpuCommand *command = &frame->commands[index];
+      int inside_clip = 0;
+      for (index = 0; index < paint->shape_child_count; index++) {
+        const CpuShapeChild *child = &paint->shape_children[index];
+        const ta_GpuCommand *command;
         float child_distance;
-        if (command->type < TA_GPU_RECT ||
-            command->type > TA_GPU_DIAMOND) {
-          continue;
-        }
+        if (child->command_index >= frame->command_count) { continue; }
+        if (!clip_contains_pixel(child->clip, x, y)) { continue; }
+        inside_clip = 1;
+        command = &frame->commands[child->command_index];
         child_distance = shape_distance(command, pixel_x, pixel_y);
         if (child_distance < distance) { distance = child_distance; }
       }
-      if (distance > 1.0f) { continue; }
+      if (!inside_clip || distance > 1.0f) { continue; }
       if (glow_radius > 0.0f && distance > 0.0f) {
         float falloff = 1.0f - distance / glow_radius;
         if (falloff > 0.0f) {
@@ -765,6 +795,8 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
     case TA_GPU_SHAPES_BEGIN:
       if (paint->shape_group_depth == 0) {
         paint->shape_group_start = (int) command_index;
+        paint->shape_child_count = 0;
+        paint->shape_child_overflow = 0;
       }
       paint->shape_group_depth++;
       break;
@@ -772,27 +804,66 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
       if (paint->shape_group_depth > 0) {
         paint->shape_group_depth--;
         if (paint->shape_group_depth == 0 && paint->shape_group_start >= 0) {
-          draw_shape_group(paint, frame, paint->shape_group_start,
-            (int) command_index);
+          draw_shape_group(paint, frame, paint->shape_group_start);
           paint->shape_group_start = -1;
         }
       }
       break;
     case TA_GPU_RECT:
-      if (paint->shape_group_depth == 0) { draw_rect(paint, command); }
+      if (paint->shape_group_depth > 0) {
+        if (paint->shape_child_count < TA_CPU_SHAPE_CHILD_CAPACITY) {
+          CpuShapeChild *child =
+            &paint->shape_children[paint->shape_child_count++];
+          child->command_index = command_index;
+          child->clip = paint->clip_rect;
+        } else {
+          paint->shape_child_overflow = 1;
+        }
+      } else {
+        draw_rect(paint, command);
+      }
       break;
     case TA_GPU_CIRCLE:
-      if (paint->shape_group_depth == 0) {
+      if (paint->shape_group_depth > 0) {
+        if (paint->shape_child_count < TA_CPU_SHAPE_CHILD_CAPACITY) {
+          CpuShapeChild *child =
+            &paint->shape_children[paint->shape_child_count++];
+          child->command_index = command_index;
+          child->clip = paint->clip_rect;
+        } else {
+          paint->shape_child_overflow = 1;
+        }
+      } else {
         draw_circle(paint, command, 0);
       }
       break;
     case TA_GPU_RING:
-      if (paint->shape_group_depth == 0) {
+      if (paint->shape_group_depth > 0) {
+        if (paint->shape_child_count < TA_CPU_SHAPE_CHILD_CAPACITY) {
+          CpuShapeChild *child =
+            &paint->shape_children[paint->shape_child_count++];
+          child->command_index = command_index;
+          child->clip = paint->clip_rect;
+        } else {
+          paint->shape_child_overflow = 1;
+        }
+      } else {
         draw_circle(paint, command, 1);
       }
       break;
     case TA_GPU_DIAMOND:
-      if (paint->shape_group_depth == 0) { draw_diamond(paint, command); }
+      if (paint->shape_group_depth > 0) {
+        if (paint->shape_child_count < TA_CPU_SHAPE_CHILD_CAPACITY) {
+          CpuShapeChild *child =
+            &paint->shape_children[paint->shape_child_count++];
+          child->command_index = command_index;
+          child->clip = paint->clip_rect;
+        } else {
+          paint->shape_child_overflow = 1;
+        }
+      } else {
+        draw_diamond(paint, command);
+      }
       break;
     case TA_GPU_TEXTURE:
       if (paint->shape_group_depth == 0) { draw_texture(paint, command); }

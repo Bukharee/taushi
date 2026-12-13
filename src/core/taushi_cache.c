@@ -131,6 +131,31 @@ static int cache_coordinate(float value, int *out) {
   return 1;
 }
 
+static int shape_style_padding(const ta_GpuCommand *command) {
+  float radius = command->p0 > command->p1 ? command->p0 : command->p1;
+  if (radius <= 0.0f) { return 0; }
+  if (radius > 100000.0f) { radius = 100000.0f; }
+  return (int) (radius + 0.999f) + 1;
+}
+
+static ta_Rect expand_visible_rect(const ta_Cache *cache, ta_Rect rect,
+  int padding)
+{
+  int64_t min_x, min_y, max_x, max_y;
+  if (rect.w <= 0 || rect.h <= 0 || padding <= 0) { return rect; }
+  min_x = (int64_t) rect.x - padding;
+  min_y = (int64_t) rect.y - padding;
+  max_x = (int64_t) rect.x + rect.w + padding;
+  max_y = (int64_t) rect.y + rect.h + padding;
+  if (min_x < 0) { min_x = 0; }
+  if (min_y < 0) { min_y = 0; }
+  if (max_x > cache->width) { max_x = cache->width; }
+  if (max_y > cache->height) { max_y = cache->height; }
+  if (max_x <= min_x || max_y <= min_y) { return ta_rect(0, 0, 0, 0); }
+  return ta_rect((int) min_x, (int) min_y, (int) (max_x - min_x),
+    (int) (max_y - min_y));
+}
+
 static int is_composition_boundary(ta_GpuCommandType type) {
   return type == TA_GPU_SHAPES_BEGIN || type == TA_GPU_SHAPES_END ||
     type == TA_GPU_ALPHA_BEGIN || type == TA_GPU_ALPHA_END;
@@ -465,6 +490,8 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
   int index, tile_count, tile_x, tile_y;
   ta_Rect clip = cache_unclipped_rect;
   ta_Rect clip_stack[32];
+  int shape_padding_stack[32];
+  int shape_padding_depth = 0;
   int clip_depth = 0;
 
   if (!cache->tiles || cache->cols <= 0 || cache->rows <= 0 ||
@@ -517,6 +544,9 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
     unsigned hash_value;
     int dirty_reason = TA_CACHE_DIRTY_NONE;
 
+    if (command->type == TA_GPU_SHAPES_END && shape_padding_depth > 0) {
+      shape_padding_depth--;
+    }
     if (command->type == TA_GPU_CLIP_SET) {
       clip = command_rect(command);
       clip_depth = 0;
@@ -542,6 +572,11 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
     } else {
       visible_rect = intersect_rects(command_rect(command), clip);
     }
+    if (shape_padding_depth > 0 &&
+        command->type >= TA_GPU_RECT && command->type <= TA_GPU_DIAMOND) {
+      visible_rect = expand_visible_rect(cache, visible_rect,
+        shape_padding_stack[shape_padding_depth - 1]);
+    }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     hash_value = hash_command(command, visible_rect, frame, &texture_lookup);
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
@@ -550,6 +585,11 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
       dirty_reason = TA_CACHE_DIRTY_NOCACHE;
     }
     bin_command(cache, visible_rect, hash_value, dirty_reason);
+    if (command->type == TA_GPU_SHAPES_BEGIN &&
+        shape_padding_depth < 32) {
+      shape_padding_stack[shape_padding_depth++] =
+        shape_style_padding(command);
+    }
     }
   }
 
@@ -597,16 +637,21 @@ void ta_cache_invalidate(ta_Cache *cache) {
 
 void ta_cache_invalidate_rect(ta_Cache *cache, ta_Rect rect) {
   int min_x, min_y, max_x, max_y;
+  int64_t min_x64, min_y64, max_x64, max_y64;
   int first_tile_x, first_tile_y, last_tile_x, last_tile_y;
   int tile_x, tile_y;
-  if (!cache->tiles) { return; }
+  if (!cache->tiles || rect.w <= 0 || rect.h <= 0) { return; }
+  min_x64 = ta_max((int64_t) rect.x, 0);
+  min_y64 = ta_max((int64_t) rect.y, 0);
+  max_x64 = ta_min((int64_t) rect.x + rect.w - 1, cache->width - 1);
+  max_y64 = ta_min((int64_t) rect.y + rect.h - 1, cache->height - 1);
+  if (min_x64 > max_x64 || min_y64 > max_y64) { return; }
+  min_x = (int) min_x64;
+  min_y = (int) min_y64;
+  max_x = (int) max_x64;
+  max_y = (int) max_y64;
   cache->invalidate_generation++;
   cache->has_frame_digest = 0;
-  min_x = ta_max(rect.x, 0);
-  min_y = ta_max(rect.y, 0);
-  max_x = ta_min(rect.x + rect.w - 1, cache->width - 1);
-  max_y = ta_min(rect.y + rect.h - 1, cache->height - 1);
-  if (min_x > max_x || min_y > max_y) { return; }
   first_tile_x = min_x / cache->tile_size;
   first_tile_y = min_y / cache->tile_size;
   last_tile_x = max_x / cache->tile_size;
@@ -860,7 +905,9 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   ta_CacheStats local_stats;
   ta_Rect clip;
   ta_Rect clip_stack[32];
+  int shape_padding_stack[32];
   CacheTextureLookup texture_lookup;
+  int shape_padding_depth = 0;
   int clip_depth = 0;
   int tile_count;
   int tile_index;
@@ -939,6 +986,9 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
     const ta_GpuCommand *command = &frame->commands[command_index];
     ta_Rect visible_rect;
     int reason = TA_CACHE_DIRTY_NONE;
+    if (command->type == TA_GPU_SHAPES_END && shape_padding_depth > 0) {
+      shape_padding_depth--;
+    }
     if (command->type == TA_GPU_CLIP_SET) {
       clip = command_rect(command);
       clip_depth = 0;
@@ -964,6 +1014,11 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
         screen_rect(cache));
     } else {
       visible_rect = intersect_rects(command_rect(command), clip);
+    }
+    if (shape_padding_depth > 0 &&
+        command->type >= TA_GPU_RECT && command->type <= TA_GPU_DIAMOND) {
+      visible_rect = expand_visible_rect(cache, visible_rect,
+        shape_padding_stack[shape_padding_depth - 1]);
     }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     bins->command_hashes[command_index] = hash_command(command, visible_rect,
@@ -994,6 +1049,11 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
           words[command_index >> 6] |= 1ull << (command_index & 63u);
         }
       }
+    }
+    if (command->type == TA_GPU_SHAPES_BEGIN &&
+        shape_padding_depth < 32) {
+      shape_padding_stack[shape_padding_depth++] =
+        shape_style_padding(command);
     }
   }
 

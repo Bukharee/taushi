@@ -194,13 +194,16 @@ static void build_frame(void) {
   }
 }
 
+static int current_frame_index;
+
 static void compare(void) {
   int index;
   for (index = 0; index < WIDTH * HEIGHT; index++) {
     if (cached_pixels[index] != full_pixels[index]) {
-      fprintf(stderr, "pixel mismatch at %d,%d: cached %08x full %08x\n",
-        index % WIDTH, index / WIDTH, cached_pixels[index],
-        full_pixels[index]);
+      fprintf(stderr,
+        "frame %d pixel mismatch at %d,%d: cached %08x full %08x\n",
+        current_frame_index, index % WIDTH, index / WIDTH,
+        cached_pixels[index], full_pixels[index]);
       abort();
     }
   }
@@ -218,6 +221,7 @@ int main(void) {
 
   for (frame_index = 0; frame_index < 200; frame_index++) {
     int ret;
+    current_frame_index = frame_index;
     build_frame();
     frame.flags = TA_FRAME_ALLOW_SKIP;
     ret = cached.backend.vt->submit(&cached.backend, &frame, &cached_stats);

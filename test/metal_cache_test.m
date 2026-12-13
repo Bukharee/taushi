@@ -19,6 +19,7 @@
 
 #define WIDTH 320
 #define HEIGHT 200
+#define MAX_PIXELS (1024 * 1024)
 #define MAX_COMMANDS 64
 #define MAX_GLYPHS 16
 #define MAX_VERTICES 16
@@ -212,8 +213,8 @@ int main(void) {
     if (scale < 1.0f) { scale = 1.0f; }
     pixel_width = (int) (WIDTH * scale);
     pixel_height = (int) (HEIGHT * scale);
-    cached = calloc((size_t) pixel_width * pixel_height, 4);
-    forced = calloc((size_t) pixel_width * pixel_height, 4);
+    cached = calloc(MAX_PIXELS, 4);
+    forced = calloc(MAX_PIXELS, 4);
     assert(cached && forced);
 
     memset(&config, 0, sizeof(config));
@@ -258,6 +259,23 @@ int main(void) {
       check_frame(metal, cached, forced, pixel_width, pixel_height, phase);
     }
 
+    /* A plain frame between two allow-skip frames must clear the digest. */
+    build_frame(0);
+    assert(submit(metal, TA_FRAME_ALLOW_SKIP, &stats) >= 0);
+    build_frame(1);
+    assert(submit(metal, 0, &stats) == 1);
+    build_frame(0);
+    assert(submit(metal, TA_FRAME_ALLOW_SKIP, &stats) == 1);
+    assert(stats.status == TA_PAINT_STATUS_PAINTED);
+
+    /* NOCACHE content is never whole-frame skipped. */
+    build_frame(2);
+    commands[1].flags |= TA_GPU_FLAG_NOCACHE;
+    assert(submit(metal, TA_FRAME_ALLOW_SKIP, &stats) == 1);
+    assert(submit(metal, TA_FRAME_ALLOW_SKIP, &stats) == 1);
+    assert(stats.hash_skipped == 0);
+    assert(stats.status == TA_PAINT_STATUS_PAINTED);
+
     /* A texture revision must invalidate the cached pixels. */
     {
       ta_TextureUpdate update;
@@ -288,12 +306,13 @@ int main(void) {
         "texture revision");
     }
 
-    /* Resize invalidates everything and must not leave stale pixels. Compare
-    ** a cached frame against a forced repaint at the new size. */
-    if (WIDTH > 64 && HEIGHT > 64) {
-      assert(ta_metal_resize(metal, WIDTH - 32, HEIGHT - 16));
-      pixel_width = (int) ((WIDTH - 32) * scale);
-      pixel_height = (int) ((HEIGHT - 16) * scale);
+    /* Resize invalidates everything and must not leave stale pixels. 224x320
+    ** is still 7x10 tiles at 32 px, so this specifically checks that the
+    ** digest/cache-valid state is cleared without reallocating hash buffers. */
+    {
+      assert(ta_metal_resize(metal, 224, 320));
+      pixel_width = (int) (224 * scale);
+      pixel_height = (int) (320 * scale);
       check_frame(metal, cached, forced, pixel_width, pixel_height, 3);
     }
 

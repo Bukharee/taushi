@@ -174,6 +174,52 @@ static void test_triangles_and_lines(void) {
   printf("ok: CPU triangles and lines rasterize\n");
 }
 
+static void test_shape_group_clip(void) {
+  ta_GpuCommand *begin;
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  {
+    ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
+    clip->x = 0; clip->y = 0; clip->w = 32; clip->h = 64;
+  }
+  begin = add_command(TA_GPU_SHAPES_BEGIN);
+  begin->x = 0; begin->y = 0; begin->w = 64; begin->h = 64;
+  begin->color = ta_color(0, 255, 0, 255);
+  begin->p0 = 0.0f;
+  add_rect(0, 0, 64, 64, ta_color(255, 255, 255, 255));
+  {
+    ta_GpuCommand *end = add_command(TA_GPU_SHAPES_END);
+    end->x = 0; end->y = 0; end->w = 64; end->h = 64;
+  }
+  submit();
+  assert(green_at(16, 20) > 200);
+  assert(green_at(48, 20) == 0);
+  printf("ok: shape groups respect the enclosing clip\n");
+
+  /* A CLIP_SET inside the group can expand it again. */
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  {
+    ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
+    clip->x = 0; clip->y = 0; clip->w = 32; clip->h = 64;
+  }
+  begin = add_command(TA_GPU_SHAPES_BEGIN);
+  begin->x = 0; begin->y = 0; begin->w = 64; begin->h = 64;
+  begin->color = ta_color(0, 255, 0, 255);
+  {
+    ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
+    clip->x = 0; clip->y = 0; clip->w = 96; clip->h = 96;
+  }
+  add_rect(0, 0, 64, 64, ta_color(255, 255, 255, 255));
+  {
+    ta_GpuCommand *end = add_command(TA_GPU_SHAPES_END);
+    end->x = 0; end->y = 0; end->w = 64; end->h = 64;
+  }
+  submit();
+  assert(green_at(48, 20) > 200);
+  printf("ok: a shape group can expand its clip internally\n");
+}
+
 int main(void) {
   ta_CpuBackendConfig config;
   ta_CpuBackend configured;
@@ -195,6 +241,7 @@ int main(void) {
   test_alpha_barrier();
   test_nested_alpha();
   test_shape_group();
+  test_shape_group_clip();
   test_triangles_and_lines();
   cpu.backend.vt->shutdown(&cpu.backend);
   printf("all CPU composition tests passed\n");

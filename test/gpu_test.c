@@ -170,6 +170,28 @@ int main(void) {
       TA_PAINT_STATUS_PAINTED);
   }
 
+  ta_gpu_list_reset(&list);
+  {
+    ta_GpuCommand *begin = ta_gpu_alpha_begin(&list,
+      ta_rect(-2000000000, 0, 1, 1), 0.5f);
+    ta_GpuCommand *child = ta_gpu_rect(&list,
+      ta_rect(0, 0, 2000000000, 1), color, 0.0f);
+    ta_GpuCommand *end = ta_gpu_alpha_end(&list);
+    ta_Frame built_frame;
+    ta_PaintValidation built_validation;
+    assert(begin && child && end);
+    assert(list.composition_overflow);
+    assert(begin->w < 0 && begin->h < 0);
+    assert(end->w < 0 && end->h < 0);
+    memset(&built_frame, 0, sizeof(built_frame));
+    built_frame.commands = list.commands;
+    built_frame.command_count = list.command_count;
+    assert(ta_frame_validate(&built_frame,
+      TA_FRAME_VALIDATE_GROUP_BOUNDS, &built_validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(built_validation.reason == TA_PAINT_INVALID_BOUNDS);
+  }
+
   {
     ta_Frame frame;
     ta_PaintValidation validation;
@@ -275,6 +297,30 @@ int main(void) {
         TA_PAINT_STATUS_PAINTED);
     }
 
+    /* The union of children can exceed int range even when every individual
+    ** right edge is representable. */
+    {
+      ta_GpuCommand wide_commands[4];
+      ta_Frame wide_frame;
+      memset(&wide_frame, 0, sizeof(wide_frame));
+      memset(wide_commands, 0, sizeof(wide_commands));
+      wide_commands[0].type = TA_GPU_ALPHA_BEGIN;
+      wide_commands[0].w = 1; wide_commands[0].h = 1;
+      wide_commands[1].type = TA_GPU_RECT;
+      wide_commands[1].x = -2.0e9f; wide_commands[1].w = 2.0e9f;
+      wide_commands[1].h = 1;
+      wide_commands[2].type = TA_GPU_RECT;
+      wide_commands[2].w = 2.0e9f; wide_commands[2].h = 1;
+      wide_commands[3].type = TA_GPU_ALPHA_END;
+      wide_commands[3].w = 1; wide_commands[3].h = 1;
+      wide_frame.commands = wide_commands;
+      wide_frame.command_count = 4;
+      assert(ta_frame_validate(&wide_frame,
+        TA_FRAME_VALIDATE_GROUP_BOUNDS, &validation) ==
+        TA_PAINT_STATUS_ERROR_INVALID);
+      assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
+    }
+
     /* Alpha and shape scopes must close in order, not interleave. */
     {
       ta_GpuCommand mixed_commands[4];
@@ -314,6 +360,8 @@ int main(void) {
   assert(ta_backend_abi_compatible(backend.vt));
   {
     ta_BackendVTable bad = dummy_vtable;
+    bad.abi_version = 0x00010001u;
+    assert(!ta_backend_abi_compatible(&bad));
     bad.abi_version = 0x00030000u;
     assert(!ta_backend_abi_compatible(&bad));
   }

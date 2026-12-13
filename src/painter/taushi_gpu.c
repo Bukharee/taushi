@@ -40,24 +40,73 @@ static ta_Rect empty_rect(void) {
   return rect;
 }
 
-static ta_Rect union_rect(ta_Rect first_rect, ta_Rect second_rect) {
-  int min_x, min_y, max_x, max_y;
-  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
-  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+static int union_rect(ta_Rect first_rect, ta_Rect second_rect,
+  ta_Rect *out)
+{
+  int64_t min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) {
+    *out = second_rect;
+    return 1;
+  }
+  if (second_rect.w <= 0 || second_rect.h <= 0) {
+    *out = first_rect;
+    return 1;
+  }
   min_x = first_rect.x < second_rect.x ? first_rect.x : second_rect.x;
   min_y = first_rect.y < second_rect.y ? first_rect.y : second_rect.y;
-  max_x = first_rect.x + first_rect.w > second_rect.x + second_rect.w
-    ? first_rect.x + first_rect.w : second_rect.x + second_rect.w;
-  max_y = first_rect.y + first_rect.h > second_rect.y + second_rect.h
-    ? first_rect.y + first_rect.h : second_rect.y + second_rect.h;
-  {
-    ta_Rect rect = { min_x, min_y, max_x - min_x, max_y - min_y };
-    return rect;
-  }
+  max_x = (int64_t) first_rect.x + first_rect.w >
+    (int64_t) second_rect.x + second_rect.w
+    ? (int64_t) first_rect.x + first_rect.w
+    : (int64_t) second_rect.x + second_rect.w;
+  max_y = (int64_t) first_rect.y + first_rect.h >
+    (int64_t) second_rect.y + second_rect.h
+    ? (int64_t) first_rect.y + first_rect.h
+    : (int64_t) second_rect.y + second_rect.h;
+  if (max_x - min_x > INT_MAX || max_y - min_y > INT_MAX) { return 0; }
+  out->x = (int) min_x;
+  out->y = (int) min_y;
+  out->w = (int) (max_x - min_x);
+  out->h = (int) (max_y - min_y);
+  return 1;
 }
 
-static ta_Rect list_child_bounds(const ta_GpuList *list,
-  uint32_t begin_index)
+static int shape_style_padding(float outline_width, float glow_radius) {
+  float radius = outline_width > glow_radius ? outline_width : glow_radius;
+  if (radius <= 0.0f) { return 0; }
+  if (radius > 100000.0f) { radius = 100000.0f; }
+  return (int) (radius + 0.999f) + 1;
+}
+
+static int expand_rect(ta_Rect rect, int padding, ta_Rect *out) {
+  int64_t min_x, min_y, max_x, max_y;
+  if (rect.w <= 0 || rect.h <= 0 || padding <= 0) {
+    *out = rect;
+    return 1;
+  }
+  min_x = (int64_t) rect.x - padding;
+  min_y = (int64_t) rect.y - padding;
+  max_x = (int64_t) rect.x + rect.w + padding;
+  max_y = (int64_t) rect.y + rect.h + padding;
+  if (min_x < INT_MIN || min_y < INT_MIN ||
+      max_x > INT_MAX || max_y > INT_MAX ||
+      max_x - min_x > INT_MAX || max_y - min_y > INT_MAX) {
+    return 0;
+  }
+  out->x = (int) min_x;
+  out->y = (int) min_y;
+  out->w = (int) (max_x - min_x);
+  out->h = (int) (max_y - min_y);
+  return 1;
+}
+
+static int list_coordinate(float value, int *out) {
+  if (!(value > (float) INT_MIN && value < (float) INT_MAX)) { return 0; }
+  *out = (int) value;
+  return 1;
+}
+
+static int list_child_bounds(const ta_GpuList *list, uint32_t begin_index,
+  ta_Rect *out)
 {
   ta_Rect bounds = empty_rect();
   uint32_t command_index;
@@ -75,14 +124,20 @@ static ta_Rect list_child_bounds(const ta_GpuList *list,
         break;
       default:
         if (command->w > 0.0f && command->h > 0.0f) {
-          ta_Rect command_rect = { (int) command->x, (int) command->y,
-            (int) command->w, (int) command->h };
-          bounds = union_rect(bounds, command_rect);
+          ta_Rect command_rect;
+          if (!list_coordinate(command->x, &command_rect.x) ||
+              !list_coordinate(command->y, &command_rect.y) ||
+              !list_coordinate(command->w, &command_rect.w) ||
+              !list_coordinate(command->h, &command_rect.h)) {
+            return 0;
+          }
+          if (!union_rect(bounds, command_rect, &bounds)) { return 0; }
         }
         break;
     }
   }
-  return bounds;
+  *out = bounds;
+  return 1;
 }
 
 static ta_GpuCommand *begin_composition(ta_GpuList *list,
@@ -117,10 +172,22 @@ static ta_GpuCommand *end_composition(ta_GpuList *list,
   begin_index = list->composition_commands[--list->composition_depth];
   begin = &list->commands[begin_index];
   {
-    ta_Rect begin_bounds = { (int) begin->x, (int) begin->y,
-      (int) begin->w, (int) begin->h };
-    bounds = union_rect(begin_bounds,
-      list_child_bounds(list, begin_index));
+    ta_Rect begin_bounds;
+    ta_Rect child_bounds;
+    if (!list_coordinate(begin->x, &begin_bounds.x) ||
+        !list_coordinate(begin->y, &begin_bounds.y) ||
+        !list_coordinate(begin->w, &begin_bounds.w) ||
+        !list_coordinate(begin->h, &begin_bounds.h) ||
+        !list_child_bounds(list, begin_index, &child_bounds) ||
+        !union_rect(begin_bounds, child_bounds, &bounds) ||
+        (begin->type == TA_GPU_SHAPES_BEGIN &&
+         !expand_rect(bounds,
+           shape_style_padding(begin->p0, begin->p1), &bounds))) {
+      list->composition_overflow = 1;
+      bounds = empty_rect();
+      bounds.w = -1;
+      bounds.h = -1;
+    }
   }
   set_rect(begin, bounds);
   command = push_command(list, type);
@@ -185,6 +252,7 @@ void ta_gpu_list_reset(ta_GpuList *list) {
   list->vertex_count = 0;
   list->glyph_count = 0;
   list->composition_depth = 0;
+  list->composition_overflow = 0;
 }
 
 
@@ -410,17 +478,28 @@ static int validation_coordinate(float value) {
   return (int) value;
 }
 
-static ta_Rect validation_union(ta_Rect first_rect, ta_Rect second_rect) {
-  int min_x, min_y, max_x, max_y;
-  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
-  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+static int validation_union(ta_Rect first_rect, ta_Rect second_rect,
+  ta_Rect *out)
+{
+  int64_t min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) {
+    *out = second_rect;
+    return 1;
+  }
+  if (second_rect.w <= 0 || second_rect.h <= 0) {
+    *out = first_rect;
+    return 1;
+  }
   min_x = validation_min(first_rect.x, second_rect.x);
   min_y = validation_min(first_rect.y, second_rect.y);
-  max_x = validation_max(first_rect.x + first_rect.w,
-    second_rect.x + second_rect.w);
-  max_y = validation_max(first_rect.y + first_rect.h,
-    second_rect.y + second_rect.h);
-  return validation_rect(min_x, min_y, max_x - min_x, max_y - min_y);
+  max_x = validation_max((int64_t) first_rect.x + first_rect.w,
+    (int64_t) second_rect.x + second_rect.w);
+  max_y = validation_max((int64_t) first_rect.y + first_rect.h,
+    (int64_t) second_rect.y + second_rect.h);
+  if (max_x - min_x > INT_MAX || max_y - min_y > INT_MAX) { return 0; }
+  *out = validation_rect((int) min_x, (int) min_y,
+    (int) (max_x - min_x), (int) (max_y - min_y));
+  return 1;
 }
 
 static int validation_contains(ta_Rect outer, ta_Rect inner) {
@@ -490,7 +569,8 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
         (command->type >= TA_GPU_COUNT &&
          !(options & TA_FRAME_VALIDATE_ALLOW_CUSTOM))) {
       reason = TA_PAINT_INVALID_COMMAND_TYPE;
-    } else if (is_draw_command_type(command->type) &&
+    } else if ((is_draw_command_type(command->type) || is_group_begin ||
+                is_group_end) &&
         (command->w < 0.0f || command->h < 0.0f)) {
       reason = TA_PAINT_INVALID_BOUNDS;
     } else if (command->type == TA_GPU_GLYPHS) {
@@ -530,8 +610,10 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
     ** stale pixels in every tile cache. */
     if (is_group_begin) {
       for (stack_index = 0; stack_index < group_stack; stack_index++) {
-        group_union[stack_index] = validation_union(
-          group_union[stack_index], command_bounds);
+        if (!validation_union(group_union[stack_index], command_bounds,
+            &group_union[stack_index])) {
+          reason = TA_PAINT_INVALID_BOUNDS;
+        }
       }
       if (group_stack >= 32) {
         reason = TA_PAINT_INVALID_COMMAND_RANGE;
@@ -564,14 +646,18 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
           alpha_depth--;
         }
         for (stack_index = 0; stack_index < group_stack; stack_index++) {
-          group_union[stack_index] = validation_union(
-            group_union[stack_index], command_bounds);
+          if (!validation_union(group_union[stack_index], command_bounds,
+              &group_union[stack_index])) {
+            reason = TA_PAINT_INVALID_BOUNDS;
+          }
         }
       }
     } else if (is_draw_command_type(command->type)) {
       for (stack_index = 0; stack_index < group_stack; stack_index++) {
-        group_union[stack_index] = validation_union(
-          group_union[stack_index], command_bounds);
+        if (!validation_union(group_union[stack_index], command_bounds,
+            &group_union[stack_index])) {
+          reason = TA_PAINT_INVALID_BOUNDS;
+        }
       }
     }
 

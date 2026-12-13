@@ -120,10 +120,12 @@ static void test_nested_composition(void) {
   alpha = find_command(TA_GPU_ALPHA_BEGIN, 0);
   shapes = find_command(TA_GPU_SHAPES_BEGIN, 0);
   assert(alpha && shapes);
-  assert(alpha->x == 100 && alpha->y == 100);
-  assert(alpha->w == 60 && alpha->h == 50);
-  assert(shapes->x == 100 && shapes->y == 100);
-  assert(shapes->w == 60 && shapes->h == 50);
+  /* The shape group's 2 px outline and 4 px glow expand both the group and
+  ** its enclosing alpha barrier. */
+  assert(alpha->x == 95 && alpha->y == 95);
+  assert(alpha->w == 70 && alpha->h == 60);
+  assert(shapes->x == 95 && shapes->y == 95);
+  assert(shapes->w == 70 && shapes->h == 60);
   assert(shapes->p0 == 2.0f && shapes->p1 == 4.0f);
   assert(shapes->color.r == 255);
   assert(shapes->data0 == 0xff000000u);
