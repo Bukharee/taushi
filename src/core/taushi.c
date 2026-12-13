@@ -1084,7 +1084,7 @@ void ta_layout_row(ta_Context *context, int items, const int *widths, int height
 }
 
 
-void ta_layout_flex(ta_Context *context, int items,
+int ta_layout_flex(ta_Context *context, int items,
   const ta_FlexItem *flex_items, int height, const ta_FlexOptions *options)
 {
   ta_Layout *layout = get_layout(context);
@@ -1097,9 +1097,15 @@ void ta_layout_flex(ta_Context *context, int items,
   layout->flex_index = 0;
   if (items <= 0 || !flex_items) {
     ta_layout_row(context, items > 0 ? items : 1, NULL, height);
-    return;
+    return 0;
   }
-  if (items > TA_MAX_WIDTHS) { items = TA_MAX_WIDTHS; }
+  /* The solved rects live in fixed storage. Refusing is better than silently
+  ** laying out a different row than the caller asked for; the plain row keeps
+  ** the layout usable so the frame still completes. */
+  if (items > TA_MAX_WIDTHS) {
+    ta_layout_row(context, TA_MAX_WIDTHS, NULL, height);
+    return 0;
+  }
   if (!options) {
     memset(&defaults, 0, sizeof(defaults));
     options = &defaults;
@@ -1120,7 +1126,7 @@ void ta_layout_flex(ta_Context *context, int items,
 
   if (!ta_flex_layout(row, options, flex_items, items, layout->flex_rects)) {
     ta_layout_row(context, items, NULL, row.h);
-    return;
+    return 0;
   }
   layout->items = items;
   layout->item_index = 0;
@@ -1128,6 +1134,7 @@ void ta_layout_flex(ta_Context *context, int items,
   layout->flex_count = items;
   layout->flex_index = 0;
   layout->next_row = ta_max(layout->next_row, row.y + row.h + style->spacing);
+  return 1;
 }
 
 

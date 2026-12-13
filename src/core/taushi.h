@@ -833,9 +833,15 @@ void ta_flex_measure(ta_Rect bounds, const ta_FlexOptions *options,
 /* Start a flex row at the layout's next free line. The following
 ** ta_layout_next() calls return the solved rectangles in order, so callers lay
 ** out with grow, shrink, gap, justification and wrapping without computing
-** rects themselves. `items` is capped at TA_MAX_WIDTHS, like ta_layout_row. A
-** `height` of zero uses the height the content needs. */
-void ta_layout_flex(ta_Context *context, int items,
+** rects themselves. A `height` of zero uses the height the content needs.
+**
+** Returns nonzero when the row was solved. The solved rectangles use the same
+** fixed TA_MAX_WIDTHS storage as ta_layout_row, so more than that many items
+** is refused instead of silently laid out with different geometry: the call
+** returns zero and falls back to a plain equal-width row with that many
+** entries, keeping the frame complete. Use ta_flex_layout() with a caller-owned
+** array for longer rows. */
+int ta_layout_flex(ta_Context *context, int items,
   const ta_FlexItem *flex_items, int height, const ta_FlexOptions *options);
 
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);

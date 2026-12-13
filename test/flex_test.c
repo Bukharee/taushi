@@ -588,15 +588,17 @@ static void test_layout_integration(void) {
     assert(plain.w == 90 && plain.h == 20);
   }
 
-  /* Over-cap counts are clipped instead of overflowing the fixed storage. */
+  /* More items than the fixed storage holds is refused, not silently laid out
+  ** with different geometry. The plain fallback keeps the layout usable. */
   {
     ta_FlexItem many[TA_MAX_WIDTHS + 4];
     ta_Rect rects[TA_MAX_WIDTHS + 4];
     int count = TA_MAX_WIDTHS + 4;
     for (i = 0; i < count; i++) { many[i] = fixed_item(10); }
-    ta_layout_flex(ctx, count, many, 20, NULL);
-    for (i = 0; i < count; i++) { rects[i] = ta_layout_next(ctx); }
-    assert(rects[TA_MAX_WIDTHS].w == 0);
+    assert(!ta_layout_flex(ctx, count, many, 20, NULL));
+    for (i = 0; i < TA_MAX_WIDTHS; i++) { rects[i] = ta_layout_next(ctx); }
+    assert(rects[0].w > 0);
+    assert(rects[0].h == 20);
   }
 
   ta_end_window(ctx);
