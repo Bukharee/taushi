@@ -86,9 +86,9 @@ find them; pass `CMAKE_PREFIX_PATH` when they are in a non-standard location.
 No Homebrew path is hardcoded. The current HarfBuzz backend is source/tree
 only; it is not part of the installed package yet.
 
-The CPU reference demo and the Metal demo both settle to
-`all 475 tiles cached` and skip painting when nothing changes. The SDL demo
-toggles a tile-density/dirty heatmap with F1.
+The CPU reference demo settles to all 475 tiles cached; both it and the Metal
+demo skip the whole painter when nothing changes. The SDL demo toggles a
+tile-density/dirty heatmap with F1.
 
 `./build/taushi-paint-bench` compares idle, locally changed and forced repaint
 frames through the reference backend. On macOS, build the Metal backend and use

@@ -175,6 +175,21 @@ static void test_triangles_and_lines(void) {
 }
 
 int main(void) {
+  ta_CpuBackendConfig config;
+  ta_CpuBackend configured;
+  static unsigned configured_pixels[WIDTH * HEIGHT];
+  static ta_CacheTile configured_tiles[MAX_TILES];
+  memset(&config, 0, sizeof(config));
+  config.max_commands = 4;
+  config.commands_per_tile = 2;
+  config.coarse_shift = 1;
+  assert(ta_cpu_backend_init_ex(&configured, configured_pixels, WIDTH,
+    HEIGHT, TILE_SIZE, configured_tiles, MAX_TILES, &config));
+  assert(configured.bins_max_commands == 4);
+  assert(configured.bins_commands_per_tile == 2);
+  assert(configured.bins_coarse_shift == 1);
+  configured.backend.vt->shutdown(&configured.backend);
+
   assert(ta_cpu_backend_init(&cpu, pixels, WIDTH, HEIGHT, TILE_SIZE,
     tiles, MAX_TILES));
   test_alpha_barrier();
