@@ -747,6 +747,68 @@ void ta_layout_end_column(ta_Context *context);
 void ta_layout_set_next(ta_Context *context, ta_Rect rect, int relative);
 ta_Rect ta_layout_next(ta_Context *context);
 
+/*============================================================================
+** flex layout
+**
+** A pure solver: the caller passes item descriptions and receives one rect per
+** item. It never allocates and never touches context state, so hosts, tests and
+** components can use it without a frame. Sizes are integers; grow and shrink
+** are relative weights. The main axis is horizontal for TA_FLEX_ROW and
+** vertical for TA_FLEX_COLUMN.
+**============================================================================*/
+
+typedef enum {
+  TA_FLEX_ROW = 0,
+  TA_FLEX_COLUMN
+} ta_FlexDirection;
+
+/* Main-axis distribution after grow/shrink. SPACE_BETWEEN and SPACE_AROUND
+** only add space when the free size is positive. */
+typedef enum {
+  TA_FLEX_START = 0,
+  TA_FLEX_CENTER,
+  TA_FLEX_END,
+  TA_FLEX_SPACE_BETWEEN,
+  TA_FLEX_SPACE_AROUND
+} ta_FlexJustify;
+
+/* Cross-axis placement inside each line. An item with `cross <= 0` fills the
+** line, so its alignment is already satisfied. */
+typedef enum {
+  TA_FLEX_ALIGN_START = 0,
+  TA_FLEX_ALIGN_CENTER,
+  TA_FLEX_ALIGN_END,
+  TA_FLEX_ALIGN_STRETCH
+} ta_FlexAlign;
+
+/* One flex container. `padding` insets all four sides and `gap` separates
+** items on the main axis. */
+typedef struct {
+  int direction;  /* ta_FlexDirection */
+  int justify;    /* ta_FlexJustify */
+  int align;      /* ta_FlexAlign */
+  int gap;
+  int padding;
+} ta_FlexOptions;
+
+/* One flex item. `basis` is the main-axis starting size. `grow` and `shrink`
+** are relative weights; zero keeps the size fixed. `min`/`max` bound the final
+** main-axis size, where 0 means no bound. `cross` is the cross-axis size,
+** where 0 fills the line. */
+typedef struct {
+  int basis;
+  int grow;
+  int shrink;
+  int min;
+  int max;
+  int cross;
+} ta_FlexItem;
+
+/* Lay out `count` items inside `bounds` and write `count` rectangles. Returns
+** nonzero on success. `rects` must hold `count` entries; nothing is allocated. */
+int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
+  const ta_FlexItem *items, int count, ta_Rect *rects);
+
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
 int ta_mouse_over(ta_Context *context, ta_Rect rect);
