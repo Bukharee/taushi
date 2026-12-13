@@ -695,6 +695,58 @@ static void test_toggle_group(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 2);
 }
 
+/* Equal slots must tile the cluster exactly. A width that does not divide by
+** the count used to leave a gap between segments and stop short of the right
+** edge, so the last pixel of the cluster hit nothing. */
+static void test_toggle_group_fills_cluster(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[3] = { "Left", "Center", "Right" };
+  ta_Rect rect = ta_rect(0, 160, 200, 28);
+  const ta_UiTheme *theme = ui->theme;
+  int label_width = ctx->text_width(ui->fonts.label, "Align", -1) +
+    theme->pad_x * 2;
+  int cluster_width = rect.w - theme->pad_x - label_width;
+  int cluster_x;
+  int right;
+  int selected = 0;
+
+  if (cluster_width < 3 * theme->control_sm) {
+    cluster_width = 3 * theme->control_sm;
+  }
+  cluster_x = rect.x + rect.w - theme->pad_x - cluster_width;
+  right = cluster_x + cluster_width;
+  assert(cluster_width % 3 != 0);
+
+  ta_input_mousemove(ctx, right - 1, rect.y + rect.h / 2);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  ta_input_mousedown(ctx, right - 1, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  ta_input_mouseup(ctx, right - 1, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  assert(selected == 2);
+
+  /* The right edge itself is outside every segment, as before. */
+  selected = 0;
+  ta_input_mousemove(ctx, right, rect.y + rect.h / 2);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  ta_input_mousedown(ctx, right, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  ta_input_mouseup(ctx, right, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 505);
+  end(ctx);
+  assert(selected == 0);
+}
+
 static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 80, 200, 28);
   ta_UiSliderConfig config;
@@ -2639,6 +2691,7 @@ int main(void) {
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
   test_toggle_group(ctx, &ui);
+  test_toggle_group_fills_cluster(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_long_list(ctx, &ui);

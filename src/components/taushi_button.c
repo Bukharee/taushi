@@ -184,51 +184,72 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       t->text_muted, TA_UI_TEXT_LEFT);
   }
   ta_ui_round_rect(ctx, cluster, (float) t->radius_sm, t->surface_raised);
-  for (index = 0; index < count; index++) {
-    ta_Rect segment = ta_rect(cluster.x + cluster.w * index / count,
-      cluster.y, cluster.w / count, cluster.h);
-    ta_Id segment_id = (id ? id : ta_get_id(ctx, &selected,
-      (int) sizeof(selected))) ^ (ta_Id) (index * 0x9e3779b9u);
-    int hovered;
-    ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
-    hovered = ctx->hover == segment_id;
-    if (*selected == index) {
-      ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
-        t->surface_pressed);
-    } else if (hovered) {
-      ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
-        t->surface_hover);
+  {
+    /* Equal-width segments: flex grows every slot, so remainders spread over
+    ** the prefix sums instead of leaving a ragged last segment. Longer groups
+    ** than the fixed storage keep the plain division. */
+    ta_Rect segments[TA_MAX_WIDTHS];
+    int solved = 0;
+    if (count <= TA_MAX_WIDTHS) {
+      ta_FlexOptions options;
+      ta_FlexItem items[TA_MAX_WIDTHS];
+      int i;
+      memset(&options, 0, sizeof(options));
+      memset(items, 0, sizeof(items));
+      options.direction = TA_FLEX_ROW;
+      options.justify = TA_FLEX_START;
+      options.align = TA_FLEX_ALIGN_STRETCH;
+      for (i = 0; i < count; i++) { items[i].grow = 1; }
+      solved = ta_flex_layout(cluster, &options, items, count, segments);
     }
-    ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
-      *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
-    if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
-        ctx->mouse_pressed_id == segment_id && *selected != index) {
-      *selected = index;
-      changed = 1;
-    }
-    if (ctx->focus == segment_id) {
-      int next = index;
-      if ((ctx->key_released & TA_KEY_SPACE) ||
-          (ctx->key_pressed & TA_KEY_RETURN)) {
-        if (*selected != index) {
-          *selected = index;
+    for (index = 0; index < count; index++) {
+      ta_Rect segment = solved
+        ? segments[index]
+        : ta_rect(cluster.x + cluster.w * index / count, cluster.y,
+            cluster.w / count, cluster.h);
+      ta_Id segment_id = (id ? id : ta_get_id(ctx, &selected,
+        (int) sizeof(selected))) ^ (ta_Id) (index * 0x9e3779b9u);
+      int hovered;
+      ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
+      hovered = ctx->hover == segment_id;
+      if (*selected == index) {
+        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+          t->surface_pressed);
+      } else if (hovered) {
+        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+          t->surface_hover);
+      }
+      ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
+        *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
+      if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
+          ctx->mouse_pressed_id == segment_id && *selected != index) {
+        *selected = index;
+        changed = 1;
+      }
+      if (ctx->focus == segment_id) {
+        int next = index;
+        if ((ctx->key_released & TA_KEY_SPACE) ||
+            (ctx->key_pressed & TA_KEY_RETURN)) {
+          if (*selected != index) {
+            *selected = index;
+            changed = 1;
+          }
+        }
+        if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_UP)) {
+          next = (index + count - 1) % count;
+        }
+        if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_DOWN)) {
+          next = (index + 1) % count;
+        }
+        if (ctx->key_pressed & TA_KEY_HOME) { next = 0; }
+        if (ctx->key_pressed & TA_KEY_END) { next = count - 1; }
+        if (next != index) {
+          *selected = next;
+          ta_set_focus(ctx, (id ? id : ta_get_id(ctx, &selected,
+            (int) sizeof(selected))) ^
+            (ta_Id) (next * 0x9e3779b9u));
           changed = 1;
         }
-      }
-      if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_UP)) {
-        next = (index + count - 1) % count;
-      }
-      if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_DOWN)) {
-        next = (index + 1) % count;
-      }
-      if (ctx->key_pressed & TA_KEY_HOME) { next = 0; }
-      if (ctx->key_pressed & TA_KEY_END) { next = count - 1; }
-      if (next != index) {
-        *selected = next;
-        ta_set_focus(ctx, (id ? id : ta_get_id(ctx, &selected,
-          (int) sizeof(selected))) ^
-          (ta_Id) (next * 0x9e3779b9u));
-        changed = 1;
       }
     }
   }
