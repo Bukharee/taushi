@@ -818,6 +818,13 @@ typedef struct {
 int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
   const ta_FlexItem *items, int count, ta_Rect *rects);
 
+/* The size the items need, including the container padding. Grow and shrink
+** are ignored: growth only claims space the caller already has. `bounds` is
+** used only to decide where wrapped lines break; pass a zero rect to measure
+** as one line. Either output pointer may be NULL. */
+void ta_flex_measure(ta_Rect bounds, const ta_FlexOptions *options,
+  const ta_FlexItem *items, int count, int *main_out, int *cross_out);
+
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
 int ta_mouse_over(ta_Context *context, ta_Rect rect);

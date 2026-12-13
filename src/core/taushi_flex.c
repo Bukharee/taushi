@@ -309,3 +309,44 @@ int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
   }
   return 1;
 }
+
+void ta_flex_measure(ta_Rect bounds, const ta_FlexOptions *options,
+  const ta_FlexItem *items, int count, int *main_out, int *cross_out)
+{
+  int is_row;
+  int padding;
+  int gap;
+  int line_gap;
+  int main_extent = 0;
+  int cross_extent = 0;
+  int main_available;
+  int i;
+
+  if (main_out) { *main_out = 0; }
+  if (cross_out) { *cross_out = 0; }
+  if (!options || !items || count <= 0) { return; }
+
+  is_row = options->direction != TA_FLEX_COLUMN;
+  padding = options->padding > 0 ? options->padding : 0;
+  gap = options->gap > 0 ? options->gap : 0;
+  line_gap = options->line_gap > 0 ? options->line_gap : 0;
+  main_available = (is_row ? bounds.w : bounds.h) - padding * 2;
+
+  for (i = 0; i < count;) {
+    int end = count;
+    int line_main = 0;
+    int line_cross = 0;
+    if (options->wrap && main_available > 0) {
+      end = flex_line_end(items, count, i, main_available, gap);
+    }
+    line_main = flex_line_main(items, i, end, gap);
+    line_cross = flex_line_cross(items, i, end);
+    if (line_main > main_extent) { main_extent = line_main; }
+    if (cross_extent > 0) { cross_extent += line_gap; }
+    cross_extent += line_cross;
+    i = end;
+  }
+
+  if (main_out) { *main_out = main_extent + padding * 2; }
+  if (cross_out) { *cross_out = cross_extent + padding * 2; }
+}

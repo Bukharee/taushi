@@ -392,6 +392,46 @@ static void test_wrap_single_overwide_item(void) {
   assert(rects[1].y >= 10);
 }
 
+static void test_measure(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[3];
+  int main_size = -1;
+  int cross_size = -1;
+
+  options.gap = 8;
+  options.padding = 6;
+  options.align = TA_FLEX_ALIGN_START;
+  items[0] = fixed_item(40);
+  items[0].cross = 20;
+  items[1] = fixed_item(30);
+  items[1].cross = 32;
+  items[2] = fixed_item(50);
+  items[2].cross = 12;
+  /* Grow must not affect the measured requirement. */
+  items[0].grow = 1;
+
+  ta_flex_measure(ta_rect(0, 0, 0, 0), &options, items, 3, &main_size,
+    &cross_size);
+  assert(main_size == 40 + 30 + 50 + 8 * 2 + 6 * 2);
+  assert(cross_size == 32 + 6 * 2);
+
+  /* A zero rect means one line, so wrapping never happens. */
+  options.wrap = TA_FLEX_WRAP;
+  ta_flex_measure(ta_rect(0, 0, 0, 0), &options, items, 3, &main_size, NULL);
+  assert(main_size == 148);
+
+  /* With room to wrap, the widest line drives the main size. */
+  ta_flex_measure(ta_rect(0, 0, 100, 0), &options, items, 3, &main_size,
+    &cross_size);
+  assert(main_size == 40 + 30 + 8 + 12);
+  assert(cross_size == 32 + 12 + 6 * 2);
+
+  /* NULL outputs and empty input are accepted. */
+  ta_flex_measure(ta_rect(0, 0, 0, 0), &options, items, 3, NULL, NULL);
+  ta_flex_measure(ta_rect(0, 0, 0, 0), &options, items, 0, &main_size, NULL);
+  assert(main_size == 0);
+}
+
 static void test_edge_cases(void) {
   ta_FlexOptions options = row_options();
   ta_FlexItem items[2];
@@ -470,6 +510,7 @@ int main(void) {
   test_wrap_shares_cross_space();
   test_wrap_column();
   test_wrap_single_overwide_item();
+  test_measure();
   test_edge_cases();
   test_deterministic();
   printf("flex layout ok\n");
