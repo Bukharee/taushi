@@ -11,6 +11,18 @@
 #include <stdio.h>
 #include <string.h>
 #include "taushi.h"
+#include "taushi_memory.h"
+
+static int text_width(ta_Font font, const char *string, int length) {
+  (void) font;
+  if (length < 0) { length = (int) strlen(string); }
+  return length * 8;
+}
+
+static int text_height(ta_Font font) {
+  (void) font;
+  return 16;
+}
 
 static int same_rect(ta_Rect a, ta_Rect b) {
   return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
@@ -494,6 +506,104 @@ static void test_deterministic(void) {
   assert(first[3].x + first[3].w == 230);
 }
 
+/* The integrated row: ta_layout_flex() feeds ta_layout_next(), which offsets
+** the solved rects into the layout body like every other layout call. */
+static void test_layout_integration(void) {
+  _Alignas(16) unsigned char memory[1024 * 1024];
+  ta_MemoryArena arena;
+  ta_Context *ctx;
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[3];
+  ta_Rect got[3];
+  ta_Rect body;
+  int i;
+
+  assert(ta_arena_init(&arena, memory, sizeof(memory)));
+  ctx = ta_context_create(&arena, NULL);
+  assert(ctx);
+  ctx->text_width = text_width;
+  ctx->text_height = text_height;
+
+  ta_begin(ctx);
+  assert(ta_begin_window(ctx, "flex", ta_rect(20, 30, 300, 200)));
+  body = ta_get_current_container(ctx)->body;
+
+  options.gap = 10;
+  options.align = TA_FLEX_ALIGN_STRETCH;
+  items[0] = fixed_item(0);
+  items[0].grow = 1;
+  items[1] = fixed_item(0);
+  items[1].grow = 1;
+  items[2] = fixed_item(60);
+
+  ta_layout_flex(ctx, 3, items, 40, &options);
+  for (i = 0; i < 3; i++) { got[i] = ta_layout_next(ctx); }
+
+  /* The row occupies the layout body, which is the container body inset by
+  ** the style padding: 290px wide. Two equal growers share what the fixed 60px
+  ** item and the 10px gaps leave, so 105 each. */
+  {
+    int left = body.x + ctx->style->padding;
+    int width = body.w - ctx->style->padding * 2;
+    assert(got[0].x == left && got[0].w == 105);
+    assert(got[1].x == left + 105 + 10 && got[1].w == 105);
+    assert(got[2].x == left + 105 + 10 + 105 + 10 && got[2].w == 60);
+    assert(got[2].x + got[2].w == left + width);
+    for (i = 0; i < 3; i++) {
+      assert(got[i].y == body.y + ctx->style->padding && got[i].h == 40);
+    }
+  }
+
+  /* A zero height sizes the row to its content. */
+  {
+    ta_FlexItem tall[2];
+    ta_Rect rects[2];
+    tall[0] = fixed_item(50);
+    tall[0].cross = 24;
+    tall[1] = fixed_item(50);
+    tall[1].cross = 32;
+    ta_layout_flex(ctx, 2, tall, 0, NULL);
+    rects[0] = ta_layout_next(ctx);
+    rects[1] = ta_layout_next(ctx);
+    /* The row is as tall as its tallest item, but with START alignment each
+    ** item keeps its own cross size. */
+    assert(rects[0].h == 24);
+    assert(rects[1].h == 32);
+    assert(rects[0].y == got[0].y + 40 + ctx->style->spacing);
+    assert(rects[1].y == rects[0].y);
+  }
+
+  /* Consumption past the end yields an empty rect instead of reading on. */
+  {
+    ta_Rect extra = ta_layout_next(ctx);
+    assert(extra.w == 0);
+  }
+
+  /* A plain row after a flex row goes back to the row rules. */
+  {
+    int widths[1] = { 90 };
+    ta_Rect plain;
+    ta_layout_row(ctx, 1, widths, 20);
+    plain = ta_layout_next(ctx);
+    assert(plain.w == 90 && plain.h == 20);
+  }
+
+  /* Over-cap counts are clipped instead of overflowing the fixed storage. */
+  {
+    ta_FlexItem many[TA_MAX_WIDTHS + 4];
+    ta_Rect rects[TA_MAX_WIDTHS + 4];
+    int count = TA_MAX_WIDTHS + 4;
+    for (i = 0; i < count; i++) { many[i] = fixed_item(10); }
+    ta_layout_flex(ctx, count, many, 20, NULL);
+    for (i = 0; i < count; i++) { rects[i] = ta_layout_next(ctx); }
+    assert(rects[TA_MAX_WIDTHS].w == 0);
+  }
+
+  ta_end_window(ctx);
+  ta_end(ctx);
+  printf("flex test: layout integration ok\n");
+}
+
 int main(void) {
   test_fixed_row();
   test_padding_and_bounds_origin();
@@ -513,6 +623,7 @@ int main(void) {
   test_measure();
   test_edge_cases();
   test_deterministic();
+  test_layout_integration();
   printf("flex layout ok\n");
   return 0;
 }

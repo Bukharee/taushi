@@ -1078,6 +1078,56 @@ void ta_layout_row(ta_Context *context, int items, const int *widths, int height
   layout->position = ta_vec2(layout->indent, layout->next_row);
   layout->size.y = height;
   layout->item_index = 0;
+  /* a plain row replaces any pending flex rectangles */
+  layout->flex_count = 0;
+  layout->flex_index = 0;
+}
+
+
+void ta_layout_flex(ta_Context *context, int items,
+  const ta_FlexItem *flex_items, int height, const ta_FlexOptions *options)
+{
+  ta_Layout *layout = get_layout(context);
+  ta_Style *style = context->style;
+  ta_FlexOptions defaults;
+  ta_Rect row;
+  int measured = 0;
+
+  layout->flex_count = 0;
+  layout->flex_index = 0;
+  if (items <= 0 || !flex_items) {
+    ta_layout_row(context, items > 0 ? items : 1, NULL, height);
+    return;
+  }
+  if (items > TA_MAX_WIDTHS) { items = TA_MAX_WIDTHS; }
+  if (!options) {
+    memset(&defaults, 0, sizeof(defaults));
+    options = &defaults;
+  }
+
+  row = ta_rect(layout->indent, layout->next_row,
+    layout->body.w - layout->indent, height);
+  if (row.w < 0) { row.w = 0; }
+
+  if (height <= 0) {
+    /* content height: the caller asked the row to size itself */
+    ta_flex_measure(row, options, flex_items, items, NULL, &measured);
+    if (measured <= 0) {
+      measured = style->size.y + style->padding * 2;
+    }
+    row.h = measured;
+  }
+
+  if (!ta_flex_layout(row, options, flex_items, items, layout->flex_rects)) {
+    ta_layout_row(context, items, NULL, row.h);
+    return;
+  }
+  layout->items = items;
+  layout->item_index = 0;
+  layout->size.y = row.h;
+  layout->flex_count = items;
+  layout->flex_index = 0;
+  layout->next_row = ta_max(layout->next_row, row.y + row.h + style->spacing);
 }
 
 
@@ -1109,6 +1159,22 @@ ta_Rect ta_layout_next(ta_Context *context) {
     layout->next_type = 0;
     result = layout->next;
     if (next_type == ABSOLUTE) { return (context->last_rect = result); }
+
+  } else if (layout->flex_count > 0) {
+    /* solved flex row: hand out its rectangles in order, then an empty one
+    ** past the end so an over-consuming caller stays inside the row */
+    if (layout->flex_index < layout->flex_count) {
+      result = layout->flex_rects[layout->flex_index++];
+    } else {
+      result = layout->flex_rects[layout->flex_count - 1];
+      result.x += result.w;
+      result.w = 0;
+    }
+    result.x += layout->body.x;
+    result.y += layout->body.y;
+    layout->max.x = ta_max(layout->max.x, result.x + result.w);
+    layout->max.y = ta_max(layout->max.y, result.y + result.h);
+    return (context->last_rect = result);
 
   } else {
     /* handle next row */

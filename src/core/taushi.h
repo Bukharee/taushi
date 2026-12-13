@@ -319,6 +319,11 @@ typedef struct {
   int next_row;
   int next_type;
   int indent;
+  /* Solved rectangles of the current flex row, and how many are left. The
+  ** storage is fixed, so a flex row never allocates. */
+  ta_Rect flex_rects[TA_MAX_WIDTHS];
+  int flex_count;
+  int flex_index;
 } ta_Layout;
 
 typedef struct {
@@ -824,6 +829,14 @@ int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
 ** as one line. Either output pointer may be NULL. */
 void ta_flex_measure(ta_Rect bounds, const ta_FlexOptions *options,
   const ta_FlexItem *items, int count, int *main_out, int *cross_out);
+
+/* Start a flex row at the layout's next free line. The following
+** ta_layout_next() calls return the solved rectangles in order, so callers lay
+** out with grow, shrink, gap, justification and wrapping without computing
+** rects themselves. `items` is capped at TA_MAX_WIDTHS, like ta_layout_row. A
+** `height` of zero uses the height the content needs. */
+void ta_layout_flex(ta_Context *context, int items,
+  const ta_FlexItem *flex_items, int height, const ta_FlexOptions *options);
 
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
