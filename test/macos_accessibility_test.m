@@ -29,7 +29,9 @@ int main(void) {
     NSArray *children;
     id button_element;
     id checkbox_element;
+    id group_element;
     ta_AccessibilityNode *node;
+    ta_AccessibilityNode *group_node;
     char value[TA_ACCESSIBILITY_VALUE_CAPACITY];
 
     assert(ta_arena_init(&arena, memory, sizeof(memory)));
@@ -109,6 +111,144 @@ int main(void) {
     assert([children[6] accessibilityRole] == NSAccessibilityMenuItemRole);
     assert([children[6] isAccessibilitySelected]);
     assert(ta_macos_accessibility_focused_element(bridge) == button_element);
+
+    /* Containers publish ordered children, parent links and native roles. */
+    ta_begin(ctx);
+    group_node = ta_accessibility_open_group(ctx, 10,
+      TA_ACCESSIBILITY_ROLE_GROUP, ta_rect(0, 0, 220, 140), "Panel");
+    assert(group_node);
+    node = ta_accessibility_register(ctx, 11, TA_ACCESSIBILITY_ROLE_BUTTON,
+      ta_rect(10, 10, 100, 28), "Apply", NULL);
+    assert(node);
+    node->is_focused = 1;
+    node = ta_accessibility_register(ctx, 12, TA_ACCESSIBILITY_ROLE_CHECKBOX,
+      ta_rect(10, 50, 100, 28), "Visible", NULL);
+    assert(node);
+    node->is_checked = 1;
+    node = ta_accessibility_register(ctx, 13, TA_ACCESSIBILITY_ROLE_SLIDER,
+      ta_rect(10, 90, 200, 28), "Scale", "25%");
+    assert(node);
+    node->has_numeric_value = 1;
+    node->numeric_value = 25.0;
+    node->numeric_minimum = 0.0;
+    node->numeric_maximum = 100.0;
+    ta_accessibility_close_group(ctx);
+
+    node = ta_accessibility_register(ctx, 14, TA_ACCESSIBILITY_ROLE_HEADING,
+      ta_rect(0, 150, 200, 24), "Transform", NULL);
+    assert(node && node->parent == -1);
+    assert(ta_accessibility_open_group(ctx, 15, TA_ACCESSIBILITY_ROLE_LIST,
+      ta_rect(0, 180, 200, 60), "Options"));
+    node = ta_accessibility_register(ctx, 16, TA_ACCESSIBILITY_ROLE_OPTION,
+      ta_rect(0, 180, 200, 28), "Normal", NULL);
+    assert(node);
+    node->is_selected = 1;
+    ta_accessibility_close_group(ctx);
+    assert(ta_accessibility_open_group(ctx, 17, TA_ACCESSIBILITY_ROLE_TABLE,
+      ta_rect(0, 240, 200, 60), "Table"));
+    assert(ta_accessibility_open_group(ctx, 18, TA_ACCESSIBILITY_ROLE_ROW,
+      ta_rect(0, 240, 200, 28), "Row"));
+    node = ta_accessibility_register(ctx, 19, TA_ACCESSIBILITY_ROLE_BUTTON,
+      ta_rect(0, 240, 100, 28), "Cell", NULL);
+    assert(node);
+    ta_accessibility_close_group(ctx);
+    ta_accessibility_close_group(ctx);
+    assert(ta_accessibility_open_group(ctx, 20,
+      TA_ACCESSIBILITY_ROLE_TAB_GROUP, ta_rect(0, 300, 200, 28), "Tabs"));
+    node = ta_accessibility_register(ctx, 21, TA_ACCESSIBILITY_ROLE_TAB,
+      ta_rect(0, 300, 100, 28), "Video", NULL);
+    assert(node);
+    node->is_selected = 1;
+    ta_accessibility_close_group(ctx);
+    ta_end(ctx);
+
+    ta_macos_accessibility_update(bridge);
+    children = ta_macos_accessibility_children(bridge);
+    assert(children.count == 5);
+    group_element = children[0];
+    assert([group_element accessibilityRole] == NSAccessibilityGroupRole);
+    assert([[group_element accessibilityChildren] count] == 3);
+    assert([[group_element accessibilityChildren] objectAtIndex:0] ==
+      button_element);
+    assert([button_element accessibilityParent] == group_element);
+    assert([children[1] accessibilityRole] == NSAccessibilityStaticTextRole ||
+      [children[1] accessibilityRole] == NSAccessibilityHeadingRole);
+    assert([children[2] accessibilityRole] == NSAccessibilityListRole);
+    assert([[children[2] accessibilityChildren] count] == 1);
+    assert([[[children[2] accessibilityChildren] objectAtIndex:0]
+      accessibilityRole] == NSAccessibilityMenuItemRole);
+    assert([children[3] accessibilityRole] == NSAccessibilityTableRole);
+    assert([[children[3] accessibilityChildren] count] == 1);
+    {
+      id row_element = [[children[3] accessibilityChildren] objectAtIndex:0];
+      assert([row_element accessibilityRole] == NSAccessibilityRowRole);
+      assert([[row_element accessibilityChildren] count] == 1);
+      assert([[[row_element accessibilityChildren] objectAtIndex:0]
+        accessibilityRole] == NSAccessibilityButtonRole);
+    }
+    assert([children[4] accessibilityRole] == NSAccessibilityTabGroupRole);
+    assert([[children[4] accessibilityChildren] count] == 1);
+
+    /* An unchanged frame reuses both element and children-array identity. */
+    {
+      NSArray *group_children = [group_element accessibilityChildren];
+      NSArray *root_children = children;
+      ta_begin(ctx);
+      assert(ta_accessibility_open_group(ctx, 10,
+        TA_ACCESSIBILITY_ROLE_GROUP, ta_rect(0, 0, 220, 140), "Panel"));
+      node = ta_accessibility_register(ctx, 11,
+        TA_ACCESSIBILITY_ROLE_BUTTON, ta_rect(10, 10, 100, 28), "Apply",
+        NULL);
+      assert(node);
+      node->is_focused = 1;
+      node = ta_accessibility_register(ctx, 12,
+        TA_ACCESSIBILITY_ROLE_CHECKBOX, ta_rect(10, 50, 100, 28), "Visible",
+        NULL);
+      assert(node);
+      node->is_checked = 1;
+      node = ta_accessibility_register(ctx, 13,
+        TA_ACCESSIBILITY_ROLE_SLIDER, ta_rect(10, 90, 200, 28), "Scale",
+        "25%");
+      assert(node);
+      node->has_numeric_value = 1;
+      node->numeric_value = 25.0;
+      node->numeric_minimum = 0.0;
+      node->numeric_maximum = 100.0;
+      ta_accessibility_close_group(ctx);
+      node = ta_accessibility_register(ctx, 14,
+        TA_ACCESSIBILITY_ROLE_HEADING, ta_rect(0, 150, 200, 24), "Transform",
+        NULL);
+      assert(node);
+      assert(ta_accessibility_open_group(ctx, 15, TA_ACCESSIBILITY_ROLE_LIST,
+        ta_rect(0, 180, 200, 60), "Options"));
+      node = ta_accessibility_register(ctx, 16, TA_ACCESSIBILITY_ROLE_OPTION,
+        ta_rect(0, 180, 200, 28), "Normal", NULL);
+      assert(node);
+      node->is_selected = 1;
+      ta_accessibility_close_group(ctx);
+      assert(ta_accessibility_open_group(ctx, 17, TA_ACCESSIBILITY_ROLE_TABLE,
+        ta_rect(0, 240, 200, 60), "Table"));
+      assert(ta_accessibility_open_group(ctx, 18, TA_ACCESSIBILITY_ROLE_ROW,
+        ta_rect(0, 240, 200, 28), "Row"));
+      node = ta_accessibility_register(ctx, 19, TA_ACCESSIBILITY_ROLE_BUTTON,
+        ta_rect(0, 240, 100, 28), "Cell", NULL);
+      assert(node);
+      ta_accessibility_close_group(ctx);
+      ta_accessibility_close_group(ctx);
+      assert(ta_accessibility_open_group(ctx, 20,
+        TA_ACCESSIBILITY_ROLE_TAB_GROUP, ta_rect(0, 300, 200, 28), "Tabs"));
+      node = ta_accessibility_register(ctx, 21, TA_ACCESSIBILITY_ROLE_TAB,
+        ta_rect(0, 300, 100, 28), "Video", NULL);
+      assert(node);
+      node->is_selected = 1;
+      ta_accessibility_close_group(ctx);
+      ta_end(ctx);
+      ta_macos_accessibility_update(bridge);
+      assert(ta_macos_accessibility_children(bridge) == root_children);
+      assert([group_element accessibilityChildren] == group_children);
+      assert([ta_macos_accessibility_children(bridge) objectAtIndex:0] ==
+        group_element);
+    }
 
     /* Press and set-value actions go back through the core action queue. */
     assert([button_element accessibilityPerformPress]);

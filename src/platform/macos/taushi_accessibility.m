@@ -47,6 +47,23 @@ static NSAccessibilityRole accessibility_role_for_node(
       return NSAccessibilityPopUpButtonRole;
     case TA_ACCESSIBILITY_ROLE_OPTION:
       return NSAccessibilityMenuItemRole;
+    case TA_ACCESSIBILITY_ROLE_GROUP:
+      return NSAccessibilityGroupRole;
+    case TA_ACCESSIBILITY_ROLE_ROW:
+      return NSAccessibilityRowRole;
+    case TA_ACCESSIBILITY_ROLE_LIST:
+      return NSAccessibilityListRole;
+    case TA_ACCESSIBILITY_ROLE_TABLE:
+      return NSAccessibilityTableRole;
+    case TA_ACCESSIBILITY_ROLE_TAB_GROUP:
+      return NSAccessibilityTabGroupRole;
+    case TA_ACCESSIBILITY_ROLE_HEADING:
+      /* AppKit gained a dedicated heading role in macOS 26. Older systems
+      ** read a heading as static text, which is the semantic fallback. */
+      if (@available(macOS 26.0, *)) {
+        return NSAccessibilityHeadingRole;
+      }
+      return NSAccessibilityStaticTextRole;
     default:
       return NSAccessibilityUnknownRole;
   }
@@ -259,8 +276,12 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   NSMutableArray<TaushiAccessibilityElement *> *_pool;
   NSArray *_children;
   TaushiAccessibilityElement *_focused_element;
-  ta_Id _children_ids[TA_ACCESSIBILITY_NODE_CAPACITY];
-  int _children_id_count;
+  /* Membership cache. Root children are rebuilt only when a node id or a
+  ** parent link changes; leaves and containers then keep the same element
+  ** identity across frames. */
+  ta_Id _node_ids[TA_ACCESSIBILITY_NODE_CAPACITY];
+  int _node_parents[TA_ACCESSIBILITY_NODE_CAPACITY];
+  int _node_id_count;
 }
 - (instancetype)initWithView:(NSView *)view context:(ta_Context *)context;
 - (void)update;
@@ -301,20 +322,21 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   _context = NULL;
   _children = @[];
   _focused_element = nil;
-  _children_id_count = 0;
+  _node_id_count = 0;
 }
 
 - (void)update {
   int node_count;
   int slot_for_node[TA_ACCESSIBILITY_NODE_CAPACITY];
   BOOL matched[TA_ACCESSIBILITY_NODE_CAPACITY];
-  BOOL children_changed = NO;
+  BOOL hierarchy_changed = NO;
   TaushiAccessibilityElement *focused_element = nil;
   int index;
   int next_free = 0;
 
   if (!_view || !_context) { return; }
   node_count = ta_accessibility_node_count(_context);
+  if (node_count < 0) { node_count = 0; }
   if (node_count > TA_ACCESSIBILITY_NODE_CAPACITY) {
     node_count = TA_ACCESSIBILITY_NODE_CAPACITY;
   }
@@ -374,27 +396,77 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
     if (node->is_focused) { focused_element = element; }
   }
 
-  children_changed = node_count != _children_id_count;
-  for (index = 0; index < node_count && !children_changed; index++) {
+  /* Rebuild the tree only when membership or a parent link changed. Element
+  ** identity is keyed by node id, so steady frames keep every element and its
+  ** children array untouched. */
+  hierarchy_changed = node_count != _node_id_count;
+  for (index = 0; index < node_count && !hierarchy_changed; index++) {
     const ta_AccessibilityNode *node =
       ta_accessibility_node_at(_context, index);
-    if (!node || _children_ids[index] != node->id) {
-      children_changed = YES;
+    if (!node || _node_ids[index] != node->id ||
+        _node_parents[index] != node->parent) {
+      hierarchy_changed = YES;
     }
   }
-  if (children_changed) {
-    NSMutableArray *children = [NSMutableArray arrayWithCapacity:
+  if (hierarchy_changed) {
+    NSMutableArray *buckets = [NSMutableArray arrayWithCapacity:
       (NSUInteger) node_count];
+    NSMutableArray *roots = [NSMutableArray arrayWithCapacity:
+      (NSUInteger) node_count];
+    int slot;
+    for (index = 0; index < node_count; index++) {
+      [buckets addObject:[NSNull null]];
+    }
     for (index = 0; index < node_count; index++) {
       const ta_AccessibilityNode *node =
         ta_accessibility_node_at(_context, index);
-      if (!node) { continue; }
-      [children addObject:_pool[slot_for_node[index]]];
-      _children_ids[index] = node->id;
+      int parent_index = node ? node->parent : -1;
+      if (parent_index >= 0 && parent_index < node_count) {
+        id bucket = buckets[(NSUInteger) parent_index];
+        if (bucket == [NSNull null]) {
+          bucket = [NSMutableArray array];
+          buckets[(NSUInteger) parent_index] = bucket;
+        }
+        [bucket addObject:_pool[slot_for_node[index]]];
+      } else {
+        [roots addObject:_pool[slot_for_node[index]]];
+      }
     }
-    _children_id_count = node_count;
-    _children = [children copy];
+    for (index = 0; index < node_count; index++) {
+      const ta_AccessibilityNode *node =
+        ta_accessibility_node_at(_context, index);
+      TaushiAccessibilityElement *element = _pool[slot_for_node[index]];
+      id bucket = buckets[(NSUInteger) index];
+      int parent_index = node ? node->parent : -1;
+      if (bucket == [NSNull null]) {
+        element.accessibilityChildren = nil;
+      } else {
+        element.accessibilityChildren = [bucket copy];
+      }
+      if (parent_index >= 0 && parent_index < node_count &&
+          slot_for_node[parent_index] >= 0) {
+        element.accessibilityParent = _pool[slot_for_node[parent_index]];
+      } else {
+        element.accessibilityParent = _view;
+      }
+    }
+    /* An element whose node disappeared must not keep stale children or a
+    ** parent from the previous frame. */
+    for (slot = 0; slot < TA_ACCESSIBILITY_NODE_CAPACITY; slot++) {
+      if (!matched[slot]) {
+        _pool[slot].accessibilityChildren = nil;
+        _pool[slot].accessibilityParent = _view;
+      }
+    }
+    _children = [roots copy];
     _view.accessibilityChildren = _children;
+    for (index = 0; index < node_count; index++) {
+      const ta_AccessibilityNode *node =
+        ta_accessibility_node_at(_context, index);
+      _node_ids[index] = node ? node->id : 0;
+      _node_parents[index] = node ? node->parent : -1;
+    }
+    _node_id_count = node_count;
   }
 
   if (focused_element != _focused_element) {
