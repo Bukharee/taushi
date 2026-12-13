@@ -280,6 +280,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(textbox_test PRIVATE taushi_core)
   add_test(NAME textbox_test COMMAND textbox_test)
 
+  taushi_test(texteditor_test test/texteditor_test.c)
+  target_link_libraries(texteditor_test PRIVATE taushi_core)
+  add_test(NAME texteditor_test COMMAND texteditor_test)
+
   taushi_test(spellcheck_test test/spellcheck_test.c)
   target_link_libraries(spellcheck_test PRIVATE taushi_core)
   add_test(NAME spellcheck_test COMMAND spellcheck_test)

@@ -413,6 +413,57 @@ typedef struct {
   ta_TextBoxHistory history;
 } ta_TextBoxState;
 
+/*============================================================================
+** multi-line text editor
+**
+** The caller owns the UTF-8 buffer, its fixed byte capacity and one
+** zero-initialized ta_TextEditorState. The state embeds the bounded undo
+** history and the visual-line table, so editing and drawing never allocate.
+** Call ta_text_editor() from the frame loop; it behaves like a text box with
+** TA_OPT_FOCUSABLE and TA_OPT_HOLDFOCUS built in.
+**
+** The buffer is NUL-terminated and must hold buffer_size bytes. Return inserts
+** '\n' (paste normalizes CR and CRLF to '\n'); a single-line ta_textbox keeps
+** submitting instead. The editor wraps at spaces, hard-wraps an overlong word
+** at a grapheme boundary, scrolls vertically to keep the caret visible and
+** reports TA_RES_CHANGE when the buffer changed. Home/End move to the logical
+** line edges; a modifier makes them document edges.
+**
+** Fixed caps: the undo history has TA_TEXTBOX_HISTORY_CAPACITY entries and
+** TA_TEXTBOX_HISTORY_TEXT_CAPACITY text bytes; the visual-line table has
+** TA_TEXT_EDITOR_LINE_CAPACITY entries. When the buffer is full, insertion
+** stops at the last complete UTF-8 code point. When the line table fills, the
+** remaining text still edits but is not laid out or drawn.
+**============================================================================*/
+
+#define TA_TEXT_EDITOR_LINE_CAPACITY 256
+
+/* One wrapped visual line. `start` and `end` are byte offsets into the UTF-8
+** buffer, with `end` exclusive. `paragraph_end` points at the terminating
+** newline byte, or at the buffer length for the last physical line.
+** `ends_paragraph` is set on the last visual line of a physical line. */
+typedef struct {
+  uint32_t start;
+  uint32_t end;
+  uint32_t paragraph_end;
+  int width;
+  uint8_t ends_paragraph;
+} ta_TextEditorLine;
+
+typedef struct {
+  ta_Id id;
+  uint32_t cursor;          /* byte offset, always a grapheme boundary */
+  uint32_t anchor;          /* selection anchor byte offset */
+  int goal_column;          /* remembered caret x for Up/Down */
+  float scroll_y;           /* vertical scroll in points */
+  uint8_t dragging;         /* mouse selection in progress */
+  uint8_t has_goal_column;
+  int line_count;           /* visual lines in use this frame */
+  int line_truncated;       /* the line table filled before the text ended */
+  ta_TextEditorLine lines[TA_TEXT_EDITOR_LINE_CAPACITY];
+  ta_TextBoxHistory history;
+} ta_TextEditorState;
+
 #define TA_SPELLCHECK_RANGE_CAPACITY 32
 
 /* One half-open UTF-8 byte range [start, end) reported as misspelled. */
@@ -990,6 +1041,14 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
 int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   ta_Id id, ta_Rect rect, int options, char decimal_separator);
 int ta_textbox_ex(ta_Context *context, char *buffer, int buffer_size, int options);
+/* Draw and edit one multi-line text editor. `state` must be zeroed once and
+** then reserved for this buffer; the same pointer owns the caret, selection,
+** scroll position and undo history. The automatic form derives a stable id
+** from `state` and takes the next layout rect. */
+int ta_text_editor(ta_Context *context, char *buffer, int buffer_size,
+  ta_TextEditorState *state, int options);
+int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
+  ta_TextEditorState *state, ta_Id id, ta_Rect rect, int options);
 int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high, ta_Real step, const char *format, int options);
 int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step, const char *format, int options);
 int ta_header_ex(ta_Context *context, const char *label, int options);

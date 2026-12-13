@@ -1,0 +1,143 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "taushi.h"
+#include "taushi_memory.h"
+#include "taushi_utf8.h"
+
+#define EDITOR_ID 0x23456789u
+#define EDITOR_RECT ta_rect(10, 40, 120, 80)
+
+static ta_Context *ctx;
+static ta_TextEditorState editor;
+
+static int text_width(ta_Font font, const char *text, int length) {
+  (void) font;
+  if (length < 0) { length = (int) strlen(text); }
+  return (int) ta_utf8_count(text, (size_t) length) * 8;
+}
+
+static int text_height(ta_Font font) {
+  (void) font;
+  return 16;
+}
+
+static int draw_frame(char *buffer, int capacity, int options) {
+  int result = 0;
+  ta_begin(ctx);
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 160))) {
+    result = ta_text_editor_ex(ctx, buffer, capacity, &editor, EDITOR_ID,
+      EDITOR_RECT, options);
+    ta_end_window(ctx);
+  }
+  ta_end(ctx);
+  return result;
+}
+
+static void reset_editor(char *buffer, int capacity, const char *text) {
+  ta_set_focus(ctx, 0);
+  draw_frame(buffer, capacity, 0);
+  memset(&editor, 0, sizeof(editor));
+  snprintf(buffer, (size_t) capacity, "%s", text);
+  ta_set_focus(ctx, EDITOR_ID);
+  draw_frame(buffer, capacity, 0);
+  assert(editor.id == EDITOR_ID);
+  assert(editor.history.entry_count == 0);
+}
+
+int main(void) {
+  static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
+  ta_MemoryArena arena;
+  char buffer[256];
+  size_t arena_position;
+  ta_Rect caret;
+  const ta_AccessibilityNode *node;
+
+  assert(ta_arena_init(&arena, memory, sizeof(memory)));
+  ctx = ta_context_create(&arena, NULL);
+  assert(ctx);
+  ctx->text_width = text_width;
+  ctx->text_height = text_height;
+  arena_position = ta_arena_pos(&arena);
+
+  /* Newlines produce one visual line each, including an empty last line for a
+  ** trailing newline. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo\nthree");
+  assert(editor.line_count == 3);
+  assert(editor.lines[0].start == 0 && editor.lines[0].end == 3);
+  assert(editor.lines[1].start == 4 && editor.lines[1].end == 7);
+  assert(editor.lines[2].start == 8 && editor.lines[2].end == 13);
+  assert(editor.lines[0].ends_paragraph);
+  assert(editor.lines[2].ends_paragraph);
+  assert(editor.lines[0].width == 24);
+  assert(editor.cursor == 13);
+  assert(editor.anchor == 13);
+
+  /* The caret is placed at the active visual line. */
+  editor.cursor = 0;
+  editor.anchor = 0;
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.x == 15);
+  assert(caret.y == 45);
+  assert(caret.w == 1);
+  assert(caret.h == 16);
+  editor.cursor = 4;
+  editor.anchor = 4;
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.x == 15);
+  assert(caret.y == 61);
+
+  /* Long paragraphs wrap at spaces, and a word longer than the field hard
+  ** wraps at a grapheme boundary. */
+  reset_editor(buffer, sizeof(buffer), "alpha beta gamma delta");
+  assert(editor.line_count == 2);
+  assert(editor.lines[0].start == 0);
+  assert(editor.lines[0].end == 11);
+  assert(editor.lines[1].start == 11);
+  assert(editor.lines[1].end == 22);
+
+  reset_editor(buffer, sizeof(buffer), "abcdefghijklmnopqrstuvwxyz");
+  assert(editor.line_count >= 2);
+  assert(editor.lines[0].end > editor.lines[0].start);
+  assert(editor.lines[1].start == editor.lines[0].end);
+
+  reset_editor(buffer, sizeof(buffer), "");
+  assert(editor.line_count == 1);
+  assert(editor.lines[0].start == 0);
+  assert(editor.lines[0].end == 0);
+  assert(editor.cursor == 0);
+
+  /* Selection is exposed as a text-field state; the registry has no range
+  ** field, so the boolean records that a selection exists. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.anchor = 2;
+  editor.cursor = 5;
+  draw_frame(buffer, sizeof(buffer), 0);
+  node = ta_accessibility_find_node(ctx, EDITOR_ID);
+  assert(node);
+  assert(node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(strcmp(node->value, "one\ntwo") == 0);
+  assert(node->is_focused);
+  assert(node->is_selected);
+
+  /* Disabled editors draw no caret and report the disabled state. */
+  editor.anchor = editor.cursor;
+  ta_set_focus(ctx, 0);
+  draw_frame(buffer, sizeof(buffer), TA_OPT_NOINTERACT | TA_OPT_NOFRAME);
+  node = ta_accessibility_find_node(ctx, EDITOR_ID);
+  assert(node);
+  assert(node->is_disabled);
+
+  /* The editor owns no arena memory and performs no general allocation. */
+  assert(ta_arena_pos(&arena) == arena_position);
+  ta_memory_frame_begin();
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_memory_frame_allocs() == 0);
+  assert(ta_memory_frame_frees() == 0);
+
+  printf("texteditor ok: layout, caret, selection, accessibility\n");
+  return 0;
+}

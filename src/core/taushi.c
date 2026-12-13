@@ -2813,6 +2813,403 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
 }
 
 
+/*============================================================================
+** multi-line text editor
+**============================================================================*/
+
+static int text_editor_grapheme_is_space(const char *buffer, uint32_t length,
+  uint32_t position)
+{
+  ta_Utf8Codepoint decoded;
+  return ta_utf8_decode(buffer, length, position, &decoded) &&
+    ta_utf8_is_whitespace(decoded.codepoint);
+}
+
+
+static int text_editor_add_line(ta_TextEditorState *state, uint32_t start,
+  uint32_t end, uint32_t paragraph_end, int width, int ends_paragraph)
+{
+  ta_TextEditorLine *line;
+  if (state->line_count >= TA_TEXT_EDITOR_LINE_CAPACITY) {
+    state->line_truncated = 1;
+    return 0;
+  }
+  line = &state->lines[state->line_count++];
+  line->start = start;
+  line->end = end;
+  line->paragraph_end = paragraph_end;
+  line->width = width;
+  line->ends_paragraph = (uint8_t) (ends_paragraph != 0);
+  return 1;
+}
+
+
+/*
+** Greedy word wrap over one logical paragraph. A break prefers the last space
+** that still fits; an overlong word hard-wraps at the grapheme that overflows,
+** so every visual line makes progress. The table is fixed storage: when it
+** fills, the flag stays set and the rest of the text is simply not laid out.
+*/
+static void text_editor_rebuild_layout(ta_Context *context, const char *buffer,
+  uint32_t length, int max_width, ta_TextEditorState *state)
+{
+  ta_Font font = context->style->font;
+  uint32_t paragraph_start = 0;
+  if (max_width < 1) { max_width = 1; }
+  state->line_count = 0;
+  state->line_truncated = 0;
+  for (;;) {
+    uint32_t paragraph_end = paragraph_start;
+    while (paragraph_end < length && buffer[paragraph_end] != '\n') {
+      paragraph_end++;
+    }
+    if (paragraph_start == paragraph_end) {
+      if (!text_editor_add_line(state, paragraph_start, paragraph_end,
+          paragraph_end, 0, 1)) {
+        return;
+      }
+    } else {
+      uint32_t line_start = paragraph_start;
+      uint32_t cursor = paragraph_start;
+      uint32_t last_break = UINT32_MAX;
+      int line_width = 0;
+      while (cursor < paragraph_end) {
+        uint32_t next = (uint32_t) ta_utf8_next_grapheme(buffer, length,
+          cursor);
+        int grapheme_width;
+        if (next <= cursor) { next = cursor + 1; }
+        grapheme_width = context->text_width(font, buffer + cursor,
+          (int) (next - cursor));
+        if (line_width > 0 && line_width + grapheme_width > max_width) {
+          uint32_t line_end = last_break > line_start ? last_break : cursor;
+          int measured = context->text_width(font, buffer + line_start,
+            (int) (line_end - line_start));
+          if (!text_editor_add_line(state, line_start, line_end,
+              paragraph_end, measured, 0)) {
+            return;
+          }
+          line_start = line_end;
+          cursor = line_start;
+          line_width = 0;
+          last_break = UINT32_MAX;
+          continue;
+        }
+        line_width += grapheme_width;
+        if (text_editor_grapheme_is_space(buffer, length, cursor)) {
+          last_break = next;
+        }
+        cursor = next;
+      }
+      if (!text_editor_add_line(state, line_start, paragraph_end,
+          paragraph_end, line_width, 1)) {
+        return;
+      }
+    }
+    if (paragraph_end >= length) { break; }
+    paragraph_start = paragraph_end + 1;
+  }
+}
+
+
+/* The visual line that displays `offset`. A soft-wrap boundary belongs to the
+** next line so the caret appears at the left edge; a paragraph boundary stays
+** on the line it ends. */
+static int text_editor_line_for_offset(const ta_TextEditorState *state,
+  uint32_t offset)
+{
+  int index;
+  if (state->line_count <= 0) { return 0; }
+  for (index = 0; index < state->line_count; index++) {
+    const ta_TextEditorLine *line = &state->lines[index];
+    if (offset < line->start) { return index > 0 ? index - 1 : 0; }
+    if (offset < line->end) { return index; }
+    if (offset == line->end) {
+      if (!line->ends_paragraph && index + 1 < state->line_count &&
+          state->lines[index + 1].start == offset) {
+        continue;
+      }
+      return index;
+    }
+    if (line->ends_paragraph && offset <= line->paragraph_end) {
+      return index;
+    }
+  }
+  return state->line_count - 1;
+}
+
+
+static int text_editor_offset_x(ta_Context *context, const char *buffer,
+  const ta_TextEditorLine *line, uint32_t offset)
+{
+  if (offset < line->start) { return 0; }
+  if (offset > line->end) { offset = line->end; }
+  return context->text_width(context->style->font, buffer + line->start,
+    (int) (offset - line->start));
+}
+
+
+static int text_editor_selection(const ta_TextEditorState *state,
+  uint32_t *start, uint32_t *end)
+{
+  if (state->anchor == state->cursor) { return 0; }
+  if (state->anchor < state->cursor) {
+    *start = state->anchor;
+    *end = state->cursor;
+  } else {
+    *start = state->cursor;
+    *end = state->anchor;
+  }
+  return 1;
+}
+
+
+static void text_editor_initialize(ta_TextEditorState *state, ta_Id id,
+  uint32_t length)
+{
+  memset(state, 0, sizeof(*state));
+  state->id = id;
+  state->cursor = length;
+  state->anchor = length;
+}
+
+
+static uint32_t text_editor_copy_buffer(char *buffer, int buffer_size,
+  const char *text)
+{
+  size_t length = strlen(text);
+  size_t capacity = (size_t) buffer_size - 1;
+  if (length > capacity) {
+    length = capacity;
+    while (length > 0 &&
+        ((unsigned char) text[length] & 0xc0u) == 0x80u) {
+      length--;
+    }
+  }
+  memcpy(buffer, text, length);
+  buffer[length] = '\0';
+  return (uint32_t) length;
+}
+
+
+static void text_editor_clamp_scroll(ta_TextEditorState *state,
+  int content_height, int visible_height)
+{
+  int maximum = content_height > visible_height
+    ? content_height - visible_height : 0;
+  if (state->scroll_y < 0.0f) { state->scroll_y = 0.0f; }
+  if (state->scroll_y > (float) maximum) {
+    state->scroll_y = (float) maximum;
+  }
+}
+
+
+static void text_editor_reveal_caret(ta_TextEditorState *state,
+  int line_index, int line_height, int visible_height)
+{
+  int top = line_index * line_height;
+  int bottom = top + line_height;
+  if ((float) top < state->scroll_y) {
+    state->scroll_y = (float) top;
+  }
+  if ((float) bottom > state->scroll_y + (float) visible_height) {
+    state->scroll_y = (float) (bottom - visible_height);
+  }
+}
+
+
+static void text_editor_draw_selection(ta_Context *context, const char *buffer,
+  const ta_TextEditorState *state, int origin_x, int origin_y,
+  int line_height, int scroll_y, uint32_t selection_start,
+  uint32_t selection_end)
+{
+  ta_Color color = context->style->colors[TA_COLOR_SELECTION];
+  int index;
+  for (index = 0; index < state->line_count; index++) {
+    const ta_TextEditorLine *line = &state->lines[index];
+    uint32_t start = selection_start > line->start
+      ? selection_start : line->start;
+    uint32_t end = selection_end < line->end
+      ? selection_end : line->end;
+    int y = origin_y + index * line_height - scroll_y;
+    if (start < end) {
+      int start_x = text_editor_offset_x(context, buffer, line, start);
+      int end_x = text_editor_offset_x(context, buffer, line, end);
+      if (end_x > start_x) {
+        ta_draw_rect(context, ta_rect(origin_x + start_x, y,
+          end_x - start_x, line_height), color);
+      }
+    } else if (line->start == line->end &&
+        selection_start <= line->start && selection_end > line->start) {
+      int marker = line_height / 4;
+      if (marker < 2) { marker = 2; }
+      ta_draw_rect(context, ta_rect(origin_x, y, marker, line_height), color);
+    }
+    if (line->ends_paragraph && line->paragraph_end > line->end &&
+        selection_end > line->paragraph_end) {
+      int marker = line_height / 4;
+      if (marker < 2) { marker = 2; }
+      ta_draw_rect(context, ta_rect(origin_x + line->width, y, marker,
+        line_height), color);
+    }
+  }
+}
+
+
+int ta_text_editor(ta_Context *context, char *buffer, int buffer_size,
+  ta_TextEditorState *state, int options)
+{
+  ta_Id id;
+  ta_Rect rect;
+  if (!context || !state) { return 0; }
+  id = ta_get_id(context, &state, (int) sizeof(state));
+  rect = ta_layout_next(context);
+  return ta_text_editor_ex(context, buffer, buffer_size, state, id, rect,
+    options);
+}
+
+
+int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
+  ta_TextEditorState *state, ta_Id id, ta_Rect rect, int options)
+{
+  int result = 0;
+  uint32_t length;
+  uint32_t selection_start = 0;
+  uint32_t selection_end = 0;
+  int interactive;
+  int focused;
+  int has_selection;
+  int padding;
+  int inner_x;
+  int inner_y;
+  int inner_width;
+  int inner_height;
+  int line_height;
+  int content_height;
+  int scroll_y;
+  int caret_line = 0;
+  ta_Font font;
+  ta_Color text_color;
+  ta_Color caret_color;
+
+  if (!context || !buffer || !state || buffer_size <= 0) { return 0; }
+  if (!id) { id = ta_get_id(context, &state, (int) sizeof(state)); }
+  length = (uint32_t) strlen(buffer);
+  if (length >= (uint32_t) buffer_size) {
+    length = (uint32_t) buffer_size - 1;
+  }
+  if (state->id != id) {
+    /* A new buffer or a stale state: caret, scroll and history start clean.
+    ** Focus changes do not clear caller-owned editor state. */
+    text_editor_initialize(state, id, length);
+  }
+
+  ta_update_control(context, id, rect,
+    options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
+  interactive = !(options & TA_OPT_NOINTERACT);
+  if (interactive) {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    int pressed = ta_accessibility_consume_press(context, id);
+    if (ta_accessibility_consume_set_value(context, id, requested,
+        (int) sizeof(requested))) {
+      length = text_editor_copy_buffer(buffer, buffer_size, requested);
+      memset(&state->history, 0, sizeof(state->history));
+      state->cursor = length;
+      state->anchor = length;
+      state->has_goal_column = 0;
+      result |= TA_RES_CHANGE;
+      ta_set_focus(context, id);
+    }
+    if (pressed) { ta_set_focus(context, id); }
+  }
+  focused = (context->focus == id);
+
+  state->cursor = textbox_boundary(buffer, length, state->cursor);
+  state->anchor = textbox_boundary(buffer, length, state->anchor);
+  font = context->style->font;
+  padding = context->style->padding;
+  inner_x = rect.x + padding;
+  inner_y = rect.y + padding;
+  inner_width = rect.w - padding * 2;
+  inner_height = rect.h - padding * 2;
+  if (inner_width < 1) { inner_width = 1; }
+  if (inner_height < 1) { inner_height = 1; }
+  line_height = context->text_height(font);
+  if (line_height < 1) { line_height = 1; }
+  text_editor_rebuild_layout(context, buffer, length, inner_width, state);
+  content_height = state->line_count * line_height;
+  has_selection = text_editor_selection(state, &selection_start,
+    &selection_end);
+
+  if (focused) {
+    caret_line = text_editor_line_for_offset(state, state->cursor);
+    text_editor_reveal_caret(state, caret_line, line_height, inner_height);
+  }
+  text_editor_clamp_scroll(state, content_height, inner_height);
+  scroll_y = (int) state->scroll_y;
+
+  if (focused) {
+    ta_draw_control_frame(context, id, rect, TA_COLOR_BASEFOCUS, options);
+  } else {
+    ta_draw_control_frame(context, id, rect,
+      context->hover == id ? TA_COLOR_BASEHOVER : TA_COLOR_BASE, options);
+  }
+
+  ta_clip_push(context, ta_rect(inner_x, inner_y, inner_width, inner_height));
+  if (has_selection) {
+    text_editor_draw_selection(context, buffer, state, inner_x, inner_y,
+      line_height, scroll_y, selection_start, selection_end);
+  }
+  text_color = context->style->colors[TA_COLOR_TEXT];
+  {
+    int index;
+    for (index = 0; index < state->line_count; index++) {
+      const ta_TextEditorLine *line = &state->lines[index];
+      int y = inner_y + index * line_height - scroll_y;
+      if (y + line_height <= inner_y || y >= inner_y + inner_height) {
+        continue;
+      }
+      if (line->end > line->start) {
+        ta_draw_text(context, font, buffer + line->start,
+          (int) (line->end - line->start), ta_vec2(inner_x, y), text_color);
+      }
+    }
+  }
+  if (focused && interactive) {
+    const ta_TextEditorLine *caret = &state->lines[caret_line];
+    int caret_x = inner_x + text_editor_offset_x(context, buffer, caret,
+      state->cursor);
+    int caret_y = inner_y + caret_line * line_height - scroll_y;
+    int caret_height = line_height;
+    if (caret_x < inner_x) { caret_x = inner_x; }
+    if (caret_x > inner_x + inner_width - 1) {
+      caret_x = inner_x + inner_width - 1;
+    }
+    if (caret_y + caret_height > inner_y + inner_height) {
+      caret_height = inner_y + inner_height - caret_y;
+    }
+    if (caret_y < inner_y) { caret_y = inner_y; }
+    if (caret_height < 1) { caret_height = 1; }
+    caret_color = context->style->colors[TA_COLOR_CARET];
+    ta_draw_rect(context, ta_rect(caret_x, caret_y, 1, caret_height),
+      caret_color);
+    context->textbox_caret_rect = ta_rect(caret_x, caret_y, 1, caret_height);
+  }
+  ta_clip_pop(context);
+
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+    if (node) {
+      node->is_focused = focused;
+      node->is_disabled = !interactive;
+      node->is_selected = has_selection;
+    }
+  }
+
+  return result;
+}
+
+
 static int number_textbox(ta_Context *context, ta_Real *value, ta_Rect rect,
   ta_Id id) {
   if (context->mouse_pressed == TA_MOUSE_LEFT && context->key_down & TA_KEY_SHIFT &&
