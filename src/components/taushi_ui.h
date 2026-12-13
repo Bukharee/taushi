@@ -214,6 +214,13 @@ int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int icon, int variant, int flags, ta_Id id);
 int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
+/* Themed multi-line editor. Draws the theme field frame and focus ring, then
+** hands editing and text rendering to ta_text_editor_ex. `state` is the
+** caller-owned ta_TextEditorState described in taushi.h; zero it once and
+** keep it with `buffer`. The placeholder shows while empty and unfocused. */
+int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_TextEditorState *state, ta_Id id,
+  const char *placeholder, int flags);
 /* Numeric field with range, step and commit-on-submit/blur. `buffer` is
 ** caller-owned scratch storage that persists while the field is edited.
 ** Dragging the left 32px strip scrubs the value by horizontal delta * step

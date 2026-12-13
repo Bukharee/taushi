@@ -671,6 +671,59 @@ static void test_text_input_selection(ta_Context *ctx, const ta_Ui *ui,
   assert(found_selection);
 }
 
+static void test_text_area(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 260, 200, 100);
+  char buffer[64] = "";
+  ta_TextEditorState state;
+  memset(&state, 0, sizeof(state));
+
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  assert(buffer[0] == '\0');
+
+  ta_input_mousemove(ctx, 20, 270);
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  ta_input_mousedown(ctx, 20, 270, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  ta_input_mouseup(ctx, 20, 270, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  assert(ctx->focus == 99);
+
+  ta_input_text(ctx, "one");
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  assert(strcmp(buffer, "one") == 0);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(strcmp(buffer, "one\n") == 0);
+  ta_input_text(ctx, "two");
+  begin(ctx);
+  ta_ui_text_area(ctx, ui, rect, buffer, sizeof(buffer), &state, 99, "Notes",
+    0);
+  end(ctx);
+  assert(strcmp(buffer, "one\ntwo") == 0);
+  assert(state.line_count == 2);
+  assert(state.cursor == 7);
+}
+
 static void test_toggle_group(ta_Context *ctx, const ta_Ui *ui) {
   const char *labels[3] = { "Left", "Center", "Right" };
   ta_Rect rect = ta_rect(0, 160, 200, 28);
@@ -3010,6 +3063,7 @@ int main(void) {
   test_section_and_checkbox(ctx, &ui);
   test_slider_and_input(ctx, &ui);
   test_text_input_selection(ctx, &ui, &theme);
+  test_text_area(ctx, &ui);
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
   test_number_scrub(ctx, &ui);

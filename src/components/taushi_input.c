@@ -66,6 +66,37 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return res;
 }
 
+int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_TextEditorState *state, ta_Id id,
+  const char *placeholder, int flags)
+{
+  const ta_UiTheme *theme;
+  int result;
+  int editor_options;
+  if (!ctx || !ui || !ui->theme || !buffer || !state || capacity <= 0) {
+    return 0;
+  }
+  theme = ui->theme;
+  ta_update_control(ctx, id, rect, TA_OPT_HOLDFOCUS |
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
+  text_input_frame(ctx, ui, rect, id, flags);
+  editor_options = TA_OPT_NOFRAME |
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
+  result = ta_text_editor_ex(ctx, buffer, capacity, state, id, rect,
+    editor_options);
+  if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
+    int height = ctx->text_height(ui->fonts.body);
+    ta_Rect placeholder_rect;
+    if (height < 1) { height = 1; }
+    placeholder_rect = ta_rect(rect.x + theme->pad_x, rect.y + theme->pad_y,
+      rect.w - theme->pad_x * 2, height);
+    ta_ui_label(ctx, ui, ui->fonts.body, placeholder_rect, placeholder,
+      theme->text_muted, TA_UI_TEXT_LEFT);
+  }
+  return result;
+}
+
+
 static char number_decimal_separator(char separator)
 {
   if (separator == '\0') { return '.'; }
