@@ -499,21 +499,36 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   ta_PaintStats *stats)
 {
   ta_CpuBackend *cpu_backend = backend->user;
+  ta_PaintValidation validation;
   int dirty_cursor = 0;
   int dirty_tile_count;
   ta_Rect dirty_rect;
   uint32_t command_index;
 
   memset(stats, 0, sizeof(*stats));
+  stats->status = TA_PAINT_STATUS_SKIPPED;
   stats->tiles_total = (uint32_t) (cpu_backend->cache.cols *
     cpu_backend->cache.rows);
+  if (!frame) {
+    stats->status = TA_PAINT_STATUS_ERROR_INVALID;
+    return TA_PAINT_STATUS_ERROR_INVALID;
+  }
+  stats->commands_total = frame->command_count;
+  if (ta_frame_validate(frame, TA_FRAME_VALIDATE_ALLOW_CUSTOM,
+      &validation) != TA_PAINT_STATUS_PAINTED) {
+    stats->status = validation.status;
+    return validation.status;
+  }
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
     ta_cache_invalidate(&cpu_backend->cache);
   }
   dirty_tile_count = ta_cache_update(&cpu_backend->cache, frame);
+  stats->hash_skipped = cpu_backend->cache.skipped ? 1u : 0u;
+  stats->dirty_reasons = cpu_backend->cache.dirty_reasons;
   if (dirty_tile_count == 0) {
     stats->tiles_skipped = stats->tiles_total;
-    return 0;
+    stats->frame_id = frame->frame_id;
+    return TA_PAINT_STATUS_SKIPPED;
   }
   stats->tiles_painted = (uint32_t) dirty_tile_count;
   stats->tiles_skipped =
@@ -526,11 +541,15 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
       command_index++) {
     if (is_draw_command(&frame->commands[command_index])) {
       stats->draw_calls++;
+      stats->draw_commands++;
+    } else {
+      stats->state_commands++;
     }
   }
   stats->frame_id = frame->frame_id;
   stats->painted = 1;
-  return 1;
+  stats->status = TA_PAINT_STATUS_PAINTED;
+  return TA_PAINT_STATUS_PAINTED;
 }
 
 static int cpu_present(ta_Backend *backend) {

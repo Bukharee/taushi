@@ -73,8 +73,11 @@ static void reset_tiles(ta_Cache *cache, int make_forced) {
     cache->tiles[index].seen = 0;
     cache->tiles[index].dirty = 0;
     cache->tiles[index].forced = make_forced ? 1 : 0;
+    cache->tiles[index].reason = make_forced ? TA_CACHE_DIRTY_FORCED
+      : TA_CACHE_DIRTY_NONE;
   }
   cache->iter_serial = 0;
+  cache->dirty_reasons = 0;
 }
 
 
@@ -220,7 +223,7 @@ static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
 
 
 static void bin_command(ta_Cache *cache, ta_Rect visible_rect,
-  unsigned hash_value, int make_forced)
+  unsigned hash_value, int dirty_reason)
 {
   int min_x = ta_max(visible_rect.x, 0);
   int min_y = ta_max(visible_rect.y, 0);
@@ -237,7 +240,10 @@ static void bin_command(ta_Cache *cache, ta_Rect visible_rect,
     for (tile_x = first_tile_x; tile_x <= last_tile_x; tile_x++) {
       ta_CacheTile *tile = &cache->tiles[tile_y * cache->cols + tile_x];
       cache_hash(&tile->hash, &hash_value, sizeof(hash_value));
-      if (make_forced) { tile->forced = 1; }
+      if (dirty_reason) {
+        tile->forced = 1;
+        tile->reason |= (unsigned char) dirty_reason;
+      }
     }
   }
 }
@@ -333,6 +339,8 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
   /* start with an empty command list for every tile */
   for (index = 0; index < tile_count; index++) {
     cache->tiles[index].hash = CACHE_HASH_INITIAL;
+    cache->tiles[index].reason = cache->tiles[index].forced
+      ? TA_CACHE_DIRTY_FORCED : TA_CACHE_DIRTY_NONE;
   }
 
   /* iterate the display list in drawing order and mix each command into the
@@ -341,7 +349,7 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
     const ta_GpuCommand *command = &frame->commands[index];
     ta_Rect visible_rect;
     unsigned hash_value;
-    int make_forced;
+    int dirty_reason = TA_CACHE_DIRTY_NONE;
 
     if (command->type == TA_GPU_CLIP_SET) {
       clip = command_rect(command);
@@ -363,17 +371,27 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
     visible_rect = intersect_rects(command_rect(command), clip);
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     hash_value = hash_command(command, visible_rect, frame);
-    make_forced = (command->flags &
-      (TA_GPU_FLAG_DYNAMIC | TA_GPU_FLAG_NOCACHE)) != 0;
-    bin_command(cache, visible_rect, hash_value, make_forced);
+    if (command->flags & TA_GPU_FLAG_DYNAMIC) {
+      dirty_reason = TA_CACHE_DIRTY_DYNAMIC;
+    } else if (command->flags & TA_GPU_FLAG_NOCACHE) {
+      dirty_reason = TA_CACHE_DIRTY_NOCACHE;
+    }
+    bin_command(cache, visible_rect, hash_value, dirty_reason);
   }
 
   /* compare this frame's tile hashes with the previous frame's */
   cache->dirty_count = 0;
+  cache->dirty_reasons = 0;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
   for (index = 0; index < tile_count; index++) {
     ta_CacheTile *tile = &cache->tiles[index];
-    tile->dirty = (tile->hash != tile->prev) || tile->forced;
+    unsigned char reason = 0;
+    if (tile->hash != tile->prev) { reason |= TA_CACHE_DIRTY_HASH; }
+    if (tile->forced) { reason |= tile->reason & TA_CACHE_DIRTY_FORCED; }
+    reason |= tile->reason & (TA_CACHE_DIRTY_DYNAMIC |
+      TA_CACHE_DIRTY_NOCACHE);
+    tile->dirty = reason != 0;
+    tile->reason = reason;
     tile->forced = 0;
     tile->prev = tile->hash;
     if (tile->dirty) {
@@ -383,6 +401,7 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
       ta_cache_get_tile_rect(cache, tile_x, tile_y, &tile_rect);
       cache->dirty_bounds = union_rects(cache->dirty_bounds, tile_rect);
       cache->dirty_count++;
+      cache->dirty_reasons |= reason;
     }
   }
   return cache->dirty_count;
@@ -397,6 +416,7 @@ void ta_cache_invalidate(ta_Cache *cache) {
   tile_count = cache->cols * cache->rows;
   for (index = 0; index < tile_count; index++) {
     cache->tiles[index].forced = 1;
+    cache->tiles[index].reason |= TA_CACHE_DIRTY_FORCED;
   }
 }
 
@@ -419,7 +439,9 @@ void ta_cache_invalidate_rect(ta_Cache *cache, ta_Rect rect) {
   last_tile_y = max_y / cache->tile_size;
   for (tile_y = first_tile_y; tile_y <= last_tile_y; tile_y++) {
     for (tile_x = first_tile_x; tile_x <= last_tile_x; tile_x++) {
-      cache->tiles[tile_y * cache->cols + tile_x].forced = 1;
+      ta_CacheTile *tile = &cache->tiles[tile_y * cache->cols + tile_x];
+      tile->forced = 1;
+      tile->reason |= TA_CACHE_DIRTY_FORCED;
     }
   }
 }

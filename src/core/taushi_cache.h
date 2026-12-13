@@ -29,12 +29,21 @@
 #define TA_CACHE_TILE_SIZE 32
 #endif
 
+enum {
+  TA_CACHE_DIRTY_NONE = 0,
+  TA_CACHE_DIRTY_HASH = 1u << 0,
+  TA_CACHE_DIRTY_FORCED = 1u << 1,
+  TA_CACHE_DIRTY_DYNAMIC = 1u << 2,
+  TA_CACHE_DIRTY_NOCACHE = 1u << 3
+};
+
 typedef struct {
   unsigned hash;          /* hash of this frame's commands affecting the tile */
   unsigned prev;          /* same, from the previous update */
   unsigned seen;          /* iteration stamp used by ta_cache_next_dirty() */
   unsigned char dirty;    /* tile changed during the last update */
   unsigned char forced;   /* explicitly invalidated by the application */
+  unsigned char reason;   /* TA_CACHE_DIRTY_* bits explaining the last update */
 } ta_CacheTile;
 
 typedef struct {
@@ -44,6 +53,7 @@ typedef struct {
   ta_CacheTile *tiles;    /* caller-owned array of `cols * rows` tiles */
   int tile_capacity;      /* number of elements in `tiles` */
   int dirty_count;        /* number of dirty tiles from the last update */
+  unsigned dirty_reasons; /* OR of ta_CacheTile.reason for dirty tiles */
   ta_Rect dirty_bounds;   /* bounding rectangle of all dirty tiles */
   unsigned iter_serial;   /* iteration stamp for dirty rectangle merging */
   /* Whole-frame skip. A cheap digest over the command stream and its

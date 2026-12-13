@@ -287,6 +287,104 @@ ta_GpuCommand *ta_gpu_transform_pop(ta_GpuList *list) {
 }
 
 
+static int is_draw_command_type(ta_GpuCommandType type) {
+  return type >= TA_GPU_RECT && type <= TA_GPU_TRIANGLES;
+}
+
+
+int ta_frame_validate(const ta_Frame *frame, uint32_t options,
+  ta_PaintValidation *validation) {
+  ta_PaintValidation local;
+  int clip_depth = 0;
+  int group_depth = 0;
+  int alpha_depth = 0;
+  int transform_depth = 0;
+  uint32_t command_index;
+  if (!validation) { validation = &local; }
+  memset(validation, 0, sizeof(*validation));
+  if (!frame || (frame->command_count > 0 && !frame->commands)) {
+    validation->status = TA_PAINT_STATUS_ERROR_INVALID;
+    validation->reason = TA_PAINT_INVALID_COMMAND_RANGE;
+    return TA_PAINT_STATUS_ERROR_INVALID;
+  }
+  if ((frame->glyph_count > 0 && !frame->glyphs) ||
+      (frame->vertex_count > 0 && !frame->vertices) ||
+      (frame->texture_count > 0 && !frame->textures)) {
+    validation->status = TA_PAINT_STATUS_ERROR_INVALID;
+    validation->reason = TA_PAINT_INVALID_COMMAND_RANGE;
+    return TA_PAINT_STATUS_ERROR_INVALID;
+  }
+
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    const ta_GpuCommand *command = &frame->commands[command_index];
+    int reason = TA_PAINT_VALID;
+    if (command->type == TA_GPU_NONE ||
+        (command->type >= TA_GPU_COUNT &&
+         !(options & TA_FRAME_VALIDATE_ALLOW_CUSTOM))) {
+      reason = TA_PAINT_INVALID_COMMAND_TYPE;
+    } else if (is_draw_command_type(command->type) &&
+        (command->w < 0.0f || command->h < 0.0f)) {
+      reason = TA_PAINT_INVALID_BOUNDS;
+    } else if (command->type == TA_GPU_GLYPHS) {
+      if (command->data1 > 0 &&
+          (command->data0 > frame->glyph_count ||
+           command->data1 > frame->glyph_count - command->data0)) {
+        reason = TA_PAINT_INVALID_COMMAND_RANGE;
+      }
+    } else if (command->type == TA_GPU_LINES ||
+               command->type == TA_GPU_TRIANGLES) {
+      if (command->data1 > 0 &&
+          (command->data0 > frame->vertex_count ||
+           command->data1 > frame->vertex_count - command->data0)) {
+        reason = TA_PAINT_INVALID_COMMAND_RANGE;
+      }
+    } else if (command->type == TA_GPU_CLIP_PUSH) {
+      if (clip_depth >= 32) { reason = TA_PAINT_INVALID_COMMAND_RANGE; }
+      clip_depth++;
+    } else if (command->type == TA_GPU_CLIP_POP) {
+      if (clip_depth == 0) { reason = TA_PAINT_UNBALANCED_CLIP; }
+      else { clip_depth--; }
+    } else if (command->type == TA_GPU_CLIP_SET) {
+      clip_depth = 0;
+    } else if (command->type == TA_GPU_SHAPES_BEGIN) {
+      group_depth++;
+    } else if (command->type == TA_GPU_SHAPES_END) {
+      if (group_depth == 0) { reason = TA_PAINT_UNBALANCED_GROUP; }
+      else { group_depth--; }
+    } else if (command->type == TA_GPU_ALPHA_BEGIN) {
+      alpha_depth++;
+    } else if (command->type == TA_GPU_ALPHA_END) {
+      if (alpha_depth == 0) { reason = TA_PAINT_UNBALANCED_GROUP; }
+      else { alpha_depth--; }
+    } else if (command->type == TA_GPU_TRANSFORM_PUSH) {
+      transform_depth++;
+    } else if (command->type == TA_GPU_TRANSFORM_POP) {
+      if (transform_depth == 0) { reason = TA_PAINT_UNBALANCED_TRANSFORM; }
+      else { transform_depth--; }
+    }
+    if (reason != TA_PAINT_VALID) {
+      validation->status = TA_PAINT_STATUS_ERROR_INVALID;
+      validation->reason = reason;
+      validation->command_index = command_index;
+      validation->command_type = command->type;
+      return TA_PAINT_STATUS_ERROR_INVALID;
+    }
+  }
+
+  if (clip_depth != 0 || group_depth != 0 || alpha_depth != 0 ||
+      transform_depth != 0) {
+    validation->status = TA_PAINT_STATUS_ERROR_INVALID;
+    validation->reason = clip_depth != 0 ? TA_PAINT_UNBALANCED_CLIP :
+      transform_depth != 0 ? TA_PAINT_UNBALANCED_TRANSFORM :
+      TA_PAINT_UNBALANCED_GROUP;
+    return TA_PAINT_STATUS_ERROR_INVALID;
+  }
+  validation->status = TA_PAINT_STATUS_PAINTED;
+  return TA_PAINT_STATUS_PAINTED;
+}
+
+
 int ta_backend_abi_compatible(const ta_BackendVTable *vt) {
   return vt && (vt->abi_version >> 16) == (TA_GPU_ABI_VERSION >> 16);
 }

@@ -146,6 +146,59 @@ int main(void) {
     1.0f, 0.0f, 0.0f, 1.0f, 5.0f, 6.0f)->type == TA_GPU_TRANSFORM_PUSH);
   assert(ta_gpu_transform_pop(&list)->type == TA_GPU_TRANSFORM_POP);
 
+  {
+    ta_Frame frame;
+    ta_PaintValidation validation;
+    ta_GpuCommand valid_commands[5];
+    memset(&frame, 0, sizeof(frame));
+    valid_commands[0].type = TA_GPU_RECT;
+    valid_commands[0].w = 20; valid_commands[0].h = 10;
+    valid_commands[1].type = TA_GPU_CLIP_PUSH;
+    valid_commands[2].type = TA_GPU_ALPHA_BEGIN;
+    valid_commands[3].type = TA_GPU_ALPHA_END;
+    valid_commands[4].type = TA_GPU_CLIP_POP;
+    frame.commands = valid_commands;
+    frame.command_count = 5;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_PAINTED);
+    assert(validation.reason == TA_PAINT_VALID);
+
+    /* an unclosed clip is caught at the end of the stream */
+    valid_commands[1].type = TA_GPU_CLIP_PUSH;
+    valid_commands[4].type = TA_GPU_RECT;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_UNBALANCED_CLIP);
+
+    /* an unmatched pop is caught at its command */
+    valid_commands[1].type = TA_GPU_CLIP_POP;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_UNBALANCED_CLIP);
+    assert(validation.command_index == 1);
+
+    valid_commands[1].type = TA_GPU_RECT;
+    valid_commands[1].w = -1;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
+
+    valid_commands[1].type = (ta_GpuCommandType) 100;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_COMMAND_TYPE);
+    assert(ta_frame_validate(&frame, TA_FRAME_VALIDATE_ALLOW_CUSTOM,
+      &validation) == TA_PAINT_STATUS_PAINTED);
+
+    valid_commands[1].type = TA_GPU_GLYPHS;
+    valid_commands[1].w = 10; valid_commands[1].h = 10;
+    valid_commands[1].data0 = 0;
+    valid_commands[1].data1 = 1;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_COMMAND_RANGE);
+  }
+
   backend.vt = &dummy_vtable;
   backend.user = NULL;
   surface.width = 800;

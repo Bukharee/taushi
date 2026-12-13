@@ -25,6 +25,18 @@
 
 #define TA_GPU_ABI_VERSION TA_DISPLAY_ABI_VERSION
 
+/* submit() results. The old boolean contract is preserved by `painted`; new
+** callers should use `status` so a capacity or unsupported-command failure is
+** not mistaken for a clean skip. */
+enum {
+  TA_PAINT_STATUS_PAINTED = 1,
+  TA_PAINT_STATUS_SKIPPED = 0,
+  TA_PAINT_STATUS_ERROR_UNSUPPORTED = -1,
+  TA_PAINT_STATUS_ERROR_CAPACITY = -2,
+  TA_PAINT_STATUS_ERROR_INVALID = -3,
+  TA_PAINT_STATUS_ERROR_DEVICE = -4
+};
+
 typedef struct {
   uint32_t tiles_total;
   uint32_t tiles_painted;
@@ -33,7 +45,58 @@ typedef struct {
   uint32_t frame_allocs;
   uint64_t frame_id;
   int painted;
+  /* Diagnostics. Times are CPU wall-clock milliseconds for the submit call;
+  ** GPU timestamps are backend-specific additions. */
+  int status;                 /* TA_PAINT_STATUS_* */
+  uint32_t commands_total;
+  uint32_t commands_binned;
+  uint32_t draw_commands;
+  uint32_t state_commands;
+  uint32_t max_commands_per_tile;
+  uint32_t tile_list_overflows;
+  uint32_t dirty_reasons;     /* ta_CACHE_DIRTY_* bits */
+  uint32_t bytes_uploaded;
+  uint32_t hash_skipped;      /* whole-frame digest short-circuit */
+  double hash_time_ms;
+  double bin_time_ms;
+  double paint_time_ms;
+  double wait_time_ms;
 } ta_PaintStats;
+
+/* Why a frame could not be submitted. `command_index` and `command_type`
+** identify the first offending command; both are zero for whole-frame
+** failures. */
+typedef struct {
+  int status;                 /* TA_PAINT_STATUS_* */
+  int reason;
+  uint32_t command_index;
+  ta_GpuCommandType command_type;
+} ta_PaintValidation;
+
+enum {
+  TA_PAINT_VALID = 0,
+  TA_PAINT_INVALID_COMMAND_TYPE,
+  TA_PAINT_INVALID_COMMAND_RANGE,
+  TA_PAINT_UNBALANCED_CLIP,
+  TA_PAINT_UNBALANCED_GROUP,
+  TA_PAINT_UNBALANCED_TRANSFORM,
+  TA_PAINT_INVALID_BOUNDS
+};
+
+enum {
+  /* Treat type values at or above TA_GPU_COUNT as caller-defined no-op
+  ** commands. The CPU reference backend uses this so tests and preview hosts
+  ** can hash custom payloads without teaching the painter about them. */
+  TA_FRAME_VALIDATE_ALLOW_CUSTOM = 1u << 0
+};
+
+/* Validate the structural invariants every painter relies on: known command
+** types, glyph/vertex ranges inside the frame, balanced clip/group/transform
+** nesting and non-negative draw bounds. Backends still reject command types
+** they do not implement; this catches streams which cannot be painted by any
+** backend. */
+int ta_frame_validate(const ta_Frame *frame, uint32_t options,
+  ta_PaintValidation *validation);
 
 
 /*============================================================================
