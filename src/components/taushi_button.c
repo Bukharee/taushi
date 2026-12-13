@@ -254,9 +254,14 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   if (id) {
-    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+    ta_AccessibilityNode *node;
+    ta_accessibility_open_group(ctx,
+      tui_accessibility_group_id(ctx, id, "!toggle-group"),
+      TA_ACCESSIBILITY_ROLE_GROUP, rect, NULL);
+    node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, rect, label, labels[*selected]);
     if (node) { node->is_selected = 1; }
+    ta_accessibility_close_group(ctx);
   }
   return changed;
 }

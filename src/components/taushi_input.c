@@ -459,6 +459,11 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
   int focus_index = -1;
   int tab_stop_index;
   int index;
+  ta_Rect group_bounds;
+  int left;
+  int top;
+  int right;
+  int bottom;
   if (!ctx || !ui || !ui->theme || !items || count <= 0 || !selected) {
     return 0;
   }
@@ -467,14 +472,30 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
 
   /* Stable item ids follow the caller's values, so non-contiguous values are
   ** first-class and reordering the array does not change an item's identity. */
+  left = items[0].rect.x;
+  top = items[0].rect.y;
+  right = items[0].rect.x + items[0].rect.w;
+  bottom = items[0].rect.y + items[0].rect.h;
   for (index = 0; index < count; index++) {
     ta_Id item_id = radio_item_id(ctx, items[index].value);
     if (ctx->focus == item_id) { focus_index = index; }
     if (*selected == items[index].value) { selected_index = index; }
+    if (items[index].rect.x < left) { left = items[index].rect.x; }
+    if (items[index].rect.y < top) { top = items[index].rect.y; }
+    if (items[index].rect.x + items[index].rect.w > right) {
+      right = items[index].rect.x + items[index].rect.w;
+    }
+    if (items[index].rect.y + items[index].rect.h > bottom) {
+      bottom = items[index].rect.y + items[index].rect.h;
+    }
   }
+  group_bounds = ta_rect(left, top, right - left, bottom - top);
   tab_stop_index = focus_index >= 0 ? focus_index
     : (selected_index >= 0 ? selected_index : 0);
 
+  ta_accessibility_open_group(ctx,
+    tui_accessibility_group_id(ctx, group_id, "!radio-group"),
+    TA_ACCESSIBILITY_ROLE_GROUP, group_bounds, NULL);
   for (index = 0; index < count; index++) {
     const ta_UiRadioItem *item = &items[index];
     ta_Id item_id = radio_item_id(ctx, item->value);
@@ -488,6 +509,7 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
     radio_item_frame(ctx, ui, item->rect, item->label,
       *selected == item->value, item_id);
   }
+  ta_accessibility_close_group(ctx);
 
   /* Navigation belongs to the group, not to each radio, so the same key
   ** press cannot move selection twice. Focus follows the selected row. */

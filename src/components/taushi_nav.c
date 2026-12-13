@@ -247,6 +247,9 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
   }
+  ta_accessibility_open_group(ctx,
+    tab_id(ctx, active, "!tab-group"),
+    TA_ACCESSIBILITY_ROLE_TAB_GROUP, rect, NULL);
   for (i = 0; i < count; i++) {
     ta_Id id = tab_id(ctx, active, labels[i]);
     ta_AccessibilityNode *node;
@@ -258,6 +261,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       node->is_selected = i == *active;
     }
   }
+  ta_accessibility_close_group(ctx);
   return changed;
 }
 

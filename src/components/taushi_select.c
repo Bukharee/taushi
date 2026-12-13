@@ -257,6 +257,16 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
 
   select_draw_control(context, ui, rect, prefix,
     *selected >= 0 && *selected < count ? labels[*selected] : "", id);
+  {
+    const char *value = (*selected >= 0 && *selected < count)
+      ? labels[*selected] : "";
+    ta_AccessibilityNode *node = ta_accessibility_register(context, id,
+      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
+    if (node) {
+      node->is_focused = focus;
+      node->is_expanded = context->ui_popup_owner == id;
+    }
+  }
 
   if (context->ui_popup_owner == id && !opened) {
     ta_Rect popup_rect;
@@ -274,6 +284,9 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       int first = context->ui_select_scroll;
       int last = first + rows;
       context->popup_modal = 1;
+      ta_accessibility_open_group(context,
+        tui_accessibility_group_id(context, id, "!select-list"),
+        TA_ACCESSIBILITY_ROLE_LIST, popup_rect, prefix);
       ta_layout_row(context, 1, &width, theme->control_sm);
       for (i = 0; i < count; i++) {
         ta_Rect item = ta_layout_next(context);
@@ -323,6 +336,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
           }
         }
       }
+      ta_accessibility_close_group(context);
       ta_end_window(context);
     }
   }
@@ -331,7 +345,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     const char *value = (*selected >= 0 && *selected < count)
       ? labels[*selected] : "";
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
-      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, NULL, value);
+      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
     if (node) {
       node->is_focused = focus;
       node->is_expanded = context->ui_popup_owner == id;

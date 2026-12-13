@@ -680,6 +680,141 @@ static void test_component_actions(ta_Context *ctx, const ta_Ui *ui) {
   ta_set_focus(ctx, 0);
 }
 
+static const ta_AccessibilityNode *parent_of(const ta_Context *ctx,
+  const ta_AccessibilityNode *node)
+{
+  if (!node) { return NULL; }
+  return ta_accessibility_node_at(ctx, node->parent);
+}
+
+static void assert_child_labels(ta_Context *ctx,
+  const ta_AccessibilityNode *parent, const char *const *labels, int count)
+{
+  int index;
+  int found = 0;
+  int parent_index;
+  if (!parent) { assert(0); return; }
+  parent_index = ta_accessibility_node_index(ctx, parent->id);
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    const ta_AccessibilityNode *node = ta_accessibility_node_at(ctx, index);
+    if (node->parent == parent_index) {
+      assert(found < count);
+      assert(strcmp(node->label, labels[found]) == 0);
+      found++;
+    }
+  }
+  assert(found == count);
+}
+
+typedef struct {
+  int toggle;
+  int radio;
+  int active;
+  int open;
+  int select_index;
+} GroupState;
+
+static void render_group_panel(ta_Context *ctx, const ta_Ui *ui,
+  GroupState *state)
+{
+  const char *const align_labels[3] = { "Left", "Center", "Right" };
+  const char *const tabs[3] = { "Video", "Text", "Audio" };
+  const char *const options[3] = { "One", "Two", "Three" };
+  ta_UiRadioItem items[3];
+  memset(items, 0, sizeof(items));
+  items[0].rect = ta_rect(10, 50, 240, 28);
+  items[0].label = "Low";
+  items[0].value = 1;
+  items[1].rect = ta_rect(10, 90, 240, 28);
+  items[1].label = "Mid";
+  items[1].value = 2;
+  items[2].rect = ta_rect(10, 130, 240, 28);
+  items[2].label = "High";
+  items[2].value = 3;
+
+  ta_begin(ctx);
+  ta_ui_toggle_group(ctx, ui, ta_rect(10, 10, 300, 28), "Align",
+    align_labels, 3, &state->toggle, 901);
+  ta_ui_radio_group(ctx, ui, items, 3, &state->radio, 902);
+  ta_ui_tabs(ctx, ui, ta_rect(10, 180, 300, 28), tabs, 3, &state->active);
+  ta_ui_select(ctx, ui, ta_rect(10, 220, 200, 28), options, 3,
+    &state->select_index, 903);
+  ta_end(ctx);
+}
+
+static void test_component_groups(ta_Context *ctx, const ta_Ui *ui) {
+  GroupState state;
+  const ta_AccessibilityNode *node;
+  const ta_AccessibilityNode *parent;
+  const ta_AccessibilityNode *radio_group;
+  const ta_AccessibilityNode *tab_group;
+  const char *const radio_labels[3] = { "Low", "Mid", "High" };
+  const char *const tab_labels[3] = { "Video", "Text", "Audio" };
+  const char *const option_labels[3] = { "One", "Two", "Three" };
+
+  memset(&state, 0, sizeof(state));
+  state.radio = 1;
+  state.select_index = 1;
+  render_group_panel(ctx, ui, &state);
+
+  /* A segmented toggle group is one labeled control inside a container. */
+  node = find_label(ctx, "Align");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_RADIO_BUTTON);
+  parent = parent_of(ctx, node);
+  assert(parent && parent->role == TA_ACCESSIBILITY_ROLE_GROUP);
+  assert(ta_accessibility_node_index(ctx, parent->id) <
+    ta_accessibility_node_index(ctx, node->id));
+
+  /* Radio rows share one container and keep their registry order. */
+  node = find_label(ctx, "Low");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_RADIO_BUTTON);
+  radio_group = parent_of(ctx, node);
+  assert(radio_group && radio_group->role == TA_ACCESSIBILITY_ROLE_GROUP);
+  assert_child_labels(ctx, radio_group, radio_labels, 3);
+  assert(parent_of(ctx, find_label(ctx, "Mid")) == radio_group);
+  assert(parent_of(ctx, find_label(ctx, "High")) == radio_group);
+
+  /* A tab strip is a tab group; tabs stay native tab roles inside it. */
+  node = find_label(ctx, "Video");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TAB);
+  tab_group = parent_of(ctx, node);
+  assert(tab_group && tab_group->role == TA_ACCESSIBILITY_ROLE_TAB_GROUP);
+  assert_child_labels(ctx, tab_group, tab_labels, 3);
+  assert(parent_of(ctx, find_label(ctx, "Text")) == tab_group);
+  assert(parent_of(ctx, find_label(ctx, "Audio")) == tab_group);
+
+  /* The select control stays a root popup button. */
+  node = ta_accessibility_find_node(ctx, 903);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_POPUP_BUTTON);
+  assert(node->parent == -1);
+
+  /* Opening the select puts its options in a list container after the
+  ** control, so the control is still read first. */
+  ta_accessibility_request_press(ctx, 903);
+  render_group_panel(ctx, ui, &state);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 903);
+  node = find_label(ctx, "One");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_OPTION);
+  parent = parent_of(ctx, node);
+  assert(parent && parent->role == TA_ACCESSIBILITY_ROLE_LIST);
+  assert(parent->parent == -1);
+  assert_child_labels(ctx, parent, option_labels, 3);
+  assert(parent_of(ctx, find_label(ctx, "Three")) == parent);
+  assert(ta_accessibility_node_index(ctx, 903) <
+    ta_accessibility_node_index(ctx, parent->id));
+
+  /* Choosing an option closes the popup and removes the list from the tree. */
+  ta_accessibility_request_press(ctx, find_label(ctx, "One")->id);
+  render_group_panel(ctx, ui, &state);
+  assert(state.select_index == 0);
+  assert(ctx->ui_popup_owner == 0);
+  render_group_panel(ctx, ui, &state);
+  node = find_label(ctx, "One");
+  assert(node == NULL);
+  ta_set_focus(ctx, 0);
+}
+
 static void test_component_widgets(ta_Context *ctx, const ta_Ui *ui) {
   const char *const tabs[3] = { "Video", "Text", "Audio" };
   const char *const options[3] = { "One", "Two", "Three" };
@@ -790,9 +925,10 @@ int main(void) {
   test_core_widgets(ctx);
   test_core_actions(ctx);
   test_component_widgets(ctx, &ui);
+  test_component_groups(ctx, &ui);
   test_component_actions(ctx, &ui);
 
   printf("accessibility ok: registry, hierarchy, text selection, capacity,"
-    " actions, core and component widgets\n");
+    " actions, core and component widgets, groups\n");
   return 0;
 }

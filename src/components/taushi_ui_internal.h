@@ -72,4 +72,18 @@ const char *tui_type_ahead_prefix(ta_Context *ctx);
 void tui_type_ahead_reset(ta_Context *ctx);
 int tui_label_starts_with(const char *label, const char *prefix);
 
+/*
+** Stable id for a container node owned by one control. The caller's id stack
+** is left untouched, so the container does not disturb widget identity.
+*/
+static inline ta_Id tui_accessibility_group_id(ta_Context *context,
+  ta_Id owner, const char *tag)
+{
+  ta_Id id;
+  ta_push_id(context, &owner, (int) sizeof(owner));
+  id = ta_get_id(context, tag, (int) strlen(tag));
+  ta_pop_id(context);
+  return id;
+}
+
 #endif
