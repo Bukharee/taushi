@@ -3434,6 +3434,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   uint32_t selection_start = 0;
   uint32_t selection_end = 0;
   int interactive;
+  int pointer_enabled;
   int focused;
   int has_selection;
   int padding;
@@ -3472,6 +3473,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   ta_update_control(context, id, rect,
     options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
   interactive = !(options & TA_OPT_NOINTERACT);
+  pointer_enabled = interactive &&
+    (!context->popup_modal || (options & TA_OPT_POPUP_CHILD));
   if (interactive) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
     int pressed = ta_accessibility_consume_press(context, id);
@@ -3509,7 +3512,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   mouse_over_text = ta_mouse_over(context,
     ta_rect(inner_x, inner_y, inner_width, inner_height));
 
-  if (interactive && mouse_over_text && context->scroll_delta.y != 0.0f) {
+  if (pointer_enabled && mouse_over_text &&
+      context->scroll_delta.y != 0.0f) {
     /* The wheel scrolls the editor itself, not whichever container holds it.
     ** The caret is not revealed here: scrolling away from it is intentional. */
     state->scroll_y += context->scroll_delta.y;
@@ -3518,7 +3522,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       inner_height);
   }
 
-  if (focused && interactive) {
+  if (focused && pointer_enabled) {
     if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
       int click_count = context->mouse_click_count;
       int click_line = 0;
