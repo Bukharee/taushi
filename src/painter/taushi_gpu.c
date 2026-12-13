@@ -352,7 +352,7 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
     validation->reason = TA_PAINT_INVALID_COMMAND_RANGE;
     return TA_PAINT_STATUS_ERROR_INVALID;
   }
-  if (frame->flags & TA_FRAME_INVALID) {
+  if (frame->failed || (frame->flags & TA_FRAME_INVALID)) {
     validation->status = TA_PAINT_STATUS_ERROR_INVALID;
     validation->reason = TA_PAINT_INVALID_FRAME;
     return TA_PAINT_STATUS_ERROR_INVALID;

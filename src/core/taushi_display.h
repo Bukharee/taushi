@@ -137,6 +137,10 @@ typedef struct {
   uint64_t frame_id;
   double time;
   uint32_t flags;
+  /* Set when the core could not build a complete frame (budget overflow,
+  ** unbalanced scope, cross-root composition). Separate from `flags` so a
+  ** host assigning TA_FRAME_ALLOW_SKIP cannot accidentally clear it. */
+  int failed;
 } ta_Frame;
 
 #endif

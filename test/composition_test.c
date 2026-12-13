@@ -220,6 +220,7 @@ static void test_balance_failures(void) {
   {
     ta_Frame invalid_frame;
     ta_get_frame(context, &invalid_frame);
+    assert(invalid_frame.failed);
     assert(invalid_frame.flags & TA_FRAME_INVALID);
   }
   printf("ok: unbalanced composition scopes fail the frame\n");
