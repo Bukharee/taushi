@@ -228,6 +228,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float *value, const ta_UiNumberInputConfig *config,
   char *buffer, int capacity, ta_Id id);
+/* Segmented choice control. The selected segment keeps the radio role and the
+** whole control sits inside one accessibility group node. */
 int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const char *const *labels, int count, int *selected,
   ta_Id id);
@@ -276,6 +278,8 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *checked);
 int ta_ui_tabs_width(ta_Context *ctx, const ta_Ui *ui,
   const char *const *labels, int count);
+/* Rows are children of one tab-group accessibility node and keep the tab
+** role and selected state. */
 int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *active);
 int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -290,7 +294,8 @@ int ta_ui_select_labeled(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 ** commits and writes its value to `chosen`; returns zero when cancelled or
 ** still open. A row with a `submenu` opens child rows beside it instead of
 ** committing; Right or hover opens, Left or Escape unwinds one level. The
-** whole chain is one core root, so panels cannot clip it. */
+** whole chain is one core root, so panels cannot clip it. The opener is a
+** popup button and visible rows are option children of one list node. */
 int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const ta_UiMenuItem *items, int count, int *chosen,
   ta_Id id);
@@ -301,6 +306,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 ** stable while the same target is hovered. */
 void ta_ui_tooltip(ta_Context *ctx, const ta_Ui *ui, ta_Rect target,
   const char *text, ta_Id id, double delay);
+/* Publishes a heading node that keeps the disclosure state and press action. */
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *title, int *open, ta_Id id);
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
