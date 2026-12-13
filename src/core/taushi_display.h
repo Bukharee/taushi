@@ -118,7 +118,11 @@ typedef struct {
 
 enum {
   TA_FRAME_ALLOW_SKIP  = 1u << 0,
-  TA_FRAME_FORCE_PAINT = 1u << 1
+  TA_FRAME_FORCE_PAINT = 1u << 1,
+  /* The core detected a malformed frame (a budget overflow, an unbalanced
+  ** scope, or a composition crossing roots). Backends must reject it instead
+  ** of painting a partial image. */
+  TA_FRAME_INVALID     = 1u << 2
 };
 
 typedef struct {

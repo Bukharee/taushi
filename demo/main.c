@@ -228,6 +228,10 @@ int main(int argc, char **argv) {
     }
     frame.flags = TA_FRAME_ALLOW_SKIP;
     painted = backend->vt->submit(backend, &frame, &stats);
+    if (painted < 0) {
+      fprintf(stderr, "paint submit failed with status %d\n", painted);
+      break;
+    }
 
     if (painted || needs_repaint || show_heatmap) {
       if (show_heatmap) { build_heatmap(); }

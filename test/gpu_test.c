@@ -164,6 +164,12 @@ int main(void) {
       TA_PAINT_STATUS_PAINTED);
     assert(validation.reason == TA_PAINT_VALID);
 
+    frame.flags = TA_FRAME_INVALID;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_FRAME);
+    frame.flags = 0;
+
     /* an unclosed clip is caught at the end of the stream */
     valid_commands[1].type = TA_GPU_CLIP_PUSH;
     valid_commands[4].type = TA_GPU_RECT;

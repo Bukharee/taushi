@@ -429,6 +429,10 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
       !frame || !frame->commands) {
     return 0;
   }
+  if (frame->flags & TA_FRAME_INVALID) {
+    cache->skipped = 0;
+    return 0;
+  }
   tile_count = cache->cols * cache->rows;
 
   cache->skipped = 0;
@@ -816,6 +820,10 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   if (!stats) { stats = &local_stats; }
   memset(stats, 0, sizeof(*stats));
   if (!bins) { return cache_update_full(cache, frame); }
+  if (frame->flags & TA_FRAME_INVALID) {
+    cache->skipped = 0;
+    return 0;
+  }
   tile_count = cache->cols * cache->rows;
   stats->commands_total = frame->command_count;
   stats->coarse_cells = (uint32_t) (bins->coarse_cols *

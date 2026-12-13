@@ -1201,6 +1201,7 @@ void ta_get_frame(ta_Context *context, ta_Frame *frame) {
   frame->textures = context->textures;
   frame->texture_count = (uint32_t) context->texture_count;
   frame->frame_id = (uint64_t) context->frame;
+  if (context->failed) { frame->flags |= TA_FRAME_INVALID; }
 }
 
 
