@@ -86,6 +86,10 @@ static void test_bins_and_order(void) {
   assert(stats.commands_total == 2);
   assert(stats.coarse_cells > 0);
 
+  frame.flags = TA_FRAME_FORCE_PAINT;
+  assert(update_both() == (uint32_t) tile_count);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+
   /* A command whose clip changes but whose visible pixels do not must not
   ** dirty the tile. */
   reset_frame();

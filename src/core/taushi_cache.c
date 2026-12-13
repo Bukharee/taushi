@@ -448,6 +448,9 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
 
   /* start with an empty command list for every tile */
   for (index = 0; index < tile_count; index++) {
+    if (frame->flags & TA_FRAME_FORCE_PAINT) {
+      cache->tiles[index].forced = 1;
+    }
     cache->tiles[index].hash = CACHE_HASH_INITIAL;
     cache->tiles[index].reason = cache->tiles[index].forced
       ? TA_CACHE_DIRTY_FORCED : TA_CACHE_DIRTY_NONE;
@@ -837,6 +840,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
 
   for (tile_index = 0; tile_index < tile_count; tile_index++) {
     ta_CacheTile *tile = &cache->tiles[tile_index];
+    if (frame->flags & TA_FRAME_FORCE_PAINT) { tile->forced = 1; }
     tile->hash = CACHE_HASH_INITIAL;
     tile->reason = tile->forced ? TA_CACHE_DIRTY_FORCED
       : TA_CACHE_DIRTY_NONE;
