@@ -27,10 +27,12 @@ host described below expands that foundation.
 host creates one bridge for its Metal view, updates it after `ta_end` each
 frame, and returns `ta_macos_accessibility_focused_element()` from the view's
 `accessibilityFocusedUIElement`. The bridge keeps a fixed element pool and maps
-taushi roles to AppKit roles; press and set-value actions go back through the
-core action queue. The current scope is a flat tree over the controls in
-`doc/accessibility.md`; groups, tables and full text-editing accessibility are
-still future work.
+taushi roles to AppKit roles, including group, row, list, table, tab-group and
+heading containers. Following the core parent links, container elements publish
+their direct children in order, while text fields expose caret and selection
+ranges. Press, set-value and increment/decrement actions go back through the
+core action queue. Tables with cells/columns, outlines and accessibility-driven
+text editing are still future work; see `doc/accessibility.md`.
 
 ## Layer boundary
 

@@ -1,9 +1,10 @@
 # Accessibility
 
-Status: first vertical slice. The core publishes a per-frame accessibility
-description, and the macOS host maps it to `NSAccessibilityElement` objects.
-This is real platform exposure, not a placeholder, but the tree is still flat
-and the control coverage is deliberately narrow.
+Status: tree slice implemented. The core publishes a per-frame accessibility
+tree and the macOS host maps it to `NSAccessibilityElement` objects. Nodes carry
+a fixed-pool parent index, container roles, text selection and bounded
+increment/decrement actions. The tree is real hierarchy, not a flat run, but the
+component coverage is still deliberately narrow.
 
 ## Portable model
 
@@ -14,51 +15,79 @@ fixed UTF-8 buffers, truncated at a code-point boundary.
 
 A node carries:
 
-- stable `ta_Id` identity and role,
+- stable `ta_Id` identity, role and registry-index parent (`-1` for a root),
 - bounds in taushi layout coordinates,
 - label and value strings,
 - focused, disabled, checked, selected and expanded facts,
-- an optional numeric value/range for sliders.
+- an optional numeric value/range for sliders and numeric fields,
+- optional caret and selection offsets for text fields.
 
-Re-registering the same id in the same frame updates that node in place.
-Overflow does not fail rendering or abort; it sets
-`ta_accessibility_is_truncated(context)`.
+Parent links are indices into the fixed node pool, not pointers. Indices are
+stable within a frame: registration only appends, and re-registering an id
+updates its slot in place. A node is always attached to the innermost open
+container scope or to the root, so no node can become unreachable through a
+dangling parent.
 
-Public entry points live in `taushi.h`:
+Re-registering the same id in the same frame updates that node in place,
+including its parent. Registration order is the child order hosts publish.
+
+Overflow does not fail rendering or abort. A full node pool returns `NULL` and
+sets `ta_accessibility_is_truncated(context)`. A container whose registration
+failed still pushes a balanced scope, so its children attach to the previous
+parent instead of vanishing. Container scopes deeper than
+`TA_ACCESSIBILITY_GROUP_DEPTH` (16) also set the truncated flag; their children
+stay under the deepest tracked parent.
+
+### Containers and roles
+
+`ta_accessibility_open_group` registers a container and makes it the parent of
+subsequent registrations until the matching close:
 
 ```c
-ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
-  int role, ta_Rect bounds, const char *label, const char *value);
-int ta_accessibility_node_count(const ta_Context *context);
-const ta_AccessibilityNode* ta_accessibility_node_at(const ta_Context *context,
-  int index);
-const ta_AccessibilityNode* ta_accessibility_find_node(const ta_Context *context,
-  ta_Id id);
-int ta_accessibility_is_truncated(const ta_Context *context);
+ta_accessibility_open_group(ctx, node_id, TA_ACCESSIBILITY_ROLE_GROUP,
+  bounds, label);
+ta_accessibility_register(ctx, child_id, TA_ACCESSIBILITY_ROLE_BUTTON,
+  child_bounds, "Apply", NULL);
+ta_accessibility_close_group(ctx);
 ```
 
-### Roles and current coverage
+Closing an unopened group is ignored. An unclosed scope is reported through
+`ta_accessibility_is_truncated` in `ta_end` and reset in the next `ta_begin`;
+it never corrupts the following frame.
 
 | Role | Controls |
 |---|---|
 | `TA_ACCESSIBILITY_ROLE_BUTTON` | core `ta_button_ex`, `ta_ui_button`, icon buttons |
 | `TA_ACCESSIBILITY_ROLE_CHECKBOX` | core `ta_checkbox`, `ta_ui_checkbox` |
-| `TA_ACCESSIBILITY_ROLE_RADIO_BUTTON` | `ta_ui_radio` |
+| `TA_ACCESSIBILITY_ROLE_RADIO_BUTTON` | `ta_ui_radio`, `ta_ui_toggle_group`, radio-group rows |
 | `TA_ACCESSIBILITY_ROLE_TEXT_FIELD` | core textbox/number, `ta_ui_text_input`, `ta_ui_number_input` |
-| `TA_ACCESSIBILITY_ROLE_SLIDER` | core `ta_slider_ex`, `ta_ui_slider` |
-| `TA_ACCESSIBILITY_ROLE_TAB` | `ta_ui_tabs` |
-| `TA_ACCESSIBILITY_ROLE_DISCLOSURE` | core header, `ta_ui_section_header` |
-| `TA_ACCESSIBILITY_ROLE_POPUP_BUTTON` | `ta_ui_select` collapsed control |
-| `TA_ACCESSIBILITY_ROLE_OPTION` | `ta_ui_select` options while the popup is open |
+| `TA_ACCESSIBILITY_ROLE_SLIDER` | core `ta_slider_ex`, `ta_ui_slider`, `ta_ui_slider_ex` |
+| `TA_ACCESSIBILITY_ROLE_TAB` | `ta_ui_tabs` rows |
+| `TA_ACCESSIBILITY_ROLE_DISCLOSURE` | core `ta_header_ex` |
+| `TA_ACCESSIBILITY_ROLE_POPUP_BUTTON` | `ta_ui_select` collapsed control, `ta_ui_menu` opener |
+| `TA_ACCESSIBILITY_ROLE_OPTION` | `ta_ui_select` options, visible `ta_ui_menu` rows |
+| `TA_ACCESSIBILITY_ROLE_GROUP` | `ta_ui_toggle_group`, `ta_ui_radio_group` |
+| `TA_ACCESSIBILITY_ROLE_TAB_GROUP` | `ta_ui_tabs` strip |
+| `TA_ACCESSIBILITY_ROLE_LIST` | `ta_ui_select` open option list, `ta_ui_menu` open rows |
+| `TA_ACCESSIBILITY_ROLE_HEADING` | `ta_ui_section_header` |
+| `TA_ACCESSIBILITY_ROLE_ROW` | available to callers; no built-in component emits it yet |
+| `TA_ACCESSIBILITY_ROLE_TABLE` | available to callers; no table component yet |
 
 Labels come from the control's visible text. Values come from the control's
 current state: text buffer, formatted slider value, selected option label, and
-so on. Static labels, panel/window titles, timeline clips and badges are not
-nodes yet.
+so on. A labeled select also uses its visible prefix as the label. Static
+labels, panel/window titles, timeline clips and badges are not nodes yet.
+
+Text fields publish `has_text_selection`, `text_caret`,
+`text_selection_start` and `text_selection_end` as UTF-8 byte offsets into
+`value`, matching every other text offset in taushi. A collapsed selection has
+`start == end == caret`. Only the focused field publishes a range; the core
+fills the fields from the same text-box state that draws the caret, so a
+component's second registration cannot lose them.
 
 ### Actions
 
-Hosts can queue one press or set-value action per node:
+Hosts can queue press, set-value and increment/decrement actions:
 
 ```c
 void ta_accessibility_request_press(ta_Context *context, ta_Id id);
@@ -67,19 +96,28 @@ void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
   const char *value);
 int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
   char *value, int capacity);
+void ta_accessibility_request_increment(ta_Context *context, ta_Id id);
+int ta_accessibility_consume_increment(ta_Context *context, ta_Id id);
+void ta_accessibility_request_decrement(ta_Context *context, ta_Id id);
+int ta_accessibility_consume_decrement(ta_Context *context, ta_Id id);
 ```
 
-The request queue is fixed at `TA_ACCESSIBILITY_ACTION_CAPACITY` (8). Widgets
-consume matching actions on the next frame:
+The request queue is fixed at `TA_ACCESSIBILITY_ACTION_CAPACITY` (8).
+Increment and decrement requests coalesce per node; consume returns the number
+of pending steps so a widget can apply them in one frame. Widgets consume
+matching actions on the next frame:
 
 - button: activate (`TA_RES_ACTIVE` / `TA_RES_SUBMIT`),
 - checkbox/radio/tab: toggle or select,
 - text field/number field: replace the buffer and focus the field,
-- slider: parse, clamp and apply the value,
+- slider: parse, clamp and apply the value; increment/decrement step by the
+  configured step, or range / 100 when continuous,
+- number field: increment/decrement step by the configured step or 1,
 - section header: expand/collapse,
-- select: choose the matching option; the popup's option nodes press to select.
+- select: choose the matching option; the popup's option nodes press to select,
+- menu: the opener toggles the popup, rows open a submenu or commit an item.
 
-Unconsumed actions are discarded in `ta_end`, so a stale press cannot fire on a
+Unconsumed actions are discarded in `ta_end`, so a stale action cannot fire on a
 later frame after the control moved or disappeared.
 
 ## macOS bridge
@@ -96,10 +134,12 @@ ta_macos_accessibility_update(bridge);
 
 At creation the bridge allocates one `NSAccessibilityElement` per registry slot
 and marks the view as an accessibility group. Updates reuse those elements by
-node id, set roles/labels/values/frames/enabled/focused/selected/expanded state,
-and rebuild the children array only when the node membership changes. The view
-returns `ta_macos_accessibility_focused_element()` from
-`accessibilityFocusedUIElement`.
+node id. The view's children are the root nodes in registration order; each
+container element gets its direct children in registration order and an
+`accessibilityParent` that mirrors the portable parent link. Element and
+children-array identity survives steady frames: the hierarchy is rebuilt only
+when a node id or parent link changes. Elements whose nodes disappear are
+detached from the old parent and children array.
 
 Role mapping uses native AppKit roles:
 
@@ -111,57 +151,85 @@ Role mapping uses native AppKit roles:
 - tab -> `NSAccessibilityRadioButtonRole` with
   `NSAccessibilityTabButtonSubrole`
 - disclosure -> `NSAccessibilityDisclosureTriangleRole`
-- select -> `NSAccessibilityPopUpButtonRole`
+- select/menu opener -> `NSAccessibilityPopUpButtonRole`
 - option -> `NSAccessibilityMenuItemRole`
+- group -> `NSAccessibilityGroupRole`
+- row -> `NSAccessibilityRowRole`
+- list -> `NSAccessibilityListRole`
+- table -> `NSAccessibilityTableRole`
+- tab group -> `NSAccessibilityTabGroupRole`
+- heading -> `NSAccessibilityHeadingRole` on macOS 26 and later;
+  `NSAccessibilityStaticTextRole` on older systems
 
-`accessibilityPerformPress` queues a core press. `setAccessibilityValue:`
-queues a core set-value action for text fields, sliders, tabs, checkboxes and
-selects. Setting accessibility focus on an element also sets taushi focus.
-The bridge posts focus-change and value-change notifications.
+`accessibilityPerformPress` queues a core press.
+`accessibilityPerformIncrement`/`accessibilityPerformDecrement` queue step
+actions for sliders and numeric text fields; other roles report the selectors as
+disallowed. `setAccessibilityValue:` queues a core set-value action for text
+fields, sliders, tabs, checkboxes and selects. Setting accessibility focus on an
+element also sets taushi focus. The bridge posts focus-change,
+value-change and selected-text-change notifications.
+
+Text fields publish `accessibilitySelectedText` and
+`accessibilitySelectedTextRange` when the core node has a selection. AppKit
+ranges count UTF-16 code units, so the bridge converts from the core's UTF-8
+byte offsets, including surrogate pairs. Setting a range or selected text from
+AppKit focuses the field but does not mutate the selection; that needs an
+ordered selection action the core does not have yet.
 
 Frames are converted from flipped view coordinates to screen coordinates each
 update. If the view has no window yet, frames are zero until the next update.
 
 ## Memory and lifetime
 
-- Registry storage is inside `ta_Context`, allocated with the context from the
-  caller's arena. The frame path performs no general-purpose allocation.
+- Registry storage, the parent stack and action queue are inside `ta_Context`,
+  allocated with the context from the caller's arena. The frame path performs
+  no general-purpose allocation.
 - The macOS element pool is created once at boot. AppKit objects are behind the
   platform boundary.
-- The bridge creates `NSString`/`NSNumber` objects only when a label or value
-  changes, and allocates the accessibility children array only when membership
-  changes. It does not allocate on every update.
+- Parent links are fixed-width indices. Opening and closing a container updates
+  an index and a bounded stack; it never allocates.
+- The bridge creates `NSString`/`NSNumber` objects only when a label, value or
+  selection changes, and rebuilds children arrays only when membership or
+  hierarchy changes. It does not allocate on every update.
 - Bridges and elements must be used on the main thread and outlive the view.
   Destroy the bridge before releasing the view.
 
 ## Known limitations
 
-- The tree is flat. There are no groups, tab groups, rows, tables, outlines,
-  panels or window-level relationships.
-- Icon-only buttons and text fields without a placeholder have no label. A
-  host can re-register the same id with a label after the widget draws, but the
-  portable widget API has no dedicated label parameter yet.
-- Text fields expose their string but not selection ranges, caret position,
-  help text, validation state or units.
-- Sliders do not implement increment/decrement actions; only value replacement.
-- Checkboxes and tabs expose checked/selected state through accessibility
-  value and selected state; richer native attributes are not tailored per
-  control yet.
+- `ROW` and `TABLE` are published and mapped, but there is no table, outline or
+  tree-table component with cell/column relationships yet. Menu submenus are
+  flattened into one ordered list per menu rather than nested lists.
+- Icon-only buttons and text fields without a placeholder still have no label.
+  A host can re-register the same id with a label after the widget draws, but
+  the portable widget API has no dedicated label parameter yet.
+- Text fields expose their string, caret and selection, but not help text,
+  validation state or units. Accessibility-driven selection replacement and
+  text editing are not wired; only value replacement and focus are.
+- Checkboxes and tabs expose checked/selected state through generic
+  accessibility value and selected state; richer native attributes are not
+  tailored per control yet.
 - Popup modality is visual and pointer-enforced; accessibility actions on
-  controls behind an open select popup are not blocked yet.
+  controls behind an open select or menu popup are not blocked yet.
 - Clipped or scrolled-out controls still register if the widget ran. There is
   no visibility culling specific to accessibility.
-- No live-region announcements, custom rotors, tables, timeline semantics,
-  spellcheck or text-editing accessibility.
-- `test/macos_accessibility_test.m` checks the bridge headlessly (children,
-  roles, states, focus, actions). It has not been validated with VoiceOver
-  automation on a running desktop session.
+- There is no toolbar component; the demo's hand-drawn toolbar is not grouped.
+  Section headers are headings, but their following content is not
+  automatically wrapped in a group by the component API.
+- No live-region announcements, custom rotors, timeline semantics, spellcheck
+  or text-editing accessibility.
+- `test/macos_accessibility_test.m` checks the bridge headlessly (hierarchy,
+  roles, states, selection, focus, actions and element reuse). It has not been
+  validated with VoiceOver automation on a running desktop session.
 
 ## Tests
 
-- `test/accessibility_test.c`: registry fill, duplicate ids, focus/disabled/
-  checked/selected flags, capacity overflow, action lifecycle, core and themed
-  widget registration, press/set-value dispatch.
-- `test/macos_accessibility_test.m`: element count/order, roles, labels,
-  enabled/focused states, press and set-value actions, and removal from the
-  children array.
+- `test/accessibility_test.c`: registry fill, duplicate ids, parent links,
+  nested groups, group-depth and node-capacity exhaustion without corruption,
+  ordered children, focus/disabled/checked/selected flags, caret/selection
+  values, capacity overflow, action lifecycle, increment/decrement coalescing,
+  core and themed widget registration, press/set-value dispatch, and component
+  groups (toggle, radio, tab strip, select list, menu list).
+- `test/macos_accessibility_test.m`: element count/order, nested children and
+  parent links, native container roles, labels, enabled/focused states, text
+  selection conversion, element and children-array reuse, press and
+  increment/decrement actions, set-value actions, and removal from the tree.

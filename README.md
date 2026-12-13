@@ -154,11 +154,13 @@ the component kit for its inspector gallery and control surfaces.
   rings and shadows are tokens; setting them to zero removes them. A headless
   test covers widget state, focus order, keyboard control, popup selection,
   menu commit/cancel and tooltip show/hide.
-- Accessibility first slice: widgets register a fixed-capacity node per frame
-  with role, bounds, label, value and focus/disabled/checked/selected state;
-  press and set-value actions come back through a bounded queue. The macOS host
-  publishes those nodes as `NSAccessibilityElement`s with native roles, screen
-  frames, focus notifications and actions. The tree is flat; see
+- Accessibility tree: widgets register a fixed-capacity node per frame with
+  role, bounds, label, value, parent index and focus/disabled/checked/selected
+  state; container helpers group radio sets, tab strips, selects and menus.
+  Text fields publish caret and selection, and press, set-value and
+  increment/decrement actions come back through a bounded queue. The macOS host
+  publishes nested `NSAccessibilityElement`s with native container roles,
+  screen frames, focus/value notifications and actions. See
   `doc/accessibility.md` for coverage and remaining gaps.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
@@ -232,8 +234,9 @@ the component kit for its inspector gallery and control surfaces.
 2. **Composition features.** Shape groups, alpha barriers, front-to-back
    early-out and richer resource revisions.
 3. **Production AppKit host.** IME through `NSTextInputClient`, richer text
-   shaping/fallback, a deeper accessibility tree, full keyboard handling,
-   display-link pacing, resizing/Retina and native panels.
+   shaping/fallback, table/outline accessibility and validated VoiceOver
+   support, full keyboard handling, display-link pacing, resizing/Retina and
+   native panels.
 4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
    effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
 5. **Windows backend.** D3D12 painter behind the same backend ABI.

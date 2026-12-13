@@ -385,7 +385,8 @@ Behavior shared by both:
   Without a host clock it snaps.
 - Focus ring outside. Both register the slider role with a label, display
   value, numeric value, minimum and maximum; an accessibility set-value
-  request is clamped to the slider range. Neither slider implements a disabled
+  request is clamped to the slider range, and increment/decrement requests step
+  by the configured step or range / 100. Neither slider implements a disabled
   state yet.
 
 ## Color input
@@ -571,7 +572,7 @@ Still a gap for menus:
 | Cursor-driven controls: button and labeled input from a stack row | implemented |
 | Clipping: balanced painter push/pop for partial text/icons and focus rings | implemented |
 | Menu-bar traversal across sibling menus | gap |
-| Accessibility tree | first slice implemented: fixed core registry + macOS elements; flat tree and gaps in `doc/accessibility.md` |
+| Accessibility tree | implemented: fixed core tree with parent links, container roles, text selection and increment/decrement; remaining gaps in `doc/accessibility.md` |
 | Native text-field context menu | implemented |
 
 
@@ -607,8 +608,10 @@ public input API. At minimum:
   or input,
 - every keyboard shortcut has a mouse equivalent (and vice versa) where the
   platform defines one,
-- accessibility nodes expose role, label, value, bounds, focus and
-  checked/selected state, and capacity overflow stays observable,
+- accessibility nodes expose role, label, value, bounds, focus, parent links
+  and checked/selected state, container scopes stay balanced, text selection
+  offsets survive registration, increment/decrement actions step values, and
+  capacity overflow stays observable,
 - a normal frame performs zero general-purpose allocations,
 - the UTF-8 buffer stays valid after every operation,
 - the spellcheck service runs only when focused text changes,
