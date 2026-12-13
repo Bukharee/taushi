@@ -379,6 +379,7 @@ static int utf8_offset_for_utf16(NSString *string, NSUInteger location) {
   if (metal) {
     ta_metal_resize(metal, view_width, view_height);
     needs_present = 1;
+    start_animation_timer();
     if (ctx && view_scale(g_view) != text_scale) {
       if (!create_text_ui()) {
         fprintf(stderr, "text atlas rebuild failed\n");
@@ -821,6 +822,7 @@ static ta_EditCommand edit_command_for_modified_key(int key,
 - (void)windowDidChangeOcclusionState:(NSNotification*)notification {
   (void) notification;
   needs_present = 1;
+  start_animation_timer();
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
