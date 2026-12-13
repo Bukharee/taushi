@@ -32,6 +32,9 @@ instead.
 
 Re-registering the same id in the same frame updates that node in place,
 including its parent. Registration order is the child order hosts publish.
+`ta_accessibility_node_index` resolves an id to its registry index, while
+`ta_accessibility_node_at` and `ta_accessibility_find_node` expose read-only
+nodes after the frame is built.
 
 Overflow does not fail rendering or abort. A full node pool returns `NULL` and
 sets `ta_accessibility_is_truncated(context)`. A container whose registration
