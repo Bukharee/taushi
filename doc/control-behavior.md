@@ -460,16 +460,27 @@ Still a gap for select:
 - mouse-wheel scrolling inside an open list.
 
 `ta_ui_menu` is implemented as a labelled menu button with a fixed row list.
-Each row carries a caller-owned option value:
+Each row carries a caller-owned option value and an optional caller-owned child
+list:
 
 - Click, Enter or Space opens the popup. It is a core root, so panels cannot
   clip it.
-- While open, Up/Down move the active row (wrapping), Home/End jump to the
-  first/last row, Enter commits the active row, and Escape or a click outside
-  closes without committing.
+- While open, Up/Down move the active row at the deepest level (wrapping),
+  Home/End jump to the first/last row, Enter commits the active row, and Escape
+  or a click outside closes without committing.
+- A row with a `submenu` opens its child rows beside the parent panel instead of
+  committing. Right or hovering the row opens it; Left or Escape unwinds one
+  level and returns focus to the row that owns the closed submenu. Enter on the
+  parent row also opens it. The child panels share one popup root, so the
+  outside-click rule and z-order treat the whole chain as one menu.
+- Each open level is windowed and clamped independently: the root flips above
+  the opener near the bottom edge, and each submenu is placed beside its parent
+  row and shifted inside the viewport. Nesting stops at `TA_MENU_DEPTH` levels
+  so the open path stays fixed-size.
 - Printable input moves the active row to the first row with a matching
-  case-insensitive prefix, sharing the select type-ahead buffer and idle
-  timeout. A prefix that matches nothing leaves the active row alone.
+  case-insensitive prefix at the deepest level, sharing the select type-ahead
+  buffer and idle timeout. A prefix that matches nothing leaves the active row
+  alone.
 - The popup clamps to the screen viewport like a select, and a row list taller
   than the viewport windows around the active row.
 - The active row is distinct from pointer hover. Moving the pointer over a row
@@ -481,9 +492,10 @@ Each row carries a caller-owned option value:
 
 Still a gap for menus:
 
-- nested submenus and a menu-bar traversal model,
+- a menu-bar model with open-on-press across sibling menus,
 - a separate checked/radio menu-row state,
-- separators and section headings inside menus.
+- separators and section headings inside menus,
+- mouse-wheel scrolling inside an open list.
 
 ## Tooltip
 
@@ -546,6 +558,7 @@ Still a gap for menus:
 | Select/dropdown with modal popup, active option and type-ahead | implemented |
 | Menu: modal popup, arrows/Home/End, Enter commit, Escape/outside cancel | implemented |
 | Menu: type-ahead, screen-edge clamping and scroll-to-active | implemented |
+| Menu: caller-owned nested submenus, Right/Left and Escape unwind | implemented |
 | Popup screen-edge clamping and scroll-to-active for long lists | implemented via `ta_set_screen_bounds` |
 | Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip` |
 | Color input: label, uppercase hex, swatch and modal palette | implemented |
@@ -553,7 +566,7 @@ Still a gap for menus:
 | Color input: palette keyboard traversal and Escape close | gap |
 | Color input: disabled state | gap |
 | Clipping: balanced painter push/pop for partial text/icons and focus rings | implemented |
-| Nested submenus and menu-bar traversal | gap |
+| Menu-bar traversal across sibling menus | gap |
 | Accessibility tree | first slice implemented: fixed core registry + macOS elements; flat tree and gaps in `doc/accessibility.md` |
 | Native text-field context menu | implemented |
 

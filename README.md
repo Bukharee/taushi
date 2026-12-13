@@ -117,7 +117,9 @@ the component kit for its inspector gallery and control surfaces.
   from the committed value: Up/Down wrap, Home/End jump, printable input types
   ahead, Enter commits and Escape cancels. Menus track an active row, support
   Up/Down/Home/End and case-insensitive type-ahead, commit with Enter, cancel
-  with Escape or an outside click, and return focus to the opener. Both clamp
+  with Escape or an outside click, and return focus to the opener. Menu rows
+  may carry caller-owned child lists: Right or hover opens a submenu, Left or
+  Escape unwinds one level, and the whole chain is one popup root. Both clamp
   to the viewport set by `ta_set_screen_bounds`: they flip above the anchor near
   the bottom edge, shift inside the right edge, and a list taller than the
   viewport windows around the active row instead of running off screen.
