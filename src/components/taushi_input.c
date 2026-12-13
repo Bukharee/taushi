@@ -854,12 +854,12 @@ static ta_Color color_input_parse(const char *hex, ta_Color fallback) {
     (int) (value & 0xff), 255);
 }
 
-static ta_Rect color_input_popup_rect(const ta_UiTheme *theme, ta_Rect anchor) {
+static ta_Rect color_input_popup_rect(ta_Context *ctx, const ta_UiTheme *theme,
+  ta_Rect anchor) {
   int width = theme->pad_x * 2 + 4 * (theme->control_sm + theme->pad_y);
   int height = theme->pad_y * 2 + 2 * (theme->control_sm / 2 + theme->pad_y);
   ta_Rect popup = ta_rect(anchor.x, anchor.y + anchor.h + 4, width, height);
-  if (popup.y + popup.h > 10000) { popup.y = anchor.y - popup.h - 4; }
-  return popup;
+  return ta_clamp_popup_rect(ctx, popup, anchor);
 }
 
 static void color_input_close(ta_Context *ctx, ta_Id id) {
@@ -929,7 +929,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
       ctx->mouse_pressed_id == id && ctx->ui_popup_owner != id) {
-    ta_Rect popup_rect = color_input_popup_rect(t, rect);
+    ta_Rect popup_rect = color_input_popup_rect(ctx, t, rect);
     ta_push_id(ctx, &id, (int) sizeof(id));
     ta_open_popup_at(ctx, "!color", popup_rect);
     ta_pop_id(ctx);
@@ -940,7 +940,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     focused = 1;
   }
   if (ctx->ui_popup_owner == id) {
-    ta_Rect popup_rect = color_input_popup_rect(t, rect);
+    ta_Rect popup_rect = color_input_popup_rect(ctx, t, rect);
     int open;
     ctx->ui_popup_frame = ctx->frame;
     ta_push_id(ctx, &id, (int) sizeof(id));

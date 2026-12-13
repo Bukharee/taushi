@@ -677,6 +677,17 @@ static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->focus == 501);
 }
 
+static ta_Rect color_popup_container_rect(ta_Context *ctx, ta_Id id) {
+  ta_Rect result = ta_rect(0, 0, 0, 0);
+  ta_push_id(ctx, &id, (int) sizeof(id));
+  {
+    ta_Container *popup = ta_get_container(ctx, "!color");
+    if (popup) { result = popup->rect; }
+  }
+  ta_pop_id(ctx);
+  return result;
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -712,6 +723,52 @@ static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   assert(changed == 1);
   assert(strcmp(hex, "#000000") == 0);
   assert(ctx->ui_popup_owner == 0);
+
+  /* The palette popup clamps to the viewport like the other popups. */
+  {
+    const ta_UiTheme *theme = ui->theme;
+    ta_Rect low = ta_rect(100, 560, 200, 28);
+    ta_Rect popup;
+    int x, y;
+    ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+    ta_input_mousemove(ctx, 200, 574);
+    begin(ctx);
+    ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    ta_input_mousedown(ctx, 200, 574, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    ta_input_mouseup(ctx, 200, 574, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    assert(ctx->ui_popup_owner == 503);
+
+    popup = color_popup_container_rect(ctx, 503);
+    assert(popup.y + popup.h <= 600);
+    assert(popup.y + popup.h <= low.y);
+    assert(popup.x + popup.w <= 800);
+
+    /* A swatch responds at its clamped position and closes the popup. */
+    x = popup.x + theme->pad_x + theme->control_sm / 2;
+    y = popup.y + theme->pad_y + theme->control_sm / 4;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    changed = ta_ui_color_input(ctx, ui, low, "Color", hex, sizeof(hex), 503);
+    end(ctx);
+    assert(changed == 1);
+    assert(ctx->ui_popup_owner == 0);
+    ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+  }
 }
 
 static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
