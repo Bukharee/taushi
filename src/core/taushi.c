@@ -3413,6 +3413,10 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   int reveal_caret = 0;
   int focus_gained;
   int mouse_over_text;
+  int composition_length;
+  int composition_width = 0;
+  int composition_caret = 0;
+  int line_caret_x = 0;
   ta_Font font;
   ta_Color text_color;
   ta_Color caret_color;
@@ -3693,6 +3697,18 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   }
   text_editor_clamp_scroll(state, content_height, inner_height);
   scroll_y = (int) state->scroll_y;
+  composition_length = (int) strlen(context->composition_text);
+  if (!focused || !interactive) { composition_length = 0; }
+  if (composition_length > 0 && state->line_count > 0) {
+    uint32_t composition_offset = textbox_boundary(context->composition_text,
+      (uint32_t) composition_length, context->composition_cursor);
+    composition_width = context->text_width(font, context->composition_text,
+      composition_length);
+    composition_caret = context->text_width(font, context->composition_text,
+      (int) composition_offset);
+    line_caret_x = text_editor_offset_x(context, buffer,
+      &state->lines[caret_line], state->cursor);
+  }
 
   if (focused) {
     ta_draw_control_frame(context, id, rect, TA_COLOR_BASEFOCUS, options);
@@ -3715,18 +3731,45 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       if (y + line_height <= inner_y || y >= inner_y + inner_height) {
         continue;
       }
-      if (line->end > line->start) {
+      if (composition_length > 0 && index == caret_line) {
+        uint32_t split = state->cursor;
+        int split_x;
+        if (split < line->start) { split = line->start; }
+        if (split > line->end) { split = line->end; }
+        split_x = text_editor_offset_x(context, buffer, line, split);
+        if (split > line->start) {
+          ta_draw_text(context, font, buffer + line->start,
+            (int) (split - line->start), ta_vec2(inner_x, y), text_color);
+        }
+        ta_draw_text(context, font, context->composition_text,
+          composition_length, ta_vec2(inner_x + split_x, y), text_color);
+        if (line->end > split) {
+          ta_draw_text(context, font, buffer + split,
+            (int) (line->end - split),
+            ta_vec2(inner_x + split_x + composition_width, y), text_color);
+        }
+      } else if (line->end > line->start) {
         ta_draw_text(context, font, buffer + line->start,
           (int) (line->end - line->start), ta_vec2(inner_x, y), text_color);
       }
     }
   }
+  caret_color = context->style->colors[TA_COLOR_CARET];
+  if (composition_length > 0) {
+    int y = inner_y + caret_line * line_height - scroll_y;
+    if (composition_width > 0) {
+      ta_draw_rect(context, ta_rect(inner_x + line_caret_x,
+        y + line_height - 1, composition_width, 1), caret_color);
+    }
+  }
   if (focused && interactive) {
-    const ta_TextEditorLine *caret = &state->lines[caret_line];
-    int caret_x = inner_x + text_editor_offset_x(context, buffer, caret,
-      state->cursor);
+    int caret_x = inner_x + line_caret_x + composition_caret;
     int caret_y = inner_y + caret_line * line_height - scroll_y;
     int caret_height = line_height;
+    if (composition_length == 0) {
+      caret_x = inner_x + text_editor_offset_x(context, buffer,
+        &state->lines[caret_line], state->cursor);
+    }
     if (caret_x < inner_x) { caret_x = inner_x; }
     if (caret_x > inner_x + inner_width - 1) {
       caret_x = inner_x + inner_width - 1;
@@ -3736,7 +3779,6 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     }
     if (caret_y < inner_y) { caret_y = inner_y; }
     if (caret_height < 1) { caret_height = 1; }
-    caret_color = context->style->colors[TA_COLOR_CARET];
     ta_draw_rect(context, ta_rect(caret_x, caret_y, 1, caret_height),
       caret_color);
     context->textbox_caret_rect = ta_rect(caret_x, caret_y, 1, caret_height);

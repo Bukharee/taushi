@@ -523,6 +523,28 @@ int main(void) {
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
   assert(strcmp(buffer, "b") == 0);
 
+  /* IME marked text draws at the caret, stays out of the buffer until commit,
+  ** and moves the caret rect used by the native candidate window. */
+  reset_editor(buffer, sizeof(buffer), "");
+  input_frame(buffer, sizeof(buffer), "ab", 0, 0);
+  ta_input_composition(ctx, "\xe3\x81\xab", 3);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(strcmp(buffer, "ab") == 0);
+  assert(strcmp(ctx->composition_text, "\xe3\x81\xab") == 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.x == 39);
+  assert(caret.y == 45);
+  ta_input_composition(ctx, "abc", 100);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.x <= 125);
+  ta_input_text(ctx, "\xe6\x97\xa5");
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(strcmp(buffer, "ab\xe6\x97\xa5") == 0);
+  assert(ctx->composition_text[0] == '\0');
+  assert(editor.cursor == 5);
+  assert(ta_utf8_validate(buffer, strlen(buffer)));
+
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");
   {
