@@ -77,17 +77,21 @@ typedef struct {
   ta_Id id;
   uint32_t cursor;
   uint32_t anchor;
+  uint32_t last_cursor;     /* previous frame, for external caret reveal */
   int goal_column;          /* remembered caret x for Up/Down */
   float scroll_y;
   uint8_t dragging;
   uint8_t has_goal_column;
   uint8_t was_focused;
+  uint8_t prefer_next_line; /* caret affinity at a soft-wrap boundary */
   int line_count;
   int line_truncated;
   ta_TextEditorLine lines[TA_TEXT_EDITOR_LINE_CAPACITY];
   ta_TextBoxHistory history;
 } ta_TextEditorState;
 ```
+
+`ta_TextEditor` is an additive short alias for the same state type.
 
 `cursor == anchor` means no selection. Selection is the half-open byte range
 between the two after normalizing order. The bytes inside the range must remain

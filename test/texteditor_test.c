@@ -585,6 +585,17 @@ int main(void) {
   assert(strcmp(buffer, "one\ntwo") == 0);
   assert(editor.cursor == 4);
 
+  /* Multi-byte graphemes round-trip through the byte history. */
+  reset_editor(buffer, sizeof(buffer), "a\xc3\xa9");
+  editor.cursor = 3;
+  editor.anchor = 3;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_BACKSPACE);
+  assert(strcmp(buffer, "a") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "a\xc3\xa9") == 0);
+  assert(editor.cursor == 3);
+  assert(ta_utf8_validate(buffer, strlen(buffer)));
+
   /* A new edit after undo discards the redo suffix. */
   reset_editor(buffer, sizeof(buffer), "");
   input_frame(buffer, sizeof(buffer), "a", 0, 0);

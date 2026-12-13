@@ -3251,6 +3251,11 @@ static void text_editor_move_cursor(ta_Context *context, const char *buffer,
     state->cursor = moving_left ? selection_start : selection_end;
     state->anchor = state->cursor;
     state->has_goal_column = 0;
+    state->prefer_next_line = 0;
+    if (state->line_count > 0) {
+      int line = text_editor_line_for_offset(state, state->cursor);
+      text_editor_update_affinity(state, line, state->cursor);
+    }
     return;
   }
 
