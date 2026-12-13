@@ -565,6 +565,9 @@ Still a gap for menus:
 | Color input: free-form hex entry | gap |
 | Color input: palette keyboard traversal and Escape close | gap |
 | Color input: disabled state | gap |
+| Flex layout: row/column, wrap, grow/shrink bounds, gaps, justify, align | implemented |
+| Grid layout: fixed/weighted tracks, spans, gaps, in-frame rows | implemented |
+| App layout: splits, dock, stack cursor, form row | implemented |
 | Clipping: balanced painter push/pop for partial text/icons and focus rings | implemented |
 | Menu-bar traversal across sibling menus | gap |
 | Accessibility tree | first slice implemented: fixed core registry + macOS elements; flat tree and gaps in `doc/accessibility.md` |

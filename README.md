@@ -105,10 +105,18 @@ the component kit for its inspector gallery and control surfaces.
   usual `ta_layout_next` calls return its rectangles, so layout needs no
   manual rect math; solved rows use the same fixed `TA_MAX_WIDTHS` storage as
   `ta_layout_row` and never allocate, and a row longer than that is refused
-  (returning zero) rather than silently laid out differently. The color-input
-  palette builds its 4x2 swatch grid this way, and tabs and toggle groups
-  solve their strips with `ta_flex_layout` into a local buffer, falling back to
-  their incremental placement when a strip is longer than that buffer.
+  (returning zero) rather than silently laid out differently. Tabs and toggle
+  groups solve their strips with `ta_flex_layout` into a local buffer, falling
+  back to their incremental placement when a strip is longer than that buffer.
+- Grid layout: `ta_grid_layout` places cells on fixed or weighted column and
+  row tracks with gaps, padding and track spans, apportioning weighted tracks
+  the same exact way. `ta_layout_grid` runs a grid inside a window or panel and
+  hands the cells to `ta_layout_next`. The color-input palette is a 4x2 grid.
+- App layout: `ta_ui_split_row`/`ta_ui_split_column` divide a region into a
+  fixed part and the rest, `ta_ui_dock` builds the header/footer/sidebar/main
+  editor frame in one call, `ta_ui_stack_begin`/`ta_ui_stack_row` advance
+  full-width form rows, and `ta_ui_form_row` splits a row into a label cell and
+  a control cell. None of them allocate or need a frame.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
