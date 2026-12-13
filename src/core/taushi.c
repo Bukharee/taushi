@@ -3513,6 +3513,9 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   if (inner_height < 1) { inner_height = 1; }
   line_height = context->text_height(font);
   if (line_height < 1) { line_height = 1; }
+  if (state->last_width != inner_width || state->last_height != inner_height) {
+    reveal_caret = 1;
+  }
   text_editor_rebuild_layout(context, buffer, length, inner_width, state);
   mouse_over_text = ta_mouse_over(context,
     ta_rect(inner_x, inner_y, inner_width, inner_height));
@@ -3867,6 +3870,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     context->composition_cursor = 0;
   }
   state->last_cursor = state->cursor;
+  state->last_width = inner_width;
+  state->last_height = inner_height;
   state->was_focused = (uint8_t) (focused != 0);
 
   return result;

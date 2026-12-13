@@ -86,6 +86,8 @@ typedef struct {
   uint8_t prefer_next_line; /* caret affinity at a soft-wrap boundary */
   int line_count;
   int line_truncated;
+  int last_width;           /* previous frame's inset, for resize reveal */
+  int last_height;
   ta_TextEditorLine lines[TA_TEXT_EDITOR_LINE_CAPACITY];
   ta_TextBoxHistory history;
 } ta_TextEditorState;
