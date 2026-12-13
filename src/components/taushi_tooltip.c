@@ -83,6 +83,7 @@ void ta_ui_tooltip(ta_Context *ctx, const ta_Ui *ui, ta_Rect target,
     ctx->ui_tooltip_id = id;
     ctx->ui_tooltip_start = ctx->time;
   }
+  ctx->ui_tooltip_delay = delay;
   ctx->ui_tooltip_frame = ctx->frame;
   if (ctx->time - ctx->ui_tooltip_start < delay) { return; }
   tooltip_draw(ctx, ui, target, text, id);

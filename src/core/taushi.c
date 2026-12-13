@@ -244,6 +244,29 @@ void ta_set_time(ta_Context *context, double seconds) {
 }
 
 
+int ta_needs_frame(const ta_Context *context) {
+  int index;
+  if (!context) { return 0; }
+  if (context->ui_tooltip_id &&
+      context->time - context->ui_tooltip_start < context->ui_tooltip_delay) {
+    return 1;
+  }
+  for (index = 0; index < context->tab_motion_count; index++) {
+    if (context->time < context->tab_motions[index].start_time +
+        context->tab_motions[index].duration) {
+      return 1;
+    }
+  }
+  for (index = 0; index < context->slider_motion_count; index++) {
+    if (context->time < context->slider_motions[index].start_time +
+        context->slider_motions[index].duration) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+
 void ta_begin(ta_Context *context) {
   expect(context->text_width && context->text_height);
   context->failed = 0;

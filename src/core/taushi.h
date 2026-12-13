@@ -703,6 +703,7 @@ struct ta_Context {
   ta_Id ui_tooltip_id;
   int ui_tooltip_frame;
   double ui_tooltip_start;
+  double ui_tooltip_delay;
   char input_text[TA_INPUT_TEXT_CAPACITY];
 };
 
@@ -724,6 +725,11 @@ void ta_end(ta_Context *context);
 /* Set the current frame time in seconds. Hosts call this once per frame from
 ** their own clock; headless tests advance it explicitly. */
 void ta_set_time(ta_Context *context, double seconds);
+/* True when a time-driven UI transition is still pending: a tooltip delay, a
+** tab/slider ease, or another component's motion state. A host that sleeps
+** when nothing paints should keep its animation timer alive while this
+** returns nonzero. The answer is stable after ta_end(). */
+int ta_needs_frame(const ta_Context *context);
 /* Open a popup container at an explicit rect, and draw it at that rect while
 ** it stays open. Popups are roots, so z-order is handled by the core. */
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);

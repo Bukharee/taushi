@@ -167,6 +167,25 @@ static void test_alpha_damage(void) {
   printf("ok: alpha opacity participates in tile damage\n");
 }
 
+static void test_needs_frame(void) {
+  ta_set_time(context, 1.0);
+  context->tab_motion_count = 1;
+  context->tab_motions[0].start_time = 1.0;
+  context->tab_motions[0].duration = 0.5;
+  assert(ta_needs_frame(context));
+  ta_set_time(context, 1.6);
+  assert(!ta_needs_frame(context));
+  context->tab_motion_count = 0;
+  context->ui_tooltip_id = 7;
+  context->ui_tooltip_start = 1.6;
+  context->ui_tooltip_delay = 0.4;
+  assert(ta_needs_frame(context));
+  ta_set_time(context, 2.1);
+  assert(!ta_needs_frame(context));
+  context->ui_tooltip_id = 0;
+  printf("ok: pending tooltip and motion frames are visible to the host\n");
+}
+
 static void test_balance_failures(void) {
   ta_begin(context);
   ta_begin_alpha(context, 0.5f);
@@ -201,6 +220,7 @@ int main(void) {
   test_alpha_bounds();
   test_nested_composition();
   test_alpha_damage();
+  test_needs_frame();
   test_balance_failures();
   printf("all composition tests passed\n");
   return 0;

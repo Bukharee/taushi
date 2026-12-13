@@ -330,6 +330,10 @@ static void render_frame(void) {
   } else if (painted == 0) {
     idle_streak++;
   }
+  if (ta_needs_frame(ctx)) {
+    idle_streak = 0;
+    start_animation_timer();
+  }
 
   if (needs_present) {
     if (backend->vt->present(backend)) { needs_present = 0; }
