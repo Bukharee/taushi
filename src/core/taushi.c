@@ -2293,13 +2293,16 @@ static void textbox_move_cursor(ta_Context *context, const char *buffer,
   uint32_t cursor = context->textbox.cursor;
   int has_selection = textbox_selection(&context->textbox, &selection_start,
     &selection_end);
+  int at_line_start = command == TA_EDIT_MOVE_LINE_START ||
+    command == TA_EDIT_MOVE_DOCUMENT_START;
+  int at_line_end = command == TA_EDIT_MOVE_LINE_END ||
+    command == TA_EDIT_MOVE_DOCUMENT_END;
   int moving_left = command == TA_EDIT_MOVE_LEFT ||
-    command == TA_EDIT_MOVE_WORD_LEFT || command == TA_EDIT_MOVE_LINE_START;
+    command == TA_EDIT_MOVE_WORD_LEFT || at_line_start;
   int moving_right = command == TA_EDIT_MOVE_RIGHT ||
-    command == TA_EDIT_MOVE_WORD_RIGHT || command == TA_EDIT_MOVE_LINE_END;
+    command == TA_EDIT_MOVE_WORD_RIGHT || at_line_end;
 
-  if (!extend && has_selection && command != TA_EDIT_MOVE_LINE_START &&
-      command != TA_EDIT_MOVE_LINE_END) {
+  if (!extend && has_selection && !at_line_start && !at_line_end) {
     if (moving_left) { cursor = selection_start; }
     else if (moving_right) { cursor = selection_end; }
     context->textbox.cursor = cursor;
@@ -2321,9 +2324,12 @@ static void textbox_move_cursor(ta_Context *context, const char *buffer,
       cursor = textbox_next_word(buffer, length, cursor);
       break;
     case TA_EDIT_MOVE_LINE_START:
+    case TA_EDIT_MOVE_DOCUMENT_START:
+      /* A single-line field's line and document edges are the same place. */
       cursor = 0;
       break;
     case TA_EDIT_MOVE_LINE_END:
+    case TA_EDIT_MOVE_DOCUMENT_END:
       cursor = length;
       break;
     default:
@@ -2607,6 +2613,8 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
           case TA_EDIT_MOVE_WORD_RIGHT:
           case TA_EDIT_MOVE_LINE_START:
           case TA_EDIT_MOVE_LINE_END:
+          case TA_EDIT_MOVE_DOCUMENT_START:
+          case TA_EDIT_MOVE_DOCUMENT_END:
             textbox_move_cursor(context, buffer, length, event->command,
               event_shift);
             break;
@@ -3366,8 +3374,7 @@ static void text_editor_draw_selection(ta_Context *context, const char *buffer,
       if (marker < 2) { marker = 2; }
       ta_draw_rect(context, ta_rect(origin_x, y, marker, line_height), color);
     }
-    if (line->ends_paragraph && line->paragraph_end > line->end &&
-        selection_end > line->paragraph_end) {
+    if (line->ends_paragraph && selection_end > line->paragraph_end) {
       int marker = line_height / 4;
       if (marker < 2) { marker = 2; }
       ta_draw_rect(context, ta_rect(origin_x + line->width, y, marker,
@@ -3793,6 +3800,12 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       node->is_disabled = !interactive;
       node->is_selected = has_selection;
     }
+  }
+  if (state->was_focused && !focused) {
+    /* The native marked text belongs to this field. Leaving it behind would
+    ** paint a stale composition at the next field's caret. */
+    context->composition_text[0] = '\0';
+    context->composition_cursor = 0;
   }
   state->was_focused = (uint8_t) (focused != 0);
 

@@ -189,6 +189,18 @@ int main(void) {
   frame(buf, sizeof(buf), NULL, TA_KEY_RIGHT);
   assert(ctx->textbox.cursor == 1);
 
+  /* A single-line field's document edges are its line edges. Cmd/Ctrl+Home
+  ** and Cmd/Ctrl+End therefore still move the caret. */
+  strcpy(buf, "abc");
+  frame(buf, sizeof(buf), NULL, TA_KEY_END);
+  assert(ctx->textbox.cursor == 3);
+  ta_input_edit(ctx, TA_EDIT_MOVE_DOCUMENT_START);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.cursor == 0);
+  ta_input_edit(ctx, TA_EDIT_MOVE_DOCUMENT_END);
+  frame(buf, sizeof(buf), NULL, 0);
+  assert(ctx->textbox.cursor == 3);
+
   strcpy(buf, "a\xc3\xa9");
   frame(buf, sizeof(buf), NULL, TA_KEY_END);
   assert(ctx->textbox.cursor == 3);

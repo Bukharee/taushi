@@ -567,6 +567,14 @@ int main(void) {
   assert(editor.cursor == 5);
   assert(ta_utf8_validate(buffer, strlen(buffer)));
 
+  /* Leaving the editor cancels any composition that was still marked. */
+  ta_input_composition(ctx, "mark", 4);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(strcmp(ctx->composition_text, "mark") == 0);
+  ta_set_focus(ctx, 0);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ctx->composition_text[0] == '\0');
+
   /* Capacity exhaustion drops input at a code-point boundary instead of
   ** overrunning the buffer, and a full buffer cannot accept a newline. */
   {
