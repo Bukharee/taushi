@@ -44,12 +44,12 @@ static void test_window(ta_Context *context) {
       char info_text[64];
       ta_layout_row(context, 2, (int[]) { 54, -1 }, 0);
       ta_label(context,"Position:");
-      sprintf(info_text, "%d, %d", current_container->rect.x,
-        current_container->rect.y);
+      snprintf(info_text, sizeof(info_text), "%d, %d",
+        current_container->rect.x, current_container->rect.y);
       ta_label(context, info_text);
       ta_label(context, "Size:");
-      sprintf(info_text, "%d, %d", current_container->rect.w,
-        current_container->rect.h);
+      snprintf(info_text, sizeof(info_text), "%d, %d",
+        current_container->rect.w, current_container->rect.h);
       ta_label(context, info_text);
     }
 
@@ -145,8 +145,9 @@ static void test_window(ta_Context *context) {
         ta_color(background_color[0], background_color[1],
           background_color[2], 255));
       char color_text[32];
-      sprintf(color_text, "#%02X%02X%02X", (int) background_color[0],
-        (int) background_color[1], (int) background_color[2]);
+      snprintf(color_text, sizeof(color_text), "#%02X%02X%02X",
+        (int) background_color[0], (int) background_color[1],
+        (int) background_color[2]);
       ta_draw_control_text(context, color_text, preview_rect, TA_COLOR_TEXT,
         TA_OPT_ALIGNCENTER);
     }
