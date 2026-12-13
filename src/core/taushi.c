@@ -4442,6 +4442,9 @@ static void push_container_body(
 
 
 static void begin_root_container(ta_Context *context, ta_Container *container) {
+  /* A composition scope must live inside one root command list. Opening a
+  ** window or popup inside it would reorder the children during flattening. */
+  if (context->composition_stack.idx > 0) { context->failed = 1; }
   push(context->container_stack, container);
   /* push container to roots list and make it the current command list */
   push(context->root_list, container);

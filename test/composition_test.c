@@ -217,6 +217,17 @@ static void test_balance_failures(void) {
   ta_end_alpha(context);
   assert(ta_failed(context));
   ta_end(context);
+
+  /* A root opened inside a scope is just as invalid as a scope that closes
+  ** after its root. */
+  ta_begin(context);
+  ta_begin_alpha(context, 0.5f);
+  if (ta_begin_window(context, "Root in scope", ta_rect(10, 10, 80, 60))) {
+    ta_end_window(context);
+  }
+  ta_end_alpha(context);
+  assert(ta_failed(context));
+  ta_end(context);
   {
     ta_Frame invalid_frame;
     ta_get_frame(context, &invalid_frame);
