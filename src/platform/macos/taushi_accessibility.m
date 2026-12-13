@@ -9,6 +9,48 @@
 #include <string.h>
 
 #include "taushi_accessibility.h"
+#include "taushi_utf8.h"
+
+/*
+** Convert a UTF-8 byte offset into an NSString/NSRange offset. AppKit text
+** ranges count UTF-16 code units, so astral code points contribute two.
+** Offsets from the core are always code-point boundaries; invalid bytes count
+** as one unit so the conversion still makes progress.
+*/
+static NSUInteger utf16_offset_for_utf8_offset(const char *text,
+  size_t length, int byte_offset)
+{
+  size_t offset = 0;
+  NSUInteger units = 0;
+  if (byte_offset <= 0 || !text) { return 0; }
+  if ((size_t) byte_offset > length) { byte_offset = (int) length; }
+  while (offset < (size_t) byte_offset) {
+    ta_Utf8Codepoint decoded;
+    if (ta_utf8_decode(text, length, offset, &decoded) && decoded.size > 0) {
+      units += decoded.codepoint > 0xffffu ? 2u : 1u;
+      offset += decoded.size;
+    } else {
+      units += 1u;
+      offset += 1u;
+    }
+  }
+  return units;
+}
+
+static NSString *selected_text_for_node(const ta_AccessibilityNode *node) {
+  int start;
+  int end;
+  size_t length;
+  if (!node || !node->has_text_selection) { return nil; }
+  length = strlen(node->value);
+  start = node->text_selection_start;
+  end = node->text_selection_end;
+  if (start < 0) { start = 0; }
+  if (end > (int) length) { end = (int) length; }
+  if (end <= start) { return nil; }
+  return [[NSString alloc] initWithBytes:node->value + start
+    length:(NSUInteger) (end - start) encoding:NSUTF8StringEncoding];
+}
 
 static void copy_string(char *destination, size_t capacity,
   const char *source)
@@ -82,6 +124,13 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
 }
 
 
+enum {
+  TaushiAccessibilityNoChange = 0,
+  TaushiAccessibilityValueChanged = 1 << 0,
+  TaushiAccessibilitySelectionChanged = 1 << 1
+};
+
+
 @interface TaushiAccessibilityElement : NSAccessibilityElement {
   char _last_label[TA_ACCESSIBILITY_LABEL_CAPACITY];
   char _last_value[TA_ACCESSIBILITY_VALUE_CAPACITY];
@@ -93,6 +142,12 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   double _last_numeric_value;
   double _last_numeric_minimum;
   double _last_numeric_maximum;
+  int _last_has_text_selection;
+  int _last_text_caret;
+  int _last_text_selection_start;
+  int _last_text_selection_end;
+  NSRange _selected_text_range;
+  NSString *_selected_text_string;
   BOOL _is_updating;
   NSString *_label_string;
   NSString *_value_string;
@@ -103,7 +158,7 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
 @property (nonatomic, assign) ta_Id node_id;
 @property (nonatomic, assign) ta_Context *context;
 - (void)resetState;
-- (BOOL)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame;
+- (int)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame;
 @end
 
 
@@ -120,6 +175,12 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   _last_numeric_value = 0.0;
   _last_numeric_minimum = 0.0;
   _last_numeric_maximum = 0.0;
+  _last_has_text_selection = 0;
+  _last_text_caret = 0;
+  _last_text_selection_start = 0;
+  _last_text_selection_end = 0;
+  _selected_text_range = NSMakeRange(NSNotFound, 0);
+  _selected_text_string = nil;
   _is_updating = NO;
   _label_string = nil;
   _value_string = nil;
@@ -135,12 +196,14 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   self.accessibilitySubrole = nil;
 }
 
-- (BOOL)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame {
+- (int)applyNode:(const ta_AccessibilityNode *)node frame:(NSRect)frame {
   NSAccessibilityRole role = accessibility_role_for_node(node);
   BOOL value_changed = NO;
+  BOOL selection_changed = NO;
   BOOL is_toggle = node_is_toggle(node);
   BOOL is_numeric = node_is_numeric_slider(node);
   int checked = node->is_checked || node->is_selected;
+  int changes = TaushiAccessibilityNoChange;
 
   _is_updating = YES;
 
@@ -153,6 +216,16 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
     } else {
       value_changed = strcmp(_last_value, node->value) != 0;
     }
+    selection_changed = _last_has_text_selection != node->has_text_selection ||
+      _last_text_caret != node->text_caret ||
+      _last_text_selection_start != node->text_selection_start ||
+      _last_text_selection_end != node->text_selection_end;
+  } else {
+    selection_changed = node->has_text_selection != 0;
+  }
+  if (value_changed) { changes |= TaushiAccessibilityValueChanged; }
+  if (selection_changed) {
+    changes |= TaushiAccessibilitySelectionChanged;
   }
 
   if (role != _last_role) {
@@ -225,15 +298,38 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   self.accessibilityFocused = node->is_focused != 0;
   self.accessibilityFrame = frame;
 
+  /* Recompute the selected range and substring only when the value or the
+  ** range changed. A steady frame allocates nothing here. */
+  if (value_changed || selection_changed ||
+      (!_has_cached_state && node->has_text_selection)) {
+    if (node->has_text_selection) {
+      size_t value_length = strlen(node->value);
+      NSUInteger start = utf16_offset_for_utf8_offset(node->value,
+        value_length, node->text_selection_start);
+      NSUInteger end = utf16_offset_for_utf8_offset(node->value,
+        value_length, node->text_selection_end);
+      if (end < start) { end = start; }
+      _selected_text_range = NSMakeRange(start, end - start);
+      _selected_text_string = selected_text_for_node(node);
+    } else {
+      _selected_text_range = NSMakeRange(NSNotFound, 0);
+      _selected_text_string = nil;
+    }
+  }
+
   _last_checked = checked;
   _last_selected = node->is_selected;
   _last_expanded = node->is_expanded;
   _last_numeric_value = node->numeric_value;
   _last_numeric_minimum = node->numeric_minimum;
   _last_numeric_maximum = node->numeric_maximum;
+  _last_has_text_selection = node->has_text_selection;
+  _last_text_caret = node->text_caret;
+  _last_text_selection_start = node->text_selection_start;
+  _last_text_selection_end = node->text_selection_end;
   _has_cached_state = 1;
   _is_updating = NO;
-  return value_changed;
+  return changes;
 }
 
 - (BOOL)accessibilityPerformPress {
@@ -265,6 +361,28 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   if (focused && self.context && self.node_id != 0) {
     ta_set_focus(self.context, self.node_id);
   }
+}
+
+- (NSRange)accessibilitySelectedTextRange {
+  return _selected_text_range;
+}
+
+/* The core publishes caret and selection; applying a new range from AppKit
+** would need an ordered selection action. Focus the field so the user can
+** continue editing, and leave the range owned by taushi. */
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+  (void) range;
+  if (self.context && self.node_id != 0) {
+    ta_set_focus(self.context, self.node_id);
+  }
+}
+
+- (NSString *)accessibilitySelectedText {
+  return _selected_text_string;
+}
+
+- (void)setAccessibilitySelectedText:(NSString *)text {
+  (void) text;
 }
 
 @end
@@ -364,7 +482,7 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
       ta_accessibility_node_at(_context, index);
     TaushiAccessibilityElement *element;
     NSRect frame;
-    BOOL value_changed;
+    int changes;
     if (!node) { continue; }
     if (slot_for_node[index] < 0) {
       while (next_free < TA_ACCESSIBILITY_NODE_CAPACITY &&
@@ -388,10 +506,14 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
     } else {
       frame = NSZeroRect;
     }
-    value_changed = [element applyNode:node frame:frame];
-    if (value_changed) {
+    changes = [element applyNode:node frame:frame];
+    if (changes & TaushiAccessibilityValueChanged) {
       NSAccessibilityPostNotification(element,
         NSAccessibilityValueChangedNotification);
+    }
+    if (changes & TaushiAccessibilitySelectionChanged) {
+      NSAccessibilityPostNotification(element,
+        NSAccessibilitySelectedTextChangedNotification);
     }
     if (node->is_focused) { focused_element = element; }
   }

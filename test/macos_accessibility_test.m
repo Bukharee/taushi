@@ -160,11 +160,18 @@ int main(void) {
     assert(node);
     node->is_selected = 1;
     ta_accessibility_close_group(ctx);
+    node = ta_accessibility_register(ctx, 22, TA_ACCESSIBILITY_ROLE_TEXT_FIELD,
+      ta_rect(0, 340, 200, 28), "Name", "a\xF0\x9F\x98\x80");
+    assert(node);
+    node->has_text_selection = 1;
+    node->text_caret = 1;
+    node->text_selection_start = 1;
+    node->text_selection_end = 5;
     ta_end(ctx);
 
     ta_macos_accessibility_update(bridge);
     children = ta_macos_accessibility_children(bridge);
-    assert(children.count == 5);
+    assert(children.count == 6);
     group_element = children[0];
     assert([group_element accessibilityRole] == NSAccessibilityGroupRole);
     assert([[group_element accessibilityChildren] count] == 3);
@@ -188,6 +195,11 @@ int main(void) {
     }
     assert([children[4] accessibilityRole] == NSAccessibilityTabGroupRole);
     assert([[children[4] accessibilityChildren] count] == 1);
+    assert([children[5] accessibilityRole] == NSAccessibilityTextFieldRole);
+    assert([[children[5] accessibilitySelectedText]
+      isEqualToString:@"\xF0\x9F\x98\x80"]);
+    assert([children[5] accessibilitySelectedTextRange].location == 1);
+    assert([children[5] accessibilitySelectedTextRange].length == 2);
 
     /* An unchanged frame reuses both element and children-array identity. */
     {
@@ -242,6 +254,14 @@ int main(void) {
       assert(node);
       node->is_selected = 1;
       ta_accessibility_close_group(ctx);
+      node = ta_accessibility_register(ctx, 22,
+        TA_ACCESSIBILITY_ROLE_TEXT_FIELD, ta_rect(0, 340, 200, 28), "Name",
+        "a\xF0\x9F\x98\x80");
+      assert(node);
+      node->has_text_selection = 1;
+      node->text_caret = 1;
+      node->text_selection_start = 1;
+      node->text_selection_end = 5;
       ta_end(ctx);
       ta_macos_accessibility_update(bridge);
       assert(ta_macos_accessibility_children(bridge) == root_children);

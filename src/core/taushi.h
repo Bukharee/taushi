@@ -289,6 +289,13 @@ typedef struct {
   ** stable within a frame because registration only appends to the fixed
   ** pool and re-registering an id updates its slot in place. */
   int parent;
+  /* Text fields publish caret and selection as UTF-8 byte offsets into
+  ** `value`, matching every other text offset in taushi. Hosts convert them
+  ** to their native text units. */
+  int has_text_selection;
+  int text_caret;
+  int text_selection_start;
+  int text_selection_end;
 } ta_AccessibilityNode;
 
 /* A host action waiting for the next frame to consume. */

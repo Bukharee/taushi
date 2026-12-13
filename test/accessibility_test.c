@@ -250,6 +250,66 @@ static void test_hierarchy_depth(ta_Context *ctx) {
   ta_end(ctx);
 }
 
+static void render_accessibility_textbox(ta_Context *ctx, char *buffer,
+  int capacity, ta_Id id)
+{
+  int options = TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
+    TA_OPT_NOFRAME;
+  ta_begin(ctx);
+  assert(ta_begin_window_ex(ctx, "a11y-text", ta_rect(0, 0, 400, 200),
+    options));
+  ta_textbox_raw(ctx, buffer, capacity, id, ta_rect(10, 10, 200, 28), 0);
+  ta_end_window(ctx);
+  ta_end(ctx);
+}
+
+static void test_text_selection(ta_Context *ctx) {
+  char buffer[32] = "a\xF0\x9F\x98\x80";
+  const ta_AccessibilityNode *node;
+  int text_length = (int) strlen(buffer);
+
+  assert(text_length == 5);
+  ta_set_focus(ctx, 321);
+  render_accessibility_textbox(ctx, buffer, (int) sizeof(buffer), 321);
+  node = ta_accessibility_find_node(ctx, 321);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(node->is_focused);
+  assert(node->has_text_selection);
+  assert(node->text_caret == text_length);
+  assert(node->text_selection_start == text_length);
+  assert(node->text_selection_end == text_length);
+
+  /* Shift+Left selects the emoji as one grapheme; offsets stay in UTF-8
+  ** bytes so the host can convert them to its own text units. */
+  ctx->key_down |= TA_KEY_SHIFT;
+  ta_input_keydown(ctx, TA_KEY_LEFT);
+  render_accessibility_textbox(ctx, buffer, (int) sizeof(buffer), 321);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  assert(ctx->textbox.cursor == 1);
+  assert(ctx->textbox.anchor == (uint32_t) text_length);
+  node = ta_accessibility_find_node(ctx, 321);
+  assert(node && node->has_text_selection);
+  assert(node->text_caret == 1);
+  assert(node->text_selection_start == 1);
+  assert(node->text_selection_end == text_length);
+
+  ta_input_keydown(ctx, TA_KEY_END);
+  render_accessibility_textbox(ctx, buffer, (int) sizeof(buffer), 321);
+  node = ta_accessibility_find_node(ctx, 321);
+  assert(node && node->has_text_selection);
+  assert(node->text_caret == text_length);
+  assert(node->text_selection_start == text_length);
+  assert(node->text_selection_end == text_length);
+
+  /* An unfocused field publishes no editing range. */
+  ta_set_focus(ctx, 0);
+  render_accessibility_textbox(ctx, buffer, (int) sizeof(buffer), 321);
+  node = ta_accessibility_find_node(ctx, 321);
+  assert(node && !node->is_focused);
+  assert(!node->has_text_selection);
+  ta_set_focus(ctx, 0);
+}
+
 static void test_capacity(ta_Context *ctx) {
   int index;
   ta_begin(ctx);
@@ -675,6 +735,7 @@ int main(void) {
   test_hierarchy(ctx);
   test_hierarchy_capacity(ctx);
   test_hierarchy_depth(ctx);
+  test_text_selection(ctx);
   test_capacity(ctx);
   test_actions(ctx);
   test_core_widgets(ctx);
@@ -682,7 +743,7 @@ int main(void) {
   test_component_widgets(ctx, &ui);
   test_component_actions(ctx, &ui);
 
-  printf("accessibility ok: registry, hierarchy, capacity, actions, core and"
-    " component widgets\n");
+  printf("accessibility ok: registry, hierarchy, text selection, capacity,"
+    " actions, core and component widgets\n");
   return 0;
 }

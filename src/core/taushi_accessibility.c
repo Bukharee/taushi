@@ -71,6 +71,24 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   node->numeric_minimum = 0.0;
   node->numeric_maximum = 0.0;
   node->parent = context->accessibility_parent;
+  node->has_text_selection = 0;
+  node->text_caret = 0;
+  node->text_selection_start = 0;
+  node->text_selection_end = 0;
+  /*
+  ** The focused text box already owns the authoritative caret and anchor.
+  ** Publishing them here keeps every text field registration in sync,
+  ** including the second registration some components perform after drawing.
+  */
+  if (role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD && context->focus == id &&
+      context->textbox.id == id) {
+    uint32_t cursor = context->textbox.cursor;
+    uint32_t anchor = context->textbox.anchor;
+    node->has_text_selection = 1;
+    node->text_caret = (int) cursor;
+    node->text_selection_start = (int) (anchor < cursor ? anchor : cursor);
+    node->text_selection_end = (int) (anchor < cursor ? cursor : anchor);
+  }
   return node;
 }
 
