@@ -862,31 +862,39 @@ static ta_Rect color_input_popup_rect(ta_Context *ctx, const ta_UiTheme *theme,
   return ta_clamp_popup_rect(ctx, popup, anchor);
 }
 
-/* The palette is a wrapped row of fixed-size swatches: four per line, with the
-** theme padding as the outer inset and the same value between items. */
+/* The palette is a 4x2 grid of fixed-size swatches, with the theme padding as
+** the outer inset and the same value between cells. */
 static void color_palette_layout(const ta_UiTheme *theme, ta_Rect popup,
   ta_Rect *swatches, int count)
 {
-  ta_FlexOptions options;
-  ta_FlexItem items[8];
+  ta_GridOptions options;
+  ta_GridTrack columns[4];
+  ta_GridTrack rows[2];
+  ta_GridPlacement cells[8];
   ta_Rect bounds;
   int i;
   if (count > 8) { count = 8; }
   memset(&options, 0, sizeof(options));
-  memset(items, 0, sizeof(items));
-  options.direction = TA_FLEX_ROW;
-  options.justify = TA_FLEX_START;
-  options.align = TA_FLEX_ALIGN_START;
-  options.wrap = TA_FLEX_WRAP;
-  options.gap = theme->pad_y;
-  options.line_gap = theme->pad_y;
+  memset(cells, 0, sizeof(cells));
+  options.column_gap = theme->pad_y;
+  options.row_gap = theme->pad_y;
+  for (i = 0; i < 4; i++) {
+    columns[i].fixed = theme->control_sm;
+    columns[i].weight = 0;
+  }
+  for (i = 0; i < 2; i++) {
+    rows[i].fixed = theme->control_sm / 2;
+    rows[i].weight = 0;
+  }
   for (i = 0; i < count; i++) {
-    items[i].basis = theme->control_sm;
-    items[i].cross = theme->control_sm / 2;
+    cells[i].column = i % 4;
+    cells[i].row = i / 4;
+    cells[i].column_span = 1;
+    cells[i].row_span = 1;
   }
   bounds = ta_rect(popup.x + theme->pad_x, popup.y + theme->pad_y,
     popup.w - theme->pad_x * 2, popup.h - theme->pad_y * 2);
-  ta_flex_layout(bounds, &options, items, count, swatches);
+  ta_grid_layout(bounds, &options, columns, 4, rows, 2, cells, count, swatches);
 }
 
 static void color_input_close(ta_Context *ctx, ta_Id id) {
