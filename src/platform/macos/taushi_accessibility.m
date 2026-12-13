@@ -292,7 +292,8 @@ enum {
     }
   }
 
-  if (node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE &&
+  if ((node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE ||
+      node->role == TA_ACCESSIBILITY_ROLE_HEADING) &&
       (!_has_cached_state || _last_expanded != node->is_expanded)) {
     self.accessibilityExpanded = node->is_expanded != 0;
   }

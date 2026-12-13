@@ -147,6 +147,7 @@ int main(void) {
     node = ta_accessibility_register(ctx, 14, TA_ACCESSIBILITY_ROLE_HEADING,
       ta_rect(0, 150, 200, 24), "Transform", NULL);
     assert(node && node->parent == -1);
+    node->is_expanded = 1;
     assert(ta_accessibility_open_group(ctx, 15, TA_ACCESSIBILITY_ROLE_LIST,
       ta_rect(0, 180, 200, 60), "Options"));
     node = ta_accessibility_register(ctx, 16, TA_ACCESSIBILITY_ROLE_OPTION,
@@ -194,6 +195,7 @@ int main(void) {
     assert([button_element accessibilityParent] == group_element);
     assert([children[1] accessibilityRole] == NSAccessibilityStaticTextRole ||
       [children[1] accessibilityRole] == NSAccessibilityHeadingRole);
+    assert([children[1] isAccessibilityExpanded]);
     assert([children[2] accessibilityRole] == NSAccessibilityListRole);
     assert([[children[2] accessibilityChildren] count] == 1);
     assert([[[children[2] accessibilityChildren] objectAtIndex:0]
