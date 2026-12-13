@@ -118,9 +118,10 @@ int main(void) {
   assert(editor.lines[1].end == 22);
 
   reset_editor(buffer, sizeof(buffer), "abcdefghijklmnopqrstuvwxyz");
-  assert(editor.line_count >= 2);
-  assert(editor.lines[0].end > editor.lines[0].start);
-  assert(editor.lines[1].start == editor.lines[0].end);
+  assert(editor.line_count == 2);
+  assert(editor.lines[0].end == 13);
+  assert(editor.lines[1].start == 13);
+  assert(editor.lines[1].end == 26);
 
   reset_editor(buffer, sizeof(buffer), "");
   assert(editor.line_count == 1);
@@ -245,6 +246,89 @@ int main(void) {
   assert(strcmp(buffer, "oo") == 0);
   assert(editor.cursor == 1);
   assert(editor.anchor == 1);
+
+  /* Up and Down keep the caret's pixel column while crossing short lines. */
+  reset_editor(buffer, sizeof(buffer), "ab\ncd\nef");
+  editor.cursor = 7;
+  editor.anchor = 7;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_UP);
+  assert(editor.cursor == 4);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_UP);
+  assert(editor.cursor == 1);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_UP);
+  assert(editor.cursor == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 4);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 7);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 8);
+
+  /* Vertical motion follows visual lines through a wrapped paragraph. */
+  reset_editor(buffer, sizeof(buffer), "abcdefghijklmnopqrstuvwxyz");
+  assert(editor.line_count == 2);
+  editor.cursor = 0;
+  editor.anchor = 0;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 13);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 26);
+
+  /* Home and End are logical line edges; the modifier reaches the document. */
+  reset_editor(buffer, sizeof(buffer), "ab\ncd\nef");
+  editor.cursor = 4;
+  editor.anchor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_LINE_START);
+  assert(editor.cursor == 3);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_LINE_END);
+  assert(editor.cursor == 5);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOCUMENT_START);
+  assert(editor.cursor == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOCUMENT_END);
+  assert(editor.cursor == 8);
+
+  /* Shift extends the selection; a plain arrow collapses to the active edge. */
+  editor.cursor = 0;
+  editor.anchor = 0;
+  ctx->key_down |= TA_KEY_SHIFT;
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_RIGHT, 0);
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_RIGHT, 0);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 2);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 5);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_RIGHT);
+  assert(editor.anchor == 5);
+  assert(editor.cursor == 5);
+
+  /* Cmd/Ctrl+Home and Cmd/Ctrl+End reach the document through the key map. */
+  reset_editor(buffer, sizeof(buffer), "ab\ncd");
+  editor.cursor = 4;
+  editor.anchor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_HOME, 0);
+  assert(editor.cursor == 3);
+  ctx->key_down |= TA_KEY_SUPER;
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_END, 0);
+  ctx->key_down &= ~TA_KEY_SUPER;
+  assert(editor.cursor == 5);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_SELECT_ALL);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 5);
+
+  /* Page Up/Down move by a viewport's worth of lines and reveal the caret. */
+  reset_editor(buffer, sizeof(buffer),
+    "00\n01\n02\n03\n04\n05\n06\n07\n08\n09");
+  assert(editor.line_count == 10);
+  editor.cursor = (uint32_t) strlen(buffer);
+  editor.anchor = editor.cursor;
+  editor.scroll_y = 0.0f;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_PAGE_UP);
+  assert(editor.cursor == 20);
+  assert(editor.scroll_y > 0.0f);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_PAGE_DOWN);
+  assert(editor.cursor == 29);
 
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");

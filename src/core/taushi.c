@@ -2907,7 +2907,8 @@ static void text_editor_rebuild_layout(ta_Context *context, const char *buffer,
         grapheme_width = context->text_width(font, buffer + cursor,
           (int) (next - cursor));
         if (line_width > 0 && line_width + grapheme_width > max_width) {
-          uint32_t line_end = last_break > line_start ? last_break : cursor;
+          uint32_t line_end = (last_break != UINT32_MAX &&
+            last_break > line_start) ? last_break : cursor;
           int measured = context->text_width(font, buffer + line_start,
             (int) (line_end - line_start));
           if (!text_editor_add_line(state, line_start, line_end,
@@ -3093,6 +3094,162 @@ static int text_editor_replace_selection(ta_TextEditorState *state,
 }
 
 
+/* Hit test one visual line. The boundary nearest the requested x wins, so a
+** click in the second half of a grapheme places the caret after it. */
+static uint32_t text_editor_hit_test_line(ta_Context *context,
+  const char *buffer, const ta_TextEditorLine *line, int x)
+{
+  uint32_t position = line->start;
+  int width = 0;
+  if (x <= 0) { return line->start; }
+  while (position < line->end) {
+    uint32_t next = (uint32_t) ta_utf8_next_grapheme(buffer, line->paragraph_end,
+      position);
+    int grapheme_width;
+    if (next <= position) { next = position + 1; }
+    grapheme_width = context->text_width(context->style->font, buffer + position,
+      (int) (next - position));
+    if (x < width + grapheme_width / 2) { return position; }
+    width += grapheme_width;
+    position = next;
+  }
+  return line->end;
+}
+
+
+static void text_editor_move_vertical(ta_Context *context, const char *buffer,
+  uint32_t length, ta_TextEditorState *state, int delta, int extend)
+{
+  int current_line;
+  int target_line;
+  uint32_t offset;
+  if (state->line_count <= 0) { return; }
+  current_line = text_editor_line_for_offset(state, state->cursor);
+  if (!state->has_goal_column) {
+    state->goal_column = text_editor_offset_x(context, buffer,
+      &state->lines[current_line], state->cursor);
+    state->has_goal_column = 1;
+  }
+  target_line = current_line + delta;
+  if (target_line < 0) { target_line = 0; }
+  if (target_line >= state->line_count) {
+    target_line = state->line_count - 1;
+  }
+  if (target_line == current_line) {
+    offset = delta < 0 ? 0 : length;
+  } else {
+    offset = text_editor_hit_test_line(context, buffer,
+      &state->lines[target_line], state->goal_column);
+  }
+  state->cursor = offset;
+  if (!extend) { state->anchor = offset; }
+}
+
+
+static void text_editor_move_page(ta_Context *context, const char *buffer,
+  uint32_t length, ta_TextEditorState *state, int direction, int line_height,
+  int visible_height, int extend)
+{
+  int visible_lines = visible_height / line_height;
+  int steps;
+  if (visible_lines < 2) { visible_lines = 2; }
+  steps = visible_lines - 1;
+  text_editor_move_vertical(context, buffer, length, state, direction * steps,
+    extend);
+}
+
+
+static void text_editor_move_line_edge(const char *buffer, uint32_t length,
+  ta_TextEditorState *state, int to_end, int extend)
+{
+  uint32_t offset = to_end
+    ? text_editor_paragraph_end(buffer, length, state->cursor)
+    : text_editor_paragraph_start(buffer, state->cursor);
+  state->cursor = offset;
+  if (!extend) { state->anchor = offset; }
+  state->has_goal_column = 0;
+}
+
+
+static void text_editor_move_document(ta_TextEditorState *state,
+  uint32_t length, int to_end, int extend)
+{
+  uint32_t offset = to_end ? length : 0;
+  state->cursor = offset;
+  if (!extend) { state->anchor = offset; }
+  state->has_goal_column = 0;
+}
+
+
+static void text_editor_move_cursor(ta_Context *context, const char *buffer,
+  uint32_t length, ta_TextEditorState *state, int command, int extend,
+  int line_height, int visible_height)
+{
+  uint32_t selection_start;
+  uint32_t selection_end;
+  uint32_t cursor = state->cursor;
+  int has_selection = text_editor_selection(state, &selection_start,
+    &selection_end);
+  int moving_left = command == TA_EDIT_MOVE_LEFT ||
+    command == TA_EDIT_MOVE_WORD_LEFT;
+  int moving_right = command == TA_EDIT_MOVE_RIGHT ||
+    command == TA_EDIT_MOVE_WORD_RIGHT;
+
+  if (!extend && has_selection && (moving_left || moving_right)) {
+    state->cursor = moving_left ? selection_start : selection_end;
+    state->anchor = state->cursor;
+    state->has_goal_column = 0;
+    return;
+  }
+
+  switch (command) {
+    case TA_EDIT_MOVE_LEFT:
+      cursor = (uint32_t) ta_utf8_prev_grapheme(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_RIGHT:
+      cursor = (uint32_t) ta_utf8_next_grapheme(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_WORD_LEFT:
+      cursor = textbox_prev_word(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_WORD_RIGHT:
+      cursor = textbox_next_word(buffer, length, cursor);
+      break;
+    case TA_EDIT_MOVE_LINE_START:
+      text_editor_move_line_edge(buffer, length, state, 0, extend);
+      return;
+    case TA_EDIT_MOVE_LINE_END:
+      text_editor_move_line_edge(buffer, length, state, 1, extend);
+      return;
+    case TA_EDIT_MOVE_DOCUMENT_START:
+      text_editor_move_document(state, length, 0, extend);
+      return;
+    case TA_EDIT_MOVE_DOCUMENT_END:
+      text_editor_move_document(state, length, 1, extend);
+      return;
+    case TA_EDIT_MOVE_UP:
+      text_editor_move_vertical(context, buffer, length, state, -1, extend);
+      return;
+    case TA_EDIT_MOVE_DOWN:
+      text_editor_move_vertical(context, buffer, length, state, 1, extend);
+      return;
+    case TA_EDIT_MOVE_PAGE_UP:
+      text_editor_move_page(context, buffer, length, state, -1, line_height,
+        visible_height, extend);
+      return;
+    case TA_EDIT_MOVE_PAGE_DOWN:
+      text_editor_move_page(context, buffer, length, state, 1, line_height,
+        visible_height, extend);
+      return;
+    default:
+      return;
+  }
+  state->cursor = cursor;
+  if (!extend) { state->anchor = cursor; }
+  state->has_goal_column = 0;
+}
+
+
 /* Resolve a deletion command to a byte range. Word and line deletion stay
 ** inside the logical line; a plain Backspace/Delete at a line edge removes the
 ** newline and joins the two lines. */
@@ -3213,6 +3370,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   int content_height;
   int scroll_y;
   int caret_line = 0;
+  int layout_dirty = 0;
   ta_Font font;
   ta_Color text_color;
   ta_Color caret_color;
@@ -3248,12 +3406,33 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     if (pressed) { ta_set_focus(context, id); }
   }
   focused = (context->focus == id);
+  state->cursor = textbox_boundary(buffer, length, state->cursor);
+  state->anchor = textbox_boundary(buffer, length, state->anchor);
+  font = context->style->font;
+  padding = context->style->padding;
+  inner_x = rect.x + padding;
+  inner_y = rect.y + padding;
+  inner_width = rect.w - padding * 2;
+  inner_height = rect.h - padding * 2;
+  if (inner_width < 1) { inner_width = 1; }
+  if (inner_height < 1) { inner_height = 1; }
+  line_height = context->text_height(font);
+  if (line_height < 1) { line_height = 1; }
+  text_editor_rebuild_layout(context, buffer, length, inner_width, state);
 
   if (focused && interactive) {
     int event_index;
     for (event_index = 0;
         event_index < context->edit_event_count && focused; event_index++) {
-      ta_EditEvent *event = &context->edit_events[event_index];
+      ta_EditEvent *event;
+      int event_shift;
+      if (layout_dirty) {
+        text_editor_rebuild_layout(context, buffer, length, inner_width,
+          state);
+        layout_dirty = 0;
+      }
+      event = &context->edit_events[event_index];
+      event_shift = (event->flags & TA_EDIT_FLAG_SHIFT) != 0;
       switch (event->command) {
         case TA_EDIT_INSERT_TEXT: {
           char input[TA_INPUT_TEXT_CAPACITY];
@@ -3272,6 +3451,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           input[input_length] = '\0';
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, input, 1)) {
+            layout_dirty = 1;
             result |= TA_RES_CHANGE;
           }
           break;
@@ -3279,6 +3459,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
         case TA_EDIT_INSERT_NEWLINE:
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, "\n", 0)) {
+            layout_dirty = 1;
             result |= TA_RES_CHANGE;
           }
           break;
@@ -3295,10 +3476,31 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
               textbox_history_delete_range(&state->history, buffer, &length,
                 &state->cursor, &state->anchor, delete_start, delete_end)) {
             state->has_goal_column = 0;
+            layout_dirty = 1;
             result |= TA_RES_CHANGE;
           }
           break;
         }
+        case TA_EDIT_MOVE_LEFT:
+        case TA_EDIT_MOVE_RIGHT:
+        case TA_EDIT_MOVE_WORD_LEFT:
+        case TA_EDIT_MOVE_WORD_RIGHT:
+        case TA_EDIT_MOVE_LINE_START:
+        case TA_EDIT_MOVE_LINE_END:
+        case TA_EDIT_MOVE_UP:
+        case TA_EDIT_MOVE_DOWN:
+        case TA_EDIT_MOVE_DOCUMENT_START:
+        case TA_EDIT_MOVE_DOCUMENT_END:
+        case TA_EDIT_MOVE_PAGE_UP:
+        case TA_EDIT_MOVE_PAGE_DOWN:
+          text_editor_move_cursor(context, buffer, length, state,
+            event->command, event_shift, line_height, inner_height);
+          break;
+        case TA_EDIT_SELECT_ALL:
+          state->anchor = 0;
+          state->cursor = length;
+          state->has_goal_column = 0;
+          break;
         case TA_EDIT_SUBMIT:
           ta_set_focus(context, 0);
           result |= TA_RES_SUBMIT;
@@ -3318,20 +3520,12 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       }
     }
   }
+  if (layout_dirty) {
+    text_editor_rebuild_layout(context, buffer, length, inner_width, state);
+  }
 
   state->cursor = textbox_boundary(buffer, length, state->cursor);
   state->anchor = textbox_boundary(buffer, length, state->anchor);
-  font = context->style->font;
-  padding = context->style->padding;
-  inner_x = rect.x + padding;
-  inner_y = rect.y + padding;
-  inner_width = rect.w - padding * 2;
-  inner_height = rect.h - padding * 2;
-  if (inner_width < 1) { inner_width = 1; }
-  if (inner_height < 1) { inner_height = 1; }
-  line_height = context->text_height(font);
-  if (line_height < 1) { line_height = 1; }
-  text_editor_rebuild_layout(context, buffer, length, inner_width, state);
   content_height = state->line_count * line_height;
   has_selection = text_editor_selection(state, &selection_start,
     &selection_end);
