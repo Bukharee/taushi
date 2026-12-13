@@ -781,14 +781,23 @@ typedef enum {
   TA_FLEX_ALIGN_STRETCH
 } ta_FlexAlign;
 
-/* One flex container. `padding` insets all four sides and `gap` separates
-** items on the main axis. */
+/* Wrapping puts items that do not fit on a new line. Lines stack from the
+** cross-axis start; `line_gap` separates them. */
+typedef enum {
+  TA_FLEX_NOWRAP = 0,
+  TA_FLEX_WRAP
+} ta_FlexWrap;
+
+/* One flex container. `padding` insets all four sides, `gap` separates items on
+** the main axis and `line_gap` separates wrapped lines. */
 typedef struct {
   int direction;  /* ta_FlexDirection */
   int justify;    /* ta_FlexJustify */
   int align;      /* ta_FlexAlign */
   int gap;
+  int line_gap;
   int padding;
+  int wrap;       /* ta_FlexWrap */
 } ta_FlexOptions;
 
 /* One flex item. `basis` is the main-axis starting size. `grow` and `shrink`

@@ -284,6 +284,114 @@ static void test_column_grow(void) {
   expect_rects(rects, want, 2, "column grow");
 }
 
+static void test_wrap_rows(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[4];
+  ta_Rect rects[4];
+  const ta_Rect want[4] = {
+    { 0, 0, 80, 20 },
+    { 90, 0, 80, 20 },
+    { 0, 30, 80, 20 },
+    { 90, 30, 80, 20 }
+  };
+  int i;
+
+  options.wrap = TA_FLEX_WRAP;
+  options.gap = 10;
+  options.line_gap = 10;
+  options.align = TA_FLEX_ALIGN_START;
+  for (i = 0; i < 4; i++) {
+    items[i] = fixed_item(80);
+    items[i].cross = 20;
+  }
+  /* 250 wide fits two 80px items plus the 10px gap per line. */
+  assert(ta_flex_layout(ta_rect(0, 0, 250, 200), &options, items, 4, rects));
+  expect_rects(rects, want, 4, "wrap rows");
+}
+
+static void test_wrap_justify_per_line(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[3];
+  ta_Rect rects[3];
+  const ta_Rect want[3] = {
+    { 0, 0, 60, 20 },
+    { 90, 0, 60, 20 },
+    { 0, 20, 60, 20 }
+  };
+  int i;
+
+  options.wrap = TA_FLEX_WRAP;
+  options.justify = TA_FLEX_SPACE_BETWEEN;
+  for (i = 0; i < 3; i++) {
+    items[i] = fixed_item(60);
+    items[i].cross = 20;
+  }
+  /* Two items fill the first 150px line and spread apart; the third wraps and
+  ** justifies on its own line. */
+  assert(ta_flex_layout(ta_rect(0, 0, 150, 100), &options, items, 3, rects));
+  expect_rects(rects, want, 3, "wrap justify");
+}
+
+static void test_wrap_shares_cross_space(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[4];
+  ta_Rect rects[4];
+  int i;
+
+  options.wrap = TA_FLEX_WRAP;
+  options.align = TA_FLEX_ALIGN_STRETCH;
+  for (i = 0; i < 4; i++) { items[i] = fixed_item(60); }
+  /* No explicit cross sizes: the 100px height is split evenly between lines. */
+  assert(ta_flex_layout(ta_rect(0, 0, 130, 100), &options, items, 4, rects));
+  assert(rects[0].y == 0 && rects[0].h == 50);
+  assert(rects[1].y == 0 && rects[1].h == 50);
+  assert(rects[2].y == 50 && rects[2].h == 50);
+  assert(rects[3].y == 50 && rects[3].h == 50);
+  assert(rects[3].y + rects[3].h == 100);
+}
+
+static void test_wrap_column(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[3];
+  ta_Rect rects[3];
+
+  options.direction = TA_FLEX_COLUMN;
+  options.wrap = TA_FLEX_WRAP;
+  options.gap = 10;
+  options.line_gap = 20;
+  options.align = TA_FLEX_ALIGN_STRETCH;
+  items[0] = fixed_item(40);
+  items[1] = fixed_item(40);
+  items[2] = fixed_item(40);
+  /* A 90px tall box fits two 40px items plus the gap; the third wraps into a
+  ** second column. */
+  assert(ta_flex_layout(ta_rect(0, 0, 200, 90), &options, items, 3, rects));
+  assert(rects[0].x == 0 && rects[0].y == 0);
+  assert(rects[1].x == 0 && rects[1].y == 50);
+  /* Stretching columns split the 200px width minus the 20px line gap: two
+  ** 90px columns, so the second starts at 110. */
+  assert(rects[0].w == 90);
+  assert(rects[2].x == 110 && rects[2].y == 0);
+  assert(rects[2].w == 90);
+}
+
+static void test_wrap_single_overwide_item(void) {
+  ta_FlexOptions options = row_options();
+  ta_FlexItem items[2];
+  ta_Rect rects[2];
+
+  options.wrap = TA_FLEX_WRAP;
+  options.align = TA_FLEX_ALIGN_START;
+  items[0] = fixed_item(500);
+  items[0].shrink = 1;
+  items[1] = fixed_item(50);
+  items[1].cross = 10;
+  /* An item wider than the line still occupies its own line and shrinks. */
+  assert(ta_flex_layout(ta_rect(0, 0, 120, 60), &options, items, 2, rects));
+  assert(rects[0].w == 120);
+  assert(rects[1].y >= 10);
+}
+
 static void test_edge_cases(void) {
   ta_FlexOptions options = row_options();
   ta_FlexItem items[2];
@@ -357,6 +465,11 @@ int main(void) {
   test_align();
   test_column();
   test_column_grow();
+  test_wrap_rows();
+  test_wrap_justify_per_line();
+  test_wrap_shares_cross_space();
+  test_wrap_column();
+  test_wrap_single_overwide_item();
   test_edge_cases();
   test_deterministic();
   printf("flex layout ok\n");

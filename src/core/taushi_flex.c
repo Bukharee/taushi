@@ -144,20 +144,103 @@ static void flex_distribute(ta_Rect *rects, const ta_FlexItem *items,
   }
 }
 
+/* Starting main-axis size for each item in [first, end). */
+static int flex_line_main(const ta_FlexItem *items, int first, int end,
+  int gap)
+{
+  int total = 0;
+  int i;
+  for (i = first; i < end; i++) {
+    total += flex_item_main(&items[i]);
+  }
+  if (end - first > 1) { total += gap * (end - first - 1); }
+  return total;
+}
+
+/* Largest explicit cross size in [first, end), or 0 when every item fills the
+** line. Used to size a wrapped line before items are stretched. */
+static int flex_line_cross(const ta_FlexItem *items, int first, int end)
+{
+  int cross = 0;
+  int i;
+  for (i = first; i < end; i++) {
+    if (items[i].cross > cross) { cross = items[i].cross; }
+  }
+  return cross;
+}
+
+/* Lay out items [first, end) on one line. `main_start` and `cross_start` are
+** absolute in the main and cross axes. */
+static void flex_layout_line(ta_Rect *rects, const ta_FlexItem *items,
+  int first, int end, int is_row, int main_start, int cross_start,
+  int main_available, int cross_available, const ta_FlexOptions *options)
+{
+  int gap = options->gap > 0 ? options->gap : 0;
+  int count = end - first;
+  int total_main;
+  int free_main;
+  int extra = 0;
+  int offset;
+  int cursor;
+  int i;
+
+  for (i = first; i < end; i++) {
+    flex_rect_set_main(&rects[i], is_row, flex_item_main(&items[i]));
+  }
+
+  total_main = flex_line_main(items, first, end, gap);
+  free_main = main_available - total_main;
+  if (free_main > 0) {
+    flex_distribute(rects + first, items + first, count, is_row, free_main, 1);
+  } else if (free_main < 0) {
+    flex_distribute(rects + first, items + first, count, is_row, -free_main, 0);
+  }
+
+  total_main = 0;
+  for (i = first; i < end; i++) {
+    total_main += flex_rect_main(&rects[i], is_row);
+  }
+  free_main = main_available - (total_main + gap * (count - 1));
+
+  offset = flex_justify_offset(options->justify, free_main, count, &extra);
+  cursor = main_start + offset;
+  for (i = first; i < end; i++) {
+    int main_size = flex_rect_main(&rects[i], is_row);
+    int cross_size = flex_item_cross(&items[i], cross_available);
+    int cross_position = cross_start +
+      flex_cross_offset(options->align, cross_available, cross_size);
+    flex_place(&rects[i], is_row, cursor, main_size, cross_position,
+      cross_size);
+    cursor += main_size;
+    if (i + 1 < end) { cursor += gap + extra; }
+  }
+}
+
+/* End index of the line starting at `first`: as many items as fit in
+** `main_available`, always at least one. */
+static int flex_line_end(const ta_FlexItem *items, int count, int first,
+  int main_available, int gap)
+{
+  int used = 0;
+  int i;
+  for (i = first; i < count; i++) {
+    int need = flex_item_main(&items[i]) + (i > first ? gap : 0);
+    if (i > first && used + need > main_available) { break; }
+    used += need;
+  }
+  if (i == first) { i = first + 1; }
+  return i;
+}
+
 int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
   const ta_FlexItem *items, int count, ta_Rect *rects)
 {
   int is_row;
   int padding;
   int gap;
+  int line_gap;
   int inner_width, inner_height;
   int main_start, cross_start, main_available, cross_available;
-  int total_main = 0;
-  int free_main;
-  int extra = 0;
-  int offset;
-  int cursor;
-  int i;
 
   if (!options || !items || !rects || count < 0) { return 0; }
   if (count == 0) { return 1; }
@@ -165,6 +248,7 @@ int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
   is_row = options->direction != TA_FLEX_COLUMN;
   padding = options->padding > 0 ? options->padding : 0;
   gap = options->gap > 0 ? options->gap : 0;
+  line_gap = options->line_gap > 0 ? options->line_gap : 0;
   inner_width = bounds.w - padding * 2;
   inner_height = bounds.h - padding * 2;
   if (inner_width < 0) { inner_width = 0; }
@@ -182,36 +266,46 @@ int ta_flex_layout(ta_Rect bounds, const ta_FlexOptions *options,
     cross_available = inner_width;
   }
 
-  for (i = 0; i < count; i++) {
-    int size = flex_item_main(&items[i]);
-    flex_rect_set_main(&rects[i], is_row, size);
-    total_main += size;
+  if (!options->wrap) {
+    flex_layout_line(rects, items, 0, count, is_row, main_start, cross_start,
+      main_available, cross_available, options);
+    return 1;
   }
 
-  free_main = main_available - (total_main + gap * (count - 1));
-  if (free_main > 0) {
-    flex_distribute(rects, items, count, is_row, free_main, 1);
-  } else if (free_main < 0) {
-    flex_distribute(rects, items, count, is_row, -free_main, 0);
-  }
+  /* Wrapped: measure each line once, then reuse the space that lines without
+  ** explicit cross sizes leave over. Two passes keep the solver allocation
+  ** free; line counts are small because every line holds at least one item. */
+  {
+    int line_count = 0;
+    int explicit_total = 0;
+    int flexible_lines = 0;
+    int extra_line_cross = 0;
+    int cursor;
+    int first;
 
-  total_main = 0;
-  for (i = 0; i < count; i++) {
-    total_main += flex_rect_main(&rects[i], is_row);
-  }
-  free_main = main_available - (total_main + gap * (count - 1));
+    for (first = 0; first < count;) {
+      int end = flex_line_end(items, count, first, main_available, gap);
+      int cross = flex_line_cross(items, first, end);
+      line_count++;
+      if (cross > 0) { explicit_total += cross; } else { flexible_lines++; }
+      first = end;
+    }
+    if (flexible_lines > 0) {
+      int leftover = cross_available - explicit_total;
+      if (line_count > 1) { leftover -= line_gap * (line_count - 1); }
+      if (leftover > 0) { extra_line_cross = leftover / flexible_lines; }
+    }
 
-  offset = flex_justify_offset(options->justify, free_main, count, &extra);
-  cursor = main_start + offset;
-  for (i = 0; i < count; i++) {
-    int main_size = flex_rect_main(&rects[i], is_row);
-    int cross_size = flex_item_cross(&items[i], cross_available);
-    int cross_position = cross_start +
-      flex_cross_offset(options->align, cross_available, cross_size);
-    flex_place(&rects[i], is_row, cursor, main_size, cross_position,
-      cross_size);
-    cursor += main_size;
-    if (i + 1 < count) { cursor += gap + extra; }
+    cursor = cross_start;
+    for (first = 0; first < count;) {
+      int end = flex_line_end(items, count, first, main_available, gap);
+      int cross = flex_line_cross(items, first, end);
+      if (cross <= 0) { cross = extra_line_cross; }
+      flex_layout_line(rects, items, first, end, is_row, main_start, cursor,
+        main_available, cross, options);
+      cursor += cross + line_gap;
+      first = end;
+    }
   }
   return 1;
 }
