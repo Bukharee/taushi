@@ -865,6 +865,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
     }
     stats->tile_list_overflows = (uint32_t) tile_count;
     stats->dirty_tiles = (uint32_t) cache_update_full(cache, frame);
+    stats->hash_skipped = cache->skipped ? 1u : 0u;
     return (int) stats->dirty_tiles;
   }
 
