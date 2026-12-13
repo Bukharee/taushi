@@ -1007,6 +1007,10 @@ int main(int argc, char **argv) {
     TILE_SIZE, cached_tiles, MAX_TILES));
   assert(ta_cpu_backend_init(&reference_cpu, reference_pixels, WIDTH, HEIGHT,
     TILE_SIZE, reference_tiles, MAX_TILES));
+  /* The reference paints every command for every dirty tile. The cached
+  ** backend uses coarse bins and ordered lists, so this compares the fast
+  ** path against the original full scan. */
+  ta_cache_disable_bins(&reference_cpu.cache);
 
   memset(&desc, 0, sizeof(desc));
   desc.width = ATLAS_SIZE;

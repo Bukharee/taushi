@@ -158,6 +158,7 @@ int main(void) {
     TILE_SIZE, cached_tiles, MAX_TILES));
   assert(ta_cpu_backend_init(&full, full_pixels, WIDTH, HEIGHT,
     TILE_SIZE, full_tiles, MAX_TILES));
+  ta_cache_disable_bins(&full.cache);
 
   for (frame_index = 0; frame_index < 200; frame_index++) {
     int ret;

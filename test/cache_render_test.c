@@ -229,6 +229,9 @@ int main(void) {
     TILE_SIZE, cached_tiles, MAX_TILES));
   assert(ta_cpu_backend_init(&full, full_pixels, WIDTH, HEIGHT,
     TILE_SIZE, full_tiles, MAX_TILES));
+  /* Keep the reference on the full-scan path: cached and full now differ in
+  ** both damage tracking and per-tile list replay. */
+  ta_cache_disable_bins(&full.cache);
 
   memset(&desc, 0, sizeof(desc));
   desc.width = ATLAS_SIZE;

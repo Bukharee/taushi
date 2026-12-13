@@ -46,6 +46,7 @@ src/text/coretext/   optional macOS Core Text backend
 src/text/harfbuzz/   optional HarfBuzz + FreeType backend
 src/components/      themed base widgets, editor skin and token system
 examples/            headless text example
+bench/               cached-vs-forced paint and power harnesses
 demo/                SDL CPU reference demo
 demo/macos/          AppKit + Metal host and mocked editor surface
 test/                headless cache, pixel-equivalence, text and GPU ABI tests
