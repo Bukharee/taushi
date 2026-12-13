@@ -3126,6 +3126,53 @@ void ta_open_popup(ta_Context *context, const char *name) {
 }
 
 
+void ta_set_screen_bounds(ta_Context *context, ta_Rect bounds) {
+  if (!context) { return; }
+  context->screen_bounds = bounds;
+}
+
+
+ta_Rect ta_get_screen_bounds(const ta_Context *context) {
+  return context ? context->screen_bounds : ta_rect(0, 0, 0, 0);
+}
+
+
+ta_Rect ta_clamp_popup_rect(const ta_Context *context, ta_Rect popup,
+  ta_Rect anchor)
+{
+  ta_Rect bounds;
+  int gap_above_anchor, room_below, room_above;
+  if (!context) { return popup; }
+  bounds = context->screen_bounds;
+  if (bounds.w <= 0 || bounds.h <= 0) { return popup; }
+
+  /* Horizontal: match the viewport width at most, then shift inside it. */
+  if (popup.w > bounds.w) { popup.w = bounds.w; }
+  if (popup.x + popup.w > bounds.x + bounds.w) {
+    popup.x = bounds.x + bounds.w - popup.w;
+  }
+  if (popup.x < bounds.x) { popup.x = bounds.x; }
+
+  /* Vertical: mirror the caller's gap above the anchor when the popup would
+  ** overflow the bottom and the space above offers more room. */
+  gap_above_anchor = popup.y - (anchor.y + anchor.h);
+  room_below = bounds.y + bounds.h - (anchor.y + anchor.h) - gap_above_anchor;
+  room_above = anchor.y - bounds.y;
+  if (popup.h > room_below && room_above > room_below) {
+    popup.y = anchor.y - gap_above_anchor - popup.h;
+  }
+
+  /* Pin into the viewport. A popup taller than the viewport starts at its
+  ** top edge and is truncated to its height. */
+  if (popup.h > bounds.h) { popup.h = bounds.h; }
+  if (popup.y + popup.h > bounds.y + bounds.h) {
+    popup.y = bounds.y + bounds.h - popup.h;
+  }
+  if (popup.y < bounds.y) { popup.y = bounds.y; }
+  return popup;
+}
+
+
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
   ta_Container *container = ta_get_container(context, name);
   if (!container) { return; }

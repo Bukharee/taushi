@@ -455,6 +455,11 @@ struct ta_Context {
   /* Explicit frame time in seconds. Hosts and tests advance it; delayed
   ** components such as tooltips must never read a hidden global clock. */
   double time;
+  /* Popup placement viewport in layout coordinates. Set it with
+  ** ta_set_screen_bounds() so selects, menus and other popups can keep
+  ** themselves on screen. A zero rect means the host has no viewport yet and
+  ** popups keep their unclamped placement. */
+  ta_Rect screen_bounds;
   ta_Container *hover_root;
   ta_Container *next_hover_root;
   ta_Container *scroll_target;
@@ -590,6 +595,21 @@ void ta_set_time(ta_Context *context, double seconds);
 /* Open a popup container at an explicit rect, and draw it at that rect while
 ** it stays open. Popups are roots, so z-order is handled by the core. */
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);
+
+/*
+** Popup placement. Hosts call ta_set_screen_bounds() once per frame (or on
+** resize) with the drawable area in layout coordinates. Popups then clamp
+** themselves so they never hang off screen.
+**
+** ta_clamp_popup_rect() keeps `popup` inside the bounds and mirrors the
+** caller's gap above `anchor` when the popup would overflow the bottom and
+** the space above is roomier. A popup taller than the viewport starts at the
+** viewport's top edge. With no bounds set, `popup` is returned unchanged.
+*/
+void ta_set_screen_bounds(ta_Context *context, ta_Rect bounds);
+ta_Rect ta_get_screen_bounds(const ta_Context *context);
+ta_Rect ta_clamp_popup_rect(const ta_Context *context, ta_Rect popup,
+  ta_Rect anchor);
 int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect);
 /* Begin a decorative root at an explicit rect. It is brought to the front,
 ** does not clip to panels and never becomes the hover root, so pointer input
