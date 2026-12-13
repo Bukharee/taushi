@@ -116,8 +116,11 @@ the component kit for its inspector gallery and control surfaces.
   fixed part and the rest, `ta_ui_dock` builds the header/footer/sidebar/main
   editor frame in one call, `ta_ui_stack_begin`/`ta_ui_stack_row` advance
   full-width form rows, `ta_ui_form_row` splits a row into a label cell and a
-  control cell, and `ta_ui_center` places a dialog-sized box. None of them
-  allocate or need a frame.
+  control cell, and `ta_ui_center` places a dialog-sized box. `ta_ui_stack_button`
+  and `ta_ui_stack_form_input` draw a control into the next row, so a form or a
+  dialog contains no rect math at all; the stack is caller-owned and begun once
+  per frame, in the same immediate-mode shape as `ta_layout_row`. None of the
+  helpers allocate or need a frame.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
