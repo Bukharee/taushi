@@ -185,17 +185,66 @@ uint64_t ta_frame_digest(const ta_Frame *frame) {
 }
 
 
-static void hash_texture_revision(unsigned *hash_value, const ta_Frame *frame,
-  ta_TextureId texture_id)
+#define CACHE_TEXTURE_LOOKUP_CAPACITY 128
+
+typedef struct {
+  ta_TextureId ids[CACHE_TEXTURE_LOOKUP_CAPACITY];
+  uint64_t revisions[CACHE_TEXTURE_LOOKUP_CAPACITY];
+  unsigned char used[CACHE_TEXTURE_LOOKUP_CAPACITY];
+} CacheTextureLookup;
+
+static unsigned texture_lookup_slot(ta_TextureId texture_id) {
+  return (unsigned) ((texture_id * 2654435761u) >>
+    (32 - 7));
+}
+
+static void texture_lookup_build(CacheTextureLookup *lookup,
+  const ta_Frame *frame)
 {
   uint32_t texture_index;
-  for (texture_index = 0; texture_index < frame->texture_count;
-      texture_index++) {
-    if (frame->textures[texture_index].id == texture_id) {
-      cache_hash(hash_value, &frame->textures[texture_index].revision,
-        sizeof(frame->textures[texture_index].revision));
-      return;
+  memset(lookup, 0, sizeof(*lookup));
+  if (!frame->textures) { return; }
+  for (texture_index = 0; texture_index < frame->texture_count &&
+      texture_index < CACHE_TEXTURE_LOOKUP_CAPACITY; texture_index++) {
+    ta_TextureId texture_id = frame->textures[texture_index].id;
+    unsigned slot = texture_lookup_slot(texture_id);
+    unsigned probe;
+    for (probe = 0; probe < CACHE_TEXTURE_LOOKUP_CAPACITY; probe++) {
+      unsigned candidate = (slot + probe) % CACHE_TEXTURE_LOOKUP_CAPACITY;
+      if (!lookup->used[candidate] ||
+          lookup->ids[candidate] == texture_id) {
+        lookup->ids[candidate] = texture_id;
+        lookup->revisions[candidate] =
+          frame->textures[texture_index].revision;
+        lookup->used[candidate] = 1;
+        break;
+      }
     }
+  }
+}
+
+static int texture_lookup_revision(const CacheTextureLookup *lookup,
+  ta_TextureId texture_id, uint64_t *revision)
+{
+  unsigned slot = texture_lookup_slot(texture_id);
+  unsigned probe;
+  for (probe = 0; probe < CACHE_TEXTURE_LOOKUP_CAPACITY; probe++) {
+    unsigned candidate = (slot + probe) % CACHE_TEXTURE_LOOKUP_CAPACITY;
+    if (!lookup->used[candidate]) { return 0; }
+    if (lookup->ids[candidate] == texture_id) {
+      *revision = lookup->revisions[candidate];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void hash_texture_revision(unsigned *hash_value,
+  const CacheTextureLookup *lookup, ta_TextureId texture_id)
+{
+  uint64_t revision;
+  if (texture_lookup_revision(lookup, texture_id, &revision)) {
+    cache_hash(hash_value, &revision, sizeof(revision));
   }
 }
 
@@ -206,7 +255,7 @@ static void hash_texture_revision(unsigned *hash_value, const ta_Frame *frame,
 ** invalidate the tile. Glyph/vertex payloads and texture revisions are
 ** dependencies too. */
 static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
-  const ta_Frame *frame)
+  const ta_Frame *frame, const CacheTextureLookup *texture_lookup)
 {
   unsigned hash_value = CACHE_HASH_INITIAL;
   ta_GpuCommand clipped_command = *command;
@@ -241,7 +290,7 @@ static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
     }
   }
   if (command->type == TA_GPU_TEXTURE || command->type == TA_GPU_GLYPHS) {
-    hash_texture_revision(&hash_value, frame, command->texture);
+    hash_texture_revision(&hash_value, texture_lookup, command->texture);
   }
   return hash_value;
 }
@@ -370,9 +419,12 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
       ? TA_CACHE_DIRTY_FORCED : TA_CACHE_DIRTY_NONE;
   }
 
-  /* iterate the display list in drawing order and mix each command into the
-  ** tiles it can affect. clip commands update state but draw nothing. */
-  for (index = 0; index < (int) frame->command_count; index++) {
+  {
+    CacheTextureLookup texture_lookup;
+    texture_lookup_build(&texture_lookup, frame);
+    /* iterate the display list in drawing order and mix each command into the
+    ** tiles it can affect. clip commands update state but draw nothing. */
+    for (index = 0; index < (int) frame->command_count; index++) {
     const ta_GpuCommand *command = &frame->commands[index];
     ta_Rect visible_rect;
     unsigned hash_value;
@@ -397,13 +449,14 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
 
     visible_rect = intersect_rects(command_rect(command), clip);
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
-    hash_value = hash_command(command, visible_rect, frame);
+    hash_value = hash_command(command, visible_rect, frame, &texture_lookup);
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
       dirty_reason = TA_CACHE_DIRTY_DYNAMIC;
     } else if (command->flags & TA_GPU_FLAG_NOCACHE) {
       dirty_reason = TA_CACHE_DIRTY_NOCACHE;
     }
     bin_command(cache, visible_rect, hash_value, dirty_reason);
+    }
   }
 
   /* compare this frame's tile hashes with the previous frame's */
@@ -712,6 +765,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   ta_CacheStats local_stats;
   ta_Rect clip;
   ta_Rect clip_stack[32];
+  CacheTextureLookup texture_lookup;
   int clip_depth = 0;
   int tile_count;
   int tile_index;
@@ -769,6 +823,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   memset(bins->coarse_bits, 0, (size_t) bins->coarse_cols *
     (size_t) bins->coarse_rows * (size_t) bins->coarse_words *
     sizeof(uint64_t));
+  texture_lookup_build(&texture_lookup, frame);
   clip = cache_unclipped_rect;
 
   for (command_index = 0; command_index < frame->command_count;
@@ -799,7 +854,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
     visible_rect = intersect_rects(command_rect(command), clip);
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     bins->command_hashes[command_index] = hash_command(command, visible_rect,
-      frame);
+      frame, &texture_lookup);
     bins->command_visible[command_index] = visible_rect;
     bins->command_clip[command_index] = clip;
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
