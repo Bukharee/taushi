@@ -1,0 +1,172 @@
+/*
+** Cached-vs-forced Metal benchmark.
+**
+** Run under powermetrics (or another external power sampler) to compare the
+** retained path with a forced repaint of the same scene. The numbers printed
+** here are submit time, painted tiles and draw calls; wall power is sampled
+** outside the program so the benchmark does not need special privileges.
+*/
+
+#import <Cocoa/Cocoa.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "taushi.h"
+#include "taushi_metal.h"
+
+#define WIDTH 800
+#define HEIGHT 600
+#define TILE_SIZE 32
+#define MAX_COMMANDS 512
+#define FRAMES 60
+#define SHAPES 160
+
+static ta_GpuCommand commands[MAX_COMMANDS];
+static ta_Frame frame;
+static ta_MetalBackend *metal;
+static ta_Backend *backend;
+static int moving_command;
+
+static double now_ms(void) {
+  return (double) clock() * 1000.0 / (double) CLOCKS_PER_SEC;
+}
+
+static ta_GpuCommand *add_command(ta_GpuCommandType type) {
+  ta_GpuCommand *command = &commands[frame.command_count++];
+  memset(command, 0, sizeof(*command));
+  command->type = type;
+  command->texture = TA_GPU_NO_TEXTURE;
+  return command;
+}
+
+static void add_rect(int x, int y, int width, int height, ta_Color color,
+  uint32_t flags)
+{
+  ta_GpuCommand *command = add_command(TA_GPU_RECT);
+  command->x = (float) x;
+  command->y = (float) y;
+  command->w = (float) width;
+  command->h = (float) height;
+  command->color = color;
+  command->flags = flags;
+}
+
+static void build_scene(void) {
+  unsigned seed = 98765u;
+  int index;
+  memset(commands, 0, sizeof(commands));
+  memset(&frame, 0, sizeof(frame));
+  frame.commands = commands;
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(24, 27, 32, 255),
+    TA_GPU_FLAG_OPAQUE);
+  for (index = 0; index < SHAPES; index++) {
+    int x, y, width, height;
+    seed = seed * 1664525u + 1013904223u;
+    x = (int) (seed % (WIDTH - 80));
+    seed = seed * 1664525u + 1013904223u;
+    y = (int) (seed % (HEIGHT - 60));
+    seed = seed * 1664525u + 1013904223u;
+    width = 20 + (int) (seed % 60);
+    seed = seed * 1664525u + 1013904223u;
+    height = 16 + (int) (seed % 44);
+    switch (index % 4) {
+      case 0:
+        add_rect(x, y, width, height,
+          ta_color((int) (seed & 0xff), 80, 160, 255), 0);
+        break;
+      case 1: {
+        ta_GpuCommand *circle = add_command(TA_GPU_CIRCLE);
+        circle->x = (float) x; circle->y = (float) y;
+        circle->w = (float) width; circle->h = (float) height;
+        circle->color = ta_color(80, (int) (seed & 0xff), 120, 230);
+        break;
+      }
+      case 2: {
+        ta_GpuCommand *ring = add_command(TA_GPU_RING);
+        ring->x = (float) x; ring->y = (float) y;
+        ring->w = (float) width; ring->h = (float) height;
+        ring->p0 = 3.0f;
+        ring->color = ta_color(220, 180, 60, 255);
+        break;
+      }
+      default: {
+        ta_GpuCommand *diamond = add_command(TA_GPU_DIAMOND);
+        diamond->x = (float) x; diamond->y = (float) y;
+        diamond->w = (float) width; diamond->h = (float) height;
+        diamond->color = ta_color(120, 90, 220, 220);
+        break;
+      }
+    }
+  }
+  moving_command = 1;
+}
+
+static void run_phase(const char *name, uint32_t flags, int change_moving) {
+  double total_ms = 0.0;
+  unsigned long painted_tiles = 0;
+  unsigned long draw_calls = 0;
+  unsigned long skipped_frames = 0;
+  int frame_index;
+  for (frame_index = 0; frame_index < FRAMES; frame_index++) {
+    ta_PaintStats stats;
+    double start;
+    int result;
+    if (change_moving) {
+      ta_GpuCommand *command = &commands[moving_command];
+      command->color.r = (unsigned char) (frame_index * 7);
+      command->color.g = (unsigned char) (255 - frame_index * 5);
+    }
+    frame.flags = flags;
+    frame.frame_id++;
+    start = now_ms();
+    result = backend->vt->submit(backend, &frame, &stats);
+    total_ms += now_ms() - start;
+    if (result < 0) {
+      fprintf(stderr, "%s: submit failed with %d\n", name, result);
+      return;
+    }
+    painted_tiles += stats.tiles_painted;
+    draw_calls += stats.draw_calls;
+    if (result == 0) { skipped_frames++; }
+  }
+  printf("%-14s %8.3f ms/frame  %7.1f tiles/frame  %6.1f draws/frame  "
+    "%2lu/%d skipped\n", name, total_ms / FRAMES,
+    (double) painted_tiles / FRAMES, (double) draw_calls / FRAMES,
+    skipped_frames, FRAMES);
+}
+
+int main(void) {
+  @autoreleasepool {
+    ta_MetalConfig config;
+    NSWindow *window;
+    NSView *view;
+    [NSApplication sharedApplication];
+    window = [[NSWindow alloc]
+      initWithContentRect:NSMakeRect(0, 0, WIDTH, HEIGHT)
+      styleMask:NSWindowStyleMaskBorderless
+      backing:NSBackingStoreBuffered defer:NO];
+    view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
+    [window setContentView:view];
+    memset(&config, 0, sizeof(config));
+    config.command_capacity = MAX_COMMANDS;
+    config.glyph_capacity = 16;
+    config.vertex_capacity = 16;
+    config.texture_capacity = 4;
+    config.tile_size = TILE_SIZE;
+    metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, &config);
+    if (!metal) {
+      fprintf(stderr, "Metal backend creation failed\n");
+      return 1;
+    }
+    backend = ta_metal_backend(metal);
+    build_scene();
+    printf("taushi Metal bench: %dx%d, %d commands\n", WIDTH, HEIGHT,
+      frame.command_count);
+    run_phase("warmup", TA_FRAME_FORCE_PAINT, 0);
+    run_phase("idle", TA_FRAME_ALLOW_SKIP, 0);
+    run_phase("local change", TA_FRAME_ALLOW_SKIP, 1);
+    run_phase("forced paint", TA_FRAME_FORCE_PAINT, 1);
+    ta_metal_destroy(metal);
+  }
+  return 0;
+}

@@ -86,7 +86,13 @@ No Homebrew path is hardcoded. The current HarfBuzz backend is source/tree
 only; it is not part of the installed package yet.
 
 The CPU reference demo and the Metal demo both settle to
-`all 475 tiles cached` and skip painting when nothing changes.
+`all 475 tiles cached` and skip painting when nothing changes. The SDL demo
+toggles a tile-density/dirty heatmap with F1.
+
+`./build/taushi-paint-bench` compares idle, locally changed and forced repaint
+frames through the reference backend. On macOS, build the Metal backend and use
+`sudo bench/power_bench.sh` to sample GPU power while
+`./build/taushi-metal-paint-bench` runs the same phases.
 
 The native editor in `areator/apps/editor-native` is the current integration
 test. It consumes taushi from a sibling checkout (`-DTAUSHI_DIR=...`) and uses

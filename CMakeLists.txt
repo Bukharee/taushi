@@ -425,6 +425,22 @@ endif()
 #-----------------------------------------------------------------------------
 
 if(TAUSHI_BUILD_DEMOS)
+  add_executable(taushi-paint-bench bench/paint_bench.c)
+  target_link_libraries(taushi-paint-bench PRIVATE taushi_cpu)
+  taushi_warnings(taushi-paint-bench)
+
+  if(APPLE AND TARGET taushi_metal)
+    add_executable(taushi-metal-paint-bench bench/metal_paint_bench.m)
+    target_compile_options(taushi-metal-paint-bench PRIVATE
+      -fobjc-arc -fmodules)
+    target_link_libraries(taushi-metal-paint-bench PRIVATE
+      taushi_metal
+      ${TAUSHI_COCOA_FRAMEWORK}
+      ${TAUSHI_METAL_FRAMEWORK}
+      ${TAUSHI_QUARTZCORE_FRAMEWORK})
+    taushi_warnings(taushi-metal-paint-bench)
+  endif()
+
   if(APPLE AND TARGET taushi_metal AND TARGET taushi_text_coretext)
     add_executable(taushi-metal-demo
       demo/macos/main.m
