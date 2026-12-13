@@ -23,7 +23,7 @@
 ** pixels and no platform resources.
 */
 
-#define TA_DISPLAY_ABI_VERSION 0x00010001u
+#define TA_DISPLAY_ABI_VERSION 0x00020000u
 #define TA_GPU_COMMAND_SIZE 64
 #define TA_GPU_NO_TEXTURE 0xffffffffu
 

@@ -109,6 +109,8 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
 ** command list builder
 **============================================================================*/
 
+#define TA_GPU_COMPOSITION_DEPTH 16
+
 typedef struct {
   ta_GpuCommand *commands;
   uint32_t command_capacity;
@@ -119,6 +121,10 @@ typedef struct {
   ta_Glyph *glyphs;
   uint32_t glyph_capacity;
   uint32_t glyph_count;
+  /* Open alpha/shape scopes. The matching end patches the begin command's
+  ** bounds with the union of its children. */
+  uint32_t composition_commands[TA_GPU_COMPOSITION_DEPTH];
+  int composition_depth;
 } ta_GpuList;
 
 void ta_gpu_list_init(ta_GpuList *list,

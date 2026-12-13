@@ -146,6 +146,30 @@ int main(void) {
     1.0f, 0.0f, 0.0f, 1.0f, 5.0f, 6.0f)->type == TA_GPU_TRANSFORM_PUSH);
   assert(ta_gpu_transform_pop(&list)->type == TA_GPU_TRANSFORM_POP);
 
+  /* The builder patches group bounds from its children, so frames built with
+  ** the public helpers pass the same group validation as core frames. */
+  ta_gpu_list_reset(&list);
+  {
+    ta_GpuCommand *begin = ta_gpu_alpha_begin(&list,
+      ta_rect(10, 10, 10, 10), 0.5f);
+    ta_GpuCommand *child = ta_gpu_rect(&list, ta_rect(20, 20, 30, 40),
+      color, 0.0f);
+    ta_GpuCommand *end = ta_gpu_alpha_end(&list);
+    ta_Frame built_frame;
+    ta_PaintValidation built_validation;
+    assert(begin && child && end);
+    assert(begin->x == 10 && begin->y == 10);
+    assert(begin->w == 40 && begin->h == 50);
+    assert(end->x == 10 && end->y == 10);
+    assert(end->w == 40 && end->h == 50);
+    memset(&built_frame, 0, sizeof(built_frame));
+    built_frame.commands = list.commands;
+    built_frame.command_count = list.command_count;
+    assert(ta_frame_validate(&built_frame,
+      TA_FRAME_VALIDATE_GROUP_BOUNDS, &built_validation) ==
+      TA_PAINT_STATUS_PAINTED);
+  }
+
   {
     ta_Frame frame;
     ta_PaintValidation validation;
@@ -198,7 +222,13 @@ int main(void) {
     assert(ta_frame_validate(&frame, 0, &validation) ==
       TA_PAINT_STATUS_ERROR_INVALID);
     assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
+    valid_commands[1].x = 2000000000.0f;
+    valid_commands[1].w = 2000000000.0f;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
 
+    valid_commands[1].x = 0;
     valid_commands[1].w = 10;
     valid_commands[1].type = (ta_GpuCommandType) 100;
     assert(ta_frame_validate(&frame, 0, &validation) ==
@@ -244,6 +274,32 @@ int main(void) {
         TA_FRAME_VALIDATE_GROUP_BOUNDS, &validation) ==
         TA_PAINT_STATUS_PAINTED);
     }
+
+    /* Alpha and shape scopes must close in order, not interleave. */
+    {
+      ta_GpuCommand mixed_commands[4];
+      ta_Frame mixed_frame;
+      memset(&mixed_frame, 0, sizeof(mixed_frame));
+      memset(mixed_commands, 0, sizeof(mixed_commands));
+      mixed_commands[0].type = TA_GPU_SHAPES_BEGIN;
+      mixed_commands[0].x = 0; mixed_commands[0].y = 0;
+      mixed_commands[0].w = 100; mixed_commands[0].h = 100;
+      mixed_commands[1].type = TA_GPU_ALPHA_BEGIN;
+      mixed_commands[1].x = 0; mixed_commands[1].y = 0;
+      mixed_commands[1].w = 100; mixed_commands[1].h = 100;
+      mixed_commands[2].type = TA_GPU_SHAPES_END;
+      mixed_commands[2].x = 0; mixed_commands[2].y = 0;
+      mixed_commands[2].w = 100; mixed_commands[2].h = 100;
+      mixed_commands[3].type = TA_GPU_ALPHA_END;
+      mixed_commands[3].x = 0; mixed_commands[3].y = 0;
+      mixed_commands[3].w = 100; mixed_commands[3].h = 100;
+      mixed_frame.commands = mixed_commands;
+      mixed_frame.command_count = 4;
+      assert(ta_frame_validate(&mixed_frame, 0, &validation) ==
+        TA_PAINT_STATUS_ERROR_INVALID);
+      assert(validation.reason == TA_PAINT_UNBALANCED_GROUP);
+      assert(validation.command_index == 2);
+    }
   }
 
   backend.vt = &dummy_vtable;
@@ -258,7 +314,7 @@ int main(void) {
   assert(ta_backend_abi_compatible(backend.vt));
   {
     ta_BackendVTable bad = dummy_vtable;
-    bad.abi_version = 0x00020000u;
+    bad.abi_version = 0x00030000u;
     assert(!ta_backend_abi_compatible(&bad));
   }
   assert(backend.vt->init(&backend, &surface) == 1);

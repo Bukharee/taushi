@@ -33,6 +33,101 @@ static ta_GpuCommand *push_command(ta_GpuList *list, ta_GpuCommandType type) {
   return cmd;
 }
 
+static void set_rect(ta_GpuCommand *cmd, ta_Rect rect);
+
+static ta_Rect empty_rect(void) {
+  ta_Rect rect = { 0, 0, 0, 0 };
+  return rect;
+}
+
+static ta_Rect union_rect(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
+  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+  min_x = first_rect.x < second_rect.x ? first_rect.x : second_rect.x;
+  min_y = first_rect.y < second_rect.y ? first_rect.y : second_rect.y;
+  max_x = first_rect.x + first_rect.w > second_rect.x + second_rect.w
+    ? first_rect.x + first_rect.w : second_rect.x + second_rect.w;
+  max_y = first_rect.y + first_rect.h > second_rect.y + second_rect.h
+    ? first_rect.y + first_rect.h : second_rect.y + second_rect.h;
+  {
+    ta_Rect rect = { min_x, min_y, max_x - min_x, max_y - min_y };
+    return rect;
+  }
+}
+
+static ta_Rect list_child_bounds(const ta_GpuList *list,
+  uint32_t begin_index)
+{
+  ta_Rect bounds = empty_rect();
+  uint32_t command_index;
+  for (command_index = begin_index + 1;
+      command_index < list->command_count; command_index++) {
+    const ta_GpuCommand *command = &list->commands[command_index];
+    switch (command->type) {
+      case TA_GPU_CLIP_SET:
+      case TA_GPU_CLIP_PUSH:
+      case TA_GPU_CLIP_POP:
+      case TA_GPU_TRANSFORM_PUSH:
+      case TA_GPU_TRANSFORM_POP:
+      case TA_GPU_SHAPES_BEGIN:
+      case TA_GPU_ALPHA_BEGIN:
+        break;
+      default:
+        if (command->w > 0.0f && command->h > 0.0f) {
+          ta_Rect command_rect = { (int) command->x, (int) command->y,
+            (int) command->w, (int) command->h };
+          bounds = union_rect(bounds, command_rect);
+        }
+        break;
+    }
+  }
+  return bounds;
+}
+
+static ta_GpuCommand *begin_composition(ta_GpuList *list,
+  ta_GpuCommandType type)
+{
+  ta_GpuCommand *command;
+  if (!list->commands ||
+      list->command_count >= list->command_capacity ||
+      list->composition_depth >= TA_GPU_COMPOSITION_DEPTH) {
+    return NULL;
+  }
+  command = push_command(list, type);
+  if (!command) { return NULL; }
+  list->composition_commands[list->composition_depth++] =
+    list->command_count - 1;
+  return command;
+}
+
+static ta_GpuCommand *end_composition(ta_GpuList *list,
+  ta_GpuCommandType type)
+{
+  ta_GpuCommand *command;
+  ta_Rect bounds;
+  uint32_t begin_index;
+  ta_GpuCommand *begin;
+  if (!list->commands || list->command_count >= list->command_capacity) {
+    return NULL;
+  }
+  if (list->composition_depth <= 0) {
+    return push_command(list, type);
+  }
+  begin_index = list->composition_commands[--list->composition_depth];
+  begin = &list->commands[begin_index];
+  {
+    ta_Rect begin_bounds = { (int) begin->x, (int) begin->y,
+      (int) begin->w, (int) begin->h };
+    bounds = union_rect(begin_bounds,
+      list_child_bounds(list, begin_index));
+  }
+  set_rect(begin, bounds);
+  command = push_command(list, type);
+  if (command) { set_rect(command, bounds); }
+  return command;
+}
+
 static void set_rect(ta_GpuCommand *cmd, ta_Rect rect) {
   cmd->x = (float) rect.x;
   cmd->y = (float) rect.y;
@@ -89,6 +184,7 @@ void ta_gpu_list_reset(ta_GpuList *list) {
   list->command_count = 0;
   list->vertex_count = 0;
   list->glyph_count = 0;
+  list->composition_depth = 0;
 }
 
 
@@ -231,7 +327,7 @@ ta_GpuCommand *ta_gpu_clip_pop(ta_GpuList *list) {
 ta_GpuCommand *ta_gpu_alpha_begin(ta_GpuList *list,
   ta_Rect bounds, float opacity)
 {
-  ta_GpuCommand *cmd = push_command(list, TA_GPU_ALPHA_BEGIN);
+  ta_GpuCommand *cmd = begin_composition(list, TA_GPU_ALPHA_BEGIN);
   if (cmd) {
     set_rect(cmd, bounds);
     cmd->p0 = opacity;
@@ -241,14 +337,14 @@ ta_GpuCommand *ta_gpu_alpha_begin(ta_GpuList *list,
 
 
 ta_GpuCommand *ta_gpu_alpha_end(ta_GpuList *list) {
-  return push_command(list, TA_GPU_ALPHA_END);
+  return end_composition(list, TA_GPU_ALPHA_END);
 }
 
 
 ta_GpuCommand *ta_gpu_shapes_begin(ta_GpuList *list, ta_Rect bounds,
   ta_Color fill, ta_Color outline, float outline_width)
 {
-  ta_GpuCommand *cmd = push_command(list, TA_GPU_SHAPES_BEGIN);
+  ta_GpuCommand *cmd = begin_composition(list, TA_GPU_SHAPES_BEGIN);
   if (cmd) {
     set_rect(cmd, bounds);
     cmd->color = fill;
@@ -260,7 +356,7 @@ ta_GpuCommand *ta_gpu_shapes_begin(ta_GpuList *list, ta_Rect bounds,
 
 
 ta_GpuCommand *ta_gpu_shapes_end(ta_GpuList *list) {
-  return push_command(list, TA_GPU_SHAPES_END);
+  return end_composition(list, TA_GPU_SHAPES_END);
 }
 
 
@@ -339,6 +435,7 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
   ta_PaintValidation local;
   ta_Rect group_bounds[32];
   ta_Rect group_union[32];
+  int group_kind[32];
   int group_stack = 0;
   int clip_depth = 0;
   int group_depth = 0;
@@ -377,12 +474,17 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
       command->type == TA_GPU_ALPHA_END;
     int reason = TA_PAINT_VALID;
     int stack_index;
+    int64_t right = (int64_t) command_bounds.x + command_bounds.w;
+    int64_t bottom = (int64_t) command_bounds.y + command_bounds.h;
     if (!isfinite(command->x) || !isfinite(command->y) ||
         !isfinite(command->w) || !isfinite(command->h) ||
         command->x <= (float) INT_MIN || command->x >= (float) INT_MAX ||
         command->y <= (float) INT_MIN || command->y >= (float) INT_MAX ||
         command->w <= (float) INT_MIN || command->w >= (float) INT_MAX ||
         command->h <= (float) INT_MIN || command->h >= (float) INT_MAX) {
+      reason = TA_PAINT_INVALID_BOUNDS;
+    } else if (right < INT_MIN || right > INT_MAX ||
+               bottom < INT_MIN || bottom > INT_MAX) {
       reason = TA_PAINT_INVALID_BOUNDS;
     } else if (command->type == TA_GPU_NONE ||
         (command->type >= TA_GPU_COUNT &&
@@ -436,27 +538,35 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
       } else {
         group_bounds[group_stack] = command_bounds;
         group_union[group_stack] = validation_rect(0, 0, 0, 0);
+        group_kind[group_stack] = (int) command->type;
         group_stack++;
       }
       if (command->type == TA_GPU_SHAPES_BEGIN) { group_depth++; }
       else { alpha_depth++; }
     } else if (is_group_end) {
-      if ((options & TA_FRAME_VALIDATE_GROUP_BOUNDS) && group_stack > 0 &&
-          (!validation_contains(group_bounds[group_stack - 1],
-            group_union[group_stack - 1]) ||
-           !validation_contains(command_bounds,
-            group_union[group_stack - 1]))) {
-        reason = TA_PAINT_GROUP_BOUNDS;
-      }
-      if (group_stack > 0) { group_stack--; }
-      if (command->type == TA_GPU_SHAPES_END) {
-        if (group_depth > 0) { group_depth--; }
-      } else if (alpha_depth > 0) {
-        alpha_depth--;
-      }
-      for (stack_index = 0; stack_index < group_stack; stack_index++) {
-        group_union[stack_index] = validation_union(
-          group_union[stack_index], command_bounds);
+      ta_GpuCommandType expected = command->type == TA_GPU_SHAPES_END
+        ? TA_GPU_SHAPES_BEGIN : TA_GPU_ALPHA_BEGIN;
+      if (group_stack <= 0 ||
+          group_kind[group_stack - 1] != (int) expected) {
+        reason = TA_PAINT_UNBALANCED_GROUP;
+      } else {
+        if ((options & TA_FRAME_VALIDATE_GROUP_BOUNDS) &&
+            (!validation_contains(group_bounds[group_stack - 1],
+              group_union[group_stack - 1]) ||
+             !validation_contains(command_bounds,
+              group_union[group_stack - 1]))) {
+          reason = TA_PAINT_GROUP_BOUNDS;
+        }
+        group_stack--;
+        if (command->type == TA_GPU_SHAPES_END) {
+          if (group_depth > 0) { group_depth--; }
+        } else if (alpha_depth > 0) {
+          alpha_depth--;
+        }
+        for (stack_index = 0; stack_index < group_stack; stack_index++) {
+          group_union[stack_index] = validation_union(
+            group_union[stack_index], command_bounds);
+        }
       }
     } else if (is_draw_command_type(command->type)) {
       for (stack_index = 0; stack_index < group_stack; stack_index++) {
