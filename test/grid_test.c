@@ -284,6 +284,31 @@ static void test_edge_cases(void) {
   assert(rects[0].x == 0 && rects[0].y == 0);
 }
 
+static void test_measure(void) {
+  ta_GridOptions options = grid_options();
+  ta_GridTrack columns[3] = {
+    fixed_track(100), fixed_track(50), weight_track(1)
+  };
+  ta_GridTrack rows[2] = { fixed_track(20), weight_track(1) };
+  int width = -1;
+  int height = -1;
+
+  options.column_gap = 8;
+  options.row_gap = 4;
+  options.padding = 6;
+  /* Weighted tracks are ignored; the fixed ones plus gaps and padding are the
+  ** requirement. */
+  ta_grid_measure(columns, 3, rows, 2, &options, &width, &height);
+  assert(width == 100 + 50 + 8 * 2 + 6 * 2);
+  assert(height == 20 + 4 + 6 * 2);
+
+  ta_grid_measure(columns, 3, rows, 2, &options, NULL, NULL);
+  ta_grid_measure(NULL, 0, rows, 2, &options, &width, &height);
+  assert(width == 0 && height == 0);
+  ta_grid_measure(columns, 3, rows, 2, NULL, &width, &height);
+  assert(width == 0 && height == 0);
+}
+
 /* The integrated grid: ta_layout_grid() feeds ta_layout_next(), which offsets
 ** the solved rects into the layout body like every other layout call. */
 static void test_layout_integration(void) {
@@ -374,6 +399,7 @@ int main(void) {
   test_spans();
   test_out_of_range_is_clamped();
   test_edge_cases();
+  test_measure();
   test_layout_integration();
   printf("grid layout ok\n");
   return 0;

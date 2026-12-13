@@ -880,6 +880,13 @@ int ta_grid_layout(ta_Rect bounds, const ta_GridOptions *options,
   const ta_GridTrack *rows, int row_count,
   const ta_GridPlacement *placements, int count, ta_Rect *rects);
 
+/* The size the fixed tracks ask for, including gaps and padding. Weighted
+** tracks contribute nothing, since they only take space the caller already
+** has. Either output pointer may be NULL. */
+void ta_grid_measure(const ta_GridTrack *columns, int column_count,
+  const ta_GridTrack *rows, int row_count, const ta_GridOptions *options,
+  int *width_out, int *height_out);
+
 /* Start a grid at the layout's next free line. The following ta_layout_next()
 ** calls return one rect per cell, so a form or a panel mosaic needs no rect
 ** math. A `height` of zero uses the height the fixed row tracks ask for; with

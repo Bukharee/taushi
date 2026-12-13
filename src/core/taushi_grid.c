@@ -170,3 +170,29 @@ int ta_grid_layout(ta_Rect bounds, const ta_GridOptions *options,
   }
   return 1;
 }
+
+void ta_grid_measure(const ta_GridTrack *columns, int column_count,
+  const ta_GridTrack *rows, int row_count, const ta_GridOptions *options,
+  int *width_out, int *height_out)
+{
+  int padding;
+  int column_gap;
+  int row_gap;
+  int width;
+  int height;
+
+  if (width_out) { *width_out = 0; }
+  if (height_out) { *height_out = 0; }
+  if (!options || !columns || !rows || column_count <= 0 || row_count <= 0) {
+    return;
+  }
+  padding = grid_spacing(options->padding);
+  column_gap = grid_spacing(options->column_gap);
+  row_gap = grid_spacing(options->row_gap);
+  width = grid_total_fixed(columns, column_count) +
+    column_gap * (column_count - 1) + padding * 2;
+  height = grid_total_fixed(rows, row_count) +
+    row_gap * (row_count - 1) + padding * 2;
+  if (width_out) { *width_out = width; }
+  if (height_out) { *height_out = height; }
+}
