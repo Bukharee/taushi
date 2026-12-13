@@ -7,14 +7,57 @@
 
 #include "taushi_ui_internal.h"
 
+static int select_visible_rows(ta_Context *context, const ta_UiTheme *theme,
+  int count);
+
 static ta_Rect select_popup_rect(ta_Context *context, const ta_UiTheme *theme,
   ta_Rect anchor, int count)
 {
-  int item_height = theme->control_sm;
-  int height = count * item_height + (count - 1) * theme->gap +
+  int rows = select_visible_rows(context, theme, count);
+  int height = rows * theme->control_sm + (rows - 1) * theme->gap +
     theme->pad_x * 2;
   ta_Rect popup = ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
   return ta_clamp_popup_rect(context, popup, anchor);
+}
+
+/* How many rows fit on screen. Without a viewport every row is shown, so hosts
+** that never set bounds keep the old unscrolled behavior. */
+static int select_visible_rows(ta_Context *context, const ta_UiTheme *theme,
+  int count)
+{
+  ta_Rect bounds = ta_get_screen_bounds(context);
+  int row_height = theme->control_sm + theme->gap;
+  int rows;
+  if (bounds.h <= 0 || row_height <= 0) { return count; }
+  rows = (bounds.h - theme->pad_x * 2) / row_height;
+  if (rows < 1) { rows = 1; }
+  if (rows > count) { rows = count; }
+  return rows;
+}
+
+/* Keep the active row inside the visible window, clamping the window to the
+** list bounds. Idempotent, so it is safe to call after any edit to the active
+** row and before drawing. */
+static void select_sync_scroll(ta_Context *context, const ta_UiTheme *theme,
+  int count)
+{
+  int rows = select_visible_rows(context, theme, count);
+  int active = context->ui_select_active;
+  int scroll = context->ui_select_scroll;
+  if (rows >= count) {
+    context->ui_select_scroll = 0;
+    return;
+  }
+  if (active < 0) { active = 0; }
+  if (active >= count) { active = count - 1; }
+  if (active < scroll) {
+    scroll = active;
+  } else if (active >= scroll + rows) {
+    scroll = active - rows + 1;
+  }
+  if (scroll > count - rows) { scroll = count - rows; }
+  if (scroll < 0) { scroll = 0; }
+  context->ui_select_scroll = scroll;
 }
 
 static int select_contains_point(ta_Rect rect, ta_Vec2 point)
@@ -206,6 +249,8 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     context->ui_popup_frame = context->frame;
     context->popup_modal = 1;
     context->ui_select_active = *selected;
+    context->ui_select_scroll = 0;
+    select_sync_scroll(context, theme, count);
     tui_type_ahead_reset(context);
     opened = 1;
   }
@@ -214,8 +259,10 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     *selected >= 0 && *selected < count ? labels[*selected] : "", id);
 
   if (context->ui_popup_owner == id && !opened) {
-    ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
+    ta_Rect popup_rect;
     int open;
+    select_sync_scroll(context, theme, count);
+    popup_rect = select_popup_rect(context, theme, rect, count);
     ta_push_id(context, &id, (int) sizeof(id));
     open = ta_begin_popup_at(context, "!select", popup_rect);
     ta_pop_id(context);
@@ -223,14 +270,20 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       select_close_popup(context, id);
     } else {
       int width = -1;
+      int rows = select_visible_rows(context, theme, count);
+      int first = context->ui_select_scroll;
+      int last = first + rows;
       context->popup_modal = 1;
       ta_layout_row(context, 1, &width, theme->control_sm);
       for (i = 0; i < count; i++) {
         ta_Rect item = ta_layout_next(context);
-        ta_Id item_id = ta_get_id(context, labels[i],
-          (int) strlen(labels[i]));
+        ta_Id item_id;
         int item_hover;
         int item_requested;
+        /* Rows outside the visible window keep their layout advance so the
+        ** visible rows stay pixel-aligned, but draw and hit-test nothing. */
+        if (i < first || i >= last) { continue; }
+        item_id = ta_get_id(context, labels[i], (int) strlen(labels[i]));
         ta_update_control(context, item_id, item, TA_OPT_POPUP_CHILD);
         item_hover = context->hover == item_id;
         item_requested = ta_accessibility_consume_press(context, item_id);

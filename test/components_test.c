@@ -1365,6 +1365,70 @@ static void test_select_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
   ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
 }
 
+static void test_select_scroll(ta_Context *ctx, const ta_Ui *ui) {
+  const char *labels[30];
+  char names[30][12];
+  const ta_UiTheme *theme = ui->theme;
+  ta_Rect rect = ta_rect(100, 100, 200, 28);
+  int rows = (600 - theme->pad_x * 2) /
+    (theme->control_sm + theme->gap);
+  int height;
+  int selected = 0;
+  int i;
+
+  for (i = 0; i < 30; i++) {
+    snprintf(names[i], sizeof(names[i]), "Item %d", i);
+    labels[i] = names[i];
+  }
+  if (rows > 30) { rows = 30; }
+  height = rows * theme->control_sm + (rows - 1) * theme->gap +
+    theme->pad_x * 2;
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+  open_select_with_keyboard(ctx, ui, rect, labels, 30, &selected, 77);
+  {
+    ta_Rect popup = select_popup_container_rect(ctx, 77);
+    assert(popup.h == height);
+    assert(popup.y + popup.h <= 600);
+  }
+  assert(ctx->ui_select_scroll == 0);
+
+  /* End jumps to the last row and scrolls the window to the bottom. */
+  press_select_key(ctx, ui, rect, labels, 30, &selected, 77, TA_KEY_END);
+  assert(ctx->ui_select_active == 29);
+  assert(ctx->ui_select_scroll == 30 - rows);
+
+  /* Home returns to the top. */
+  press_select_key(ctx, ui, rect, labels, 30, &selected, 77, TA_KEY_HOME);
+  assert(ctx->ui_select_scroll == 0);
+
+  /* Stepping down advances the window only at the bottom edge. */
+  for (i = 0; i < rows; i++) {
+    press_select_key(ctx, ui, rect, labels, 30, &selected, 77, TA_KEY_DOWN);
+  }
+  assert(ctx->ui_select_active == rows);
+  assert(ctx->ui_select_scroll == 1);
+
+  /* The first visible row is `scroll`, not row 0. */
+  {
+    ta_Rect popup = select_popup_container_rect(ctx, 77);
+    int x = popup.x + 20;
+    int y = popup.y + theme->pad_x +
+      ctx->ui_select_scroll * (theme->control_sm + theme->gap) +
+      theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    draw_select(ctx, ui, rect, labels, 30, &selected, 77);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    draw_select(ctx, ui, rect, labels, 30, &selected, 77);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    draw_select(ctx, ui, rect, labels, 30, &selected, 77);
+  }
+  assert(selected == 1);
+  assert(ctx->ui_popup_owner == 0);
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+}
+
 static void test_select_outside_click(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
@@ -2078,6 +2142,7 @@ int main(void) {
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
   test_select_popup_clamp(ctx, &ui);
+  test_select_scroll(ctx, &ui);
   test_select_outside_click(ctx, &ui);
   test_number_steps_and_locale(ctx, &ui);
   test_menu(ctx, &ui);
