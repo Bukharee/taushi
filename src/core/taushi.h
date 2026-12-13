@@ -880,6 +880,18 @@ int ta_grid_layout(ta_Rect bounds, const ta_GridOptions *options,
   const ta_GridTrack *rows, int row_count,
   const ta_GridPlacement *placements, int count, ta_Rect *rects);
 
+/* Start a grid at the layout's next free line. The following ta_layout_next()
+** calls return one rect per cell, so a form or a panel mosaic needs no rect
+** math. A `height` of zero uses the height the fixed row tracks ask for; with
+** weighted rows pass the available height. Returns nonzero when the grid was
+** solved, with the same fixed TA_MAX_WIDTHS limit and fallback as
+** ta_layout_flex. */
+int ta_layout_grid(ta_Context *context, int items,
+  const ta_GridOptions *grid_options,
+  const ta_GridTrack *columns, int column_count,
+  const ta_GridTrack *rows, int row_count,
+  const ta_GridPlacement *placements, int height);
+
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
 int ta_mouse_over(ta_Context *context, ta_Rect rect);

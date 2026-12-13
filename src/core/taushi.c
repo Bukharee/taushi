@@ -1138,6 +1138,63 @@ int ta_layout_flex(ta_Context *context, int items,
 }
 
 
+int ta_layout_grid(ta_Context *context, int items,
+  const ta_GridOptions *grid_options,
+  const ta_GridTrack *columns, int column_count,
+  const ta_GridTrack *rows, int row_count,
+  const ta_GridPlacement *placements, int height)
+{
+  ta_Layout *layout = get_layout(context);
+  ta_Style *style = context->style;
+  ta_Rect block;
+  int padding;
+  int computed = 0;
+  int i;
+
+  layout->solved_count = 0;
+  layout->solved_index = 0;
+  if (!grid_options || !columns || !rows || !placements ||
+      column_count <= 0 || row_count <= 0 || items <= 0) {
+    ta_layout_row(context, 1, NULL, height);
+    return 0;
+  }
+  if (items > TA_MAX_WIDTHS) {
+    ta_layout_row(context, TA_MAX_WIDTHS, NULL, height);
+    return 0;
+  }
+
+  block = ta_rect(layout->indent, layout->next_row,
+    layout->body.w - layout->indent, height);
+  if (block.w < 0) { block.w = 0; }
+
+  padding = grid_options->padding > 0 ? grid_options->padding : 0;
+  if (height <= 0) {
+    /* content height: what the fixed tracks ask for */
+    int row_gap = grid_options->row_gap > 0 ? grid_options->row_gap : 0;
+    for (i = 0; i < row_count; i++) {
+      if (rows[i].fixed > 0) { computed += rows[i].fixed; }
+    }
+    computed += row_gap * (row_count - 1) + padding * 2;
+    if (computed <= 0) { computed = style->size.y + style->padding * 2; }
+    block.h = computed;
+  }
+
+  if (!ta_grid_layout(block, grid_options, columns, column_count, rows,
+      row_count, placements, items, layout->solved_rects)) {
+    ta_layout_row(context, items, NULL, block.h);
+    return 0;
+  }
+  layout->items = items;
+  layout->item_index = 0;
+  layout->size.y = block.h;
+  layout->solved_count = items;
+  layout->solved_index = 0;
+  layout->next_row = ta_max(layout->next_row, block.y + block.h +
+    style->spacing);
+  return 1;
+}
+
+
 void ta_layout_width(ta_Context *context, int width) {
   get_layout(context)->size.x = width;
 }

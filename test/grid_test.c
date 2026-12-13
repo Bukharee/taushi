@@ -11,6 +11,18 @@
 #include <stdio.h>
 #include <string.h>
 #include "taushi.h"
+#include "taushi_memory.h"
+
+static int text_width(ta_Font font, const char *string, int length) {
+  (void) font;
+  if (length < 0) { length = (int) strlen(string); }
+  return length * 8;
+}
+
+static int text_height(ta_Font font) {
+  (void) font;
+  return 16;
+}
 
 static int same_rect(ta_Rect a, ta_Rect b) {
   return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
@@ -272,6 +284,88 @@ static void test_edge_cases(void) {
   assert(rects[0].x == 0 && rects[0].y == 0);
 }
 
+/* The integrated grid: ta_layout_grid() feeds ta_layout_next(), which offsets
+** the solved rects into the layout body like every other layout call. */
+static void test_layout_integration(void) {
+  _Alignas(16) unsigned char memory[1024 * 1024];
+  ta_MemoryArena arena;
+  ta_Context *ctx;
+  ta_GridOptions options = grid_options();
+  ta_GridTrack columns[2];
+  ta_GridTrack rows[2];
+  ta_GridPlacement cells[4];
+  ta_Rect got[4];
+  ta_Rect body;
+  int i;
+
+  assert(ta_arena_init(&arena, memory, sizeof(memory)));
+  ctx = ta_context_create(&arena, NULL);
+  assert(ctx);
+  ctx->text_width = text_width;
+  ctx->text_height = text_height;
+
+  columns[0] = fixed_track(100);
+  columns[1] = weight_track(1);
+  rows[0] = fixed_track(20);
+  rows[1] = fixed_track(30);
+  cells[0] = cell(0, 0);
+  cells[1] = cell(1, 0);
+  cells[2] = cell(0, 1);
+  cells[3] = cell(1, 1);
+
+  ta_begin(ctx);
+  assert(ta_begin_window(ctx, "grid", ta_rect(20, 30, 300, 300)));
+  body = ta_get_current_container(ctx)->body;
+  /* Zero height sizes the block from the fixed row tracks. */
+  assert(ta_layout_grid(ctx, 4, &options, columns, 2, rows, 2, cells, 0));
+  for (i = 0; i < 4; i++) { got[i] = ta_layout_next(ctx); }
+
+  assert(got[0].w == 100 && got[1].x == got[0].x + 100);
+  assert(got[0].h == 20 && got[2].y == got[0].y + 20 && got[2].h == 30);
+  assert(got[3].y == got[2].y);
+  assert(got[2].x == got[0].x && got[3].x == got[1].x);
+  assert(got[1].w == got[3].w);
+  /* The columns tile the layout body, which is the container body inset by the
+  ** style padding. */
+  assert(got[0].x == body.x + ctx->style->padding);
+  assert(got[1].x + got[1].w == body.x + body.w - ctx->style->padding);
+
+  /* Consuming past the last cell yields an empty rect. */
+  {
+    ta_Rect extra = ta_layout_next(ctx);
+    assert(extra.w == 0);
+  }
+
+  /* An explicit height splits weighted rows. */
+  {
+    ta_GridTrack weighted[2];
+    ta_Rect tall[2];
+    weighted[0] = weight_track(1);
+    weighted[1] = weight_track(1);
+    cells[0] = cell(0, 0);
+    cells[1] = cell(0, 1);
+    assert(ta_layout_grid(ctx, 2, &options, columns, 2, weighted, 2, cells,
+      100));
+    tall[0] = ta_layout_next(ctx);
+    tall[1] = ta_layout_next(ctx);
+    assert(tall[0].h == 50 && tall[1].y == tall[0].y + 50);
+  }
+
+  /* More cells than the solved storage is refused, as with flex. */
+  {
+    ta_GridPlacement many[TA_MAX_WIDTHS + 1];
+    ta_GridTrack one[1];
+    one[0] = weight_track(1);
+    for (i = 0; i <= TA_MAX_WIDTHS; i++) { many[i] = cell(0, 0); }
+    assert(!ta_layout_grid(ctx, TA_MAX_WIDTHS + 1, &options, one, 1, one, 1,
+      many, 20));
+  }
+
+  ta_end_window(ctx);
+  ta_end(ctx);
+  printf("grid test: layout integration ok\n");
+}
+
 int main(void) {
   test_fixed_grid();
   test_weighted_grid();
@@ -280,6 +374,7 @@ int main(void) {
   test_spans();
   test_out_of_range_is_clamped();
   test_edge_cases();
+  test_layout_integration();
   printf("grid layout ok\n");
   return 0;
 }
