@@ -300,6 +300,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(cache_test PRIVATE taushi_core)
   add_test(NAME cache_test COMMAND cache_test)
 
+  taushi_test(tile_bins_test test/tile_bins_test.c)
+  target_link_libraries(tile_bins_test PRIVATE taushi_core)
+  add_test(NAME tile_bins_test COMMAND tile_bins_test)
+
   taushi_test(cache_render_test test/cache_render_test.c)
   target_link_libraries(cache_render_test PRIVATE taushi_cpu)
   add_test(NAME cache_render_test COMMAND cache_render_test)

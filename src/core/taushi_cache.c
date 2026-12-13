@@ -23,9 +23,34 @@
 #include <string.h>
 #include "taushi_cache.h"
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 #define CACHE_HASH_INITIAL 2166136261u
 #define FRAME_HASH_INITIAL 1469598103934665603ull
 #define FRAME_HASH_PRIME   1099511628211ull
+
+struct ta_CacheBins {
+  int max_commands;
+  int commands_per_tile;
+  int coarse_shift;
+  int coarse_cols;
+  int coarse_rows;
+  int coarse_words;
+  uint32_t *command_hashes;
+  ta_Rect *command_visible;
+  ta_Rect *command_clip;
+  unsigned char *command_reason;
+  uint64_t *coarse_bits;
+  uint32_t *tile_commands;
+  ta_Rect *tile_clips;
+  uint32_t *tile_counts;
+  unsigned char *tile_overflow;
+  uint32_t *dirty_tiles;
+  int dirty_capacity;
+  int full_scan;
+};
 
 /* keep in sync with the unclipped rect used by taushi's clip stack */
 static ta_Rect cache_unclipped_rect = { 0, 0, 0x1000000, 0x1000000 };
@@ -288,12 +313,14 @@ int ta_cache_init(ta_Cache *cache, int width, int height, int tile_size,
 
 int ta_cache_resize(ta_Cache *cache, int width, int height) {
   int column_count, row_count;
-  if (!cache->tiles ||
+  if (!cache || !cache->tiles ||
       !grid_size(width, height, cache->tile_size,
         &column_count, &row_count)) {
     return 0;
   }
   if (column_count * row_count > cache->tile_capacity) { return 0; }
+  /* Tile-list geometry depends on cols/rows; the caller must rebuild it. */
+  cache->bins = NULL;
   cache->width = width;
   cache->height = height;
   cache->cols = column_count;
@@ -309,7 +336,7 @@ int ta_cache_resize(ta_Cache *cache, int width, int height) {
 }
 
 
-int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
+static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
   int index, tile_count, tile_x, tile_y;
   ta_Rect clip = cache_unclipped_rect;
   ta_Rect clip_stack[32];
@@ -460,6 +487,445 @@ void ta_cache_get_tile_rect(ta_Cache *cache, int tile_x, int tile_y,
   rect->h = height > 0 ? height : 0;
 }
 
+
+static size_t align_up_size(size_t value, size_t alignment) {
+  return (value + alignment - 1) & ~(alignment - 1);
+}
+
+static int add_size(size_t *total, size_t count, size_t element_size) {
+  if (count != 0 && element_size > ((size_t) -1) / count) { return 0; }
+  element_size *= count;
+  if (*total > (size_t) -1 - element_size) { return 0; }
+  *total += element_size;
+  return 1;
+}
+
+static int cache_bins_layout(int width, int height, int tile_size,
+  int max_commands, int commands_per_tile, int coarse_shift,
+  int *column_count, int *row_count, int *coarse_columns, int *coarse_rows,
+  int *coarse_words)
+{
+  int columns, rows, shift;
+  if (max_commands <= 0 || commands_per_tile <= 0) { return 0; }
+  if (!grid_size(width, height, tile_size, &columns, &rows)) { return 0; }
+  if (coarse_shift < 0) { return 0; }
+  shift = coarse_shift;
+  if (shift > 8) { shift = 8; }
+  *column_count = columns;
+  *row_count = rows;
+  *coarse_columns = (columns + (1 << shift) - 1) >> shift;
+  *coarse_rows = (rows + (1 << shift) - 1) >> shift;
+  *coarse_words = (max_commands + 63) / 64;
+  if (*coarse_columns <= 0 || *coarse_rows <= 0 || *coarse_words <= 0) {
+    return 0;
+  }
+  return 1;
+}
+
+size_t ta_cache_bins_memory_required(int width, int height, int tile_size,
+  int max_commands, int commands_per_tile, int coarse_shift)
+{
+  int columns, rows, coarse_columns, coarse_rows, coarse_words;
+  size_t tiles, coarse_cells;
+  size_t total;
+  if (!cache_bins_layout(width, height, tile_size, max_commands,
+      commands_per_tile, coarse_shift, &columns, &rows, &coarse_columns,
+      &coarse_rows, &coarse_words)) {
+    return 0;
+  }
+  tiles = (size_t) columns * (size_t) rows;
+  coarse_cells = (size_t) coarse_columns * (size_t) coarse_rows;
+  total = align_up_size(sizeof(struct ta_CacheBins), 16);
+  if (!add_size(&total, (size_t) max_commands, sizeof(uint32_t))) { return 0; }
+  if (!add_size(&total, (size_t) max_commands, sizeof(ta_Rect))) { return 0; }
+  if (!add_size(&total, (size_t) max_commands, sizeof(ta_Rect))) { return 0; }
+  if (!add_size(&total, (size_t) max_commands, 1)) { return 0; }
+  total = align_up_size(total, 16);
+  if (!add_size(&total, coarse_cells, (size_t) coarse_words *
+      sizeof(uint64_t))) { return 0; }
+  total = align_up_size(total, 16);
+  if (!add_size(&total, tiles, (size_t) commands_per_tile *
+      sizeof(uint32_t))) { return 0; }
+  if (!add_size(&total, tiles, (size_t) commands_per_tile *
+      sizeof(ta_Rect))) { return 0; }
+  if (!add_size(&total, tiles, sizeof(uint32_t))) { return 0; }
+  if (!add_size(&total, tiles, 1)) { return 0; }
+  total = align_up_size(total, 16);
+  if (!add_size(&total, tiles, sizeof(uint32_t))) { return 0; }
+  return total;
+}
+
+int ta_cache_enable_bins(ta_Cache *cache, void *memory, size_t memory_size,
+  int max_commands, int commands_per_tile, int coarse_shift)
+{
+  struct ta_CacheBins *bins;
+  unsigned char *cursor;
+  size_t required;
+  size_t tiles;
+  int columns, rows, coarse_columns, coarse_rows, coarse_words;
+  if (!cache || !cache->tiles || !memory) { return 0; }
+  if (((uintptr_t) memory & 15u) != 0) { return 0; }
+  if (coarse_shift <= 0) { coarse_shift = TA_CACHE_DEFAULT_COARSE_SHIFT; }
+  if (!cache_bins_layout(cache->width, cache->height, cache->tile_size,
+      max_commands, commands_per_tile, coarse_shift, &columns, &rows,
+      &coarse_columns, &coarse_rows, &coarse_words)) {
+    return 0;
+  }
+  required = ta_cache_bins_memory_required(cache->width, cache->height,
+    cache->tile_size, max_commands, commands_per_tile, coarse_shift);
+  if (required == 0 || memory_size < required) { return 0; }
+  memset(memory, 0, memory_size);
+  bins = (struct ta_CacheBins*) memory;
+  tiles = (size_t) columns * (size_t) rows;
+  bins->max_commands = max_commands;
+  bins->commands_per_tile = commands_per_tile;
+  bins->coarse_shift = coarse_shift;
+  bins->coarse_cols = coarse_columns;
+  bins->coarse_rows = coarse_rows;
+  bins->coarse_words = coarse_words;
+  bins->dirty_capacity = (int) tiles;
+  cursor = (unsigned char*) memory +
+    align_up_size(sizeof(struct ta_CacheBins), 16);
+  bins->command_hashes = (uint32_t*) cursor;
+  cursor += (size_t) max_commands * sizeof(uint32_t);
+  bins->command_visible = (ta_Rect*) cursor;
+  cursor += (size_t) max_commands * sizeof(ta_Rect);
+  bins->command_clip = (ta_Rect*) cursor;
+  cursor += (size_t) max_commands * sizeof(ta_Rect);
+  bins->command_reason = (unsigned char*) cursor;
+  cursor += (size_t) max_commands;
+  cursor = (unsigned char*) memory +
+    align_up_size((size_t) (cursor - (unsigned char*) memory), 16);
+  bins->coarse_bits = (uint64_t*) cursor;
+  cursor += (size_t) coarse_columns * (size_t) coarse_rows *
+    (size_t) coarse_words * sizeof(uint64_t);
+  cursor = (unsigned char*) memory +
+    align_up_size((size_t) (cursor - (unsigned char*) memory), 16);
+  bins->tile_commands = (uint32_t*) cursor;
+  cursor += tiles * (size_t) commands_per_tile * sizeof(uint32_t);
+  bins->tile_clips = (ta_Rect*) cursor;
+  cursor += tiles * (size_t) commands_per_tile * sizeof(ta_Rect);
+  bins->tile_counts = (uint32_t*) cursor;
+  cursor += tiles * sizeof(uint32_t);
+  bins->tile_overflow = (unsigned char*) cursor;
+  cursor += tiles;
+  cursor = (unsigned char*) memory +
+    align_up_size((size_t) (cursor - (unsigned char*) memory), 16);
+  bins->dirty_tiles = (uint32_t*) cursor;
+  cache->bins = bins;
+  ta_cache_invalidate(cache);
+  return 1;
+}
+
+void ta_cache_disable_bins(ta_Cache *cache) {
+  if (!cache) { return; }
+  cache->bins = NULL;
+  cache->has_frame_digest = 0;
+}
+
+int ta_cache_get_tile_commands(const ta_Cache *cache, int tile_index,
+  ta_CacheTileCommands *commands)
+{
+  const struct ta_CacheBins *bins;
+  int tile_count;
+  if (!cache || !commands || !cache->bins) { return 0; }
+  bins = cache->bins;
+  tile_count = cache->cols * cache->rows;
+  if (tile_index < 0 || tile_index >= tile_count) { return 0; }
+  commands->command_indices = bins->tile_commands +
+    (size_t) tile_index * (size_t) bins->commands_per_tile;
+  commands->clips = bins->tile_clips +
+    (size_t) tile_index * (size_t) bins->commands_per_tile;
+  commands->count = bins->tile_counts[tile_index];
+  commands->overflow = bins->full_scan ||
+    bins->tile_overflow[tile_index] != 0;
+  return 1;
+}
+
+static int first_set_bit(uint64_t bits) {
+#if defined(_MSC_VER)
+  unsigned long index;
+  _BitScanForward64(&index, bits);
+  return (int) index;
+#else
+  return __builtin_ctzll(bits);
+#endif
+}
+
+int ta_cache_dirty_tile_count(const ta_Cache *cache) {
+  if (!cache || !cache->bins) { return 0; }
+  return cache->dirty_count;
+}
+
+int ta_cache_dirty_tile_at(const ta_Cache *cache, int index) {
+  int tile_index, tile_count, seen = 0;
+  if (!cache || !cache->bins || index < 0 || index >= cache->dirty_count) {
+    return -1;
+  }
+  if (!cache->bins->full_scan) {
+    return (int) cache->bins->dirty_tiles[index];
+  }
+  tile_count = cache->cols * cache->rows;
+  for (tile_index = 0; tile_index < tile_count; tile_index++) {
+    if (!cache->tiles[tile_index].dirty) { continue; }
+    if (seen++ == index) { return tile_index; }
+  }
+  return -1;
+}
+
+static int rects_overlap(ta_Rect first_rect, ta_Rect second_rect) {
+  return first_rect.w > 0 && first_rect.h > 0 &&
+    second_rect.w > 0 && second_rect.h > 0 &&
+    first_rect.x < second_rect.x + second_rect.w &&
+    first_rect.x + first_rect.w > second_rect.x &&
+    first_rect.y < second_rect.y + second_rect.h &&
+    first_rect.y + first_rect.h > second_rect.y;
+}
+
+static void bins_add_command(struct ta_CacheBins *bins,
+  int tile_index, ta_Rect tile_rect, uint32_t command_index,
+  uint32_t *hash_value, uint32_t *entry_count, int *overflow,
+  unsigned *dirty_reason)
+{
+  if (!rects_overlap(tile_rect, bins->command_visible[command_index])) {
+    return;
+  }
+  if (*entry_count < (uint32_t) bins->commands_per_tile &&
+      !*overflow) {
+    size_t offset = (size_t) tile_index *
+      (size_t) bins->commands_per_tile + *entry_count;
+    bins->tile_commands[offset] = command_index;
+    bins->tile_clips[offset] = bins->command_clip[command_index];
+    (*entry_count)++;
+  } else {
+    *overflow = 1;
+  }
+  cache_hash(hash_value, &bins->command_hashes[command_index],
+    sizeof(bins->command_hashes[command_index]));
+  *dirty_reason |= (unsigned) bins->command_reason[command_index];
+}
+
+static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
+  ta_CacheStats *stats)
+{
+  struct ta_CacheBins *bins = cache->bins;
+  ta_CacheStats local_stats;
+  ta_Rect clip;
+  ta_Rect clip_stack[32];
+  int clip_depth = 0;
+  int tile_count;
+  int tile_index;
+  int tile_x, tile_y;
+  uint32_t command_index;
+  uint32_t commands_binned = 0;
+  uint32_t max_per_tile = 0;
+  uint32_t overflows = 0;
+
+  if (!stats) { stats = &local_stats; }
+  memset(stats, 0, sizeof(*stats));
+  if (!bins) { return cache_update_full(cache, frame); }
+  tile_count = cache->cols * cache->rows;
+  stats->commands_total = frame->command_count;
+  stats->coarse_cells = (uint32_t) (bins->coarse_cols *
+    bins->coarse_rows);
+
+  if (frame->flags & TA_FRAME_FORCE_PAINT) {
+    cache->has_frame_digest = 0;
+  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+    uint64_t digest = ta_frame_digest(frame);
+    digest ^= (uint64_t) cache->invalidate_generation * 0x9e3779b97f4a7c15ull;
+    if (cache->has_frame_digest && digest == cache->frame_digest) {
+      cache->skipped = 1;
+      stats->hash_skipped = 1;
+      stats->frame_digest = digest;
+      return 0;
+    }
+    cache->frame_digest = digest;
+    cache->has_frame_digest = 1;
+    stats->frame_digest = digest;
+  }
+  cache->skipped = 0;
+
+  for (tile_index = 0; tile_index < tile_count; tile_index++) {
+    ta_CacheTile *tile = &cache->tiles[tile_index];
+    tile->hash = CACHE_HASH_INITIAL;
+    tile->reason = tile->forced ? TA_CACHE_DIRTY_FORCED
+      : TA_CACHE_DIRTY_NONE;
+    bins->tile_counts[tile_index] = 0;
+    bins->tile_overflow[tile_index] = 0;
+  }
+  bins->full_scan = 0;
+
+  if (frame->command_count > (uint32_t) bins->max_commands) {
+    bins->full_scan = 1;
+    for (tile_index = 0; tile_index < tile_count; tile_index++) {
+      bins->tile_overflow[tile_index] = 1;
+    }
+    stats->tile_list_overflows = (uint32_t) tile_count;
+    stats->dirty_tiles = (uint32_t) cache_update_full(cache, frame);
+    return (int) stats->dirty_tiles;
+  }
+
+  memset(bins->coarse_bits, 0, (size_t) bins->coarse_cols *
+    (size_t) bins->coarse_rows * (size_t) bins->coarse_words *
+    sizeof(uint64_t));
+  clip = cache_unclipped_rect;
+
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    const ta_GpuCommand *command = &frame->commands[command_index];
+    ta_Rect visible_rect;
+    int reason = TA_CACHE_DIRTY_NONE;
+    if (command->type == TA_GPU_CLIP_SET) {
+      clip = command_rect(command);
+      clip_depth = 0;
+      continue;
+    }
+    if (command->type == TA_GPU_CLIP_PUSH) {
+      if (clip_depth < (int) (sizeof(clip_stack) / sizeof(clip_stack[0]))) {
+        clip_stack[clip_depth++] = clip;
+      }
+      clip = intersect_rects(clip, command_rect(command));
+      continue;
+    }
+    if (command->type == TA_GPU_CLIP_POP) {
+      if (clip_depth > 0) { clip = clip_stack[--clip_depth]; }
+      continue;
+    }
+    if (command->type == TA_GPU_TRANSFORM_PUSH ||
+        command->type == TA_GPU_TRANSFORM_POP) {
+      continue;
+    }
+    visible_rect = intersect_rects(command_rect(command), clip);
+    if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
+    bins->command_hashes[command_index] = hash_command(command, visible_rect,
+      frame);
+    bins->command_visible[command_index] = visible_rect;
+    bins->command_clip[command_index] = clip;
+    if (command->flags & TA_GPU_FLAG_DYNAMIC) {
+      reason = TA_CACHE_DIRTY_DYNAMIC;
+    } else if (command->flags & TA_GPU_FLAG_NOCACHE) {
+      reason = TA_CACHE_DIRTY_NOCACHE;
+    }
+    bins->command_reason[command_index] = (unsigned char) reason;
+    {
+      int shift = bins->coarse_shift;
+      int first_x = ta_max(visible_rect.x, 0) / cache->tile_size >> shift;
+      int first_y = ta_max(visible_rect.y, 0) / cache->tile_size >> shift;
+      int last_x = (ta_min(visible_rect.x + visible_rect.w - 1,
+        cache->width - 1)) / cache->tile_size >> shift;
+      int last_y = (ta_min(visible_rect.y + visible_rect.h - 1,
+        cache->height - 1)) / cache->tile_size >> shift;
+      int cell_y, cell_x;
+      for (cell_y = first_y; cell_y <= last_y; cell_y++) {
+        for (cell_x = first_x; cell_x <= last_x; cell_x++) {
+          size_t cell = (size_t) cell_y * (size_t) bins->coarse_cols +
+            (size_t) cell_x;
+          uint64_t *words = bins->coarse_bits +
+            cell * (size_t) bins->coarse_words;
+          words[command_index >> 6] |= 1ull << (command_index & 63u);
+        }
+      }
+    }
+  }
+
+  cache->dirty_count = 0;
+  cache->dirty_reasons = 0;
+  cache->dirty_bounds = ta_rect(0, 0, 0, 0);
+  for (tile_y = 0; tile_y < cache->rows; tile_y++) {
+    for (tile_x = 0; tile_x < cache->cols; tile_x++) {
+      ta_CacheTile *tile;
+      ta_Rect tile_rect;
+      uint32_t hash_value = CACHE_HASH_INITIAL;
+      uint32_t count = 0;
+      int overflow = 0;
+      unsigned dirty_reason = 0;
+      tile_index = tile_y * cache->cols + tile_x;
+      tile = &cache->tiles[tile_index];
+      ta_cache_get_tile_rect(cache, tile_x, tile_y, &tile_rect);
+      {
+        size_t cell = (size_t) (tile_y >> bins->coarse_shift) *
+          (size_t) bins->coarse_cols +
+          (size_t) (tile_x >> bins->coarse_shift);
+        const uint64_t *words = bins->coarse_bits +
+          cell * (size_t) bins->coarse_words;
+        int word_index;
+        for (word_index = 0; word_index < bins->coarse_words; word_index++) {
+          uint64_t bits = words[word_index];
+          while (bits) {
+            uint32_t bit = (uint32_t) first_set_bit(bits);
+            uint32_t index = (uint32_t) word_index * 64u + bit;
+            bits &= bits - 1;
+            if (index >= frame->command_count) { continue; }
+            bins_add_command(bins, tile_index, tile_rect, index,
+              &hash_value, &count, &overflow, &dirty_reason);
+          }
+        }
+      }
+      if (count > max_per_tile) { max_per_tile = count; }
+      if (overflow) { overflows++; }
+      bins->tile_counts[tile_index] = count;
+      bins->tile_overflow[tile_index] = overflow ? 1 : 0;
+      commands_binned += count;
+      if (dirty_reason != 0) {
+        tile->forced = 1;
+        tile->reason |= (unsigned char) dirty_reason;
+      }
+      {
+        unsigned char reason = 0;
+        if (hash_value != tile->prev) { reason |= TA_CACHE_DIRTY_HASH; }
+        if (tile->forced) {
+          reason |= tile->reason & TA_CACHE_DIRTY_FORCED;
+        }
+        reason |= tile->reason & (TA_CACHE_DIRTY_DYNAMIC |
+          TA_CACHE_DIRTY_NOCACHE);
+        tile->dirty = reason != 0;
+        tile->reason = reason;
+        tile->forced = 0;
+        tile->prev = hash_value;
+        tile->hash = hash_value;
+        if (tile->dirty) {
+          if (cache->dirty_count < bins->dirty_capacity) {
+            bins->dirty_tiles[cache->dirty_count] = (uint32_t) tile_index;
+          }
+          cache->dirty_bounds = union_rects(cache->dirty_bounds, tile_rect);
+          cache->dirty_count++;
+          cache->dirty_reasons |= reason;
+        }
+      }
+    }
+  }
+  stats->commands_binned = commands_binned;
+  stats->max_commands_per_tile = max_per_tile;
+  stats->tile_list_overflows = overflows;
+  stats->dirty_tiles = (uint32_t) cache->dirty_count;
+  return cache->dirty_count;
+}
+
+int ta_cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
+  ta_CacheStats *stats)
+{
+  ta_CacheStats local_stats;
+  if (!stats) { stats = &local_stats; }
+  if (!cache || !frame) {
+    memset(stats, 0, sizeof(*stats));
+    return 0;
+  }
+  if (cache->bins) { return cache_update_binned(cache, frame, stats); }
+  memset(stats, 0, sizeof(*stats));
+  stats->commands_total = frame->command_count;
+  stats->dirty_tiles = (uint32_t) cache_update_full(cache, frame);
+  stats->hash_skipped = cache->skipped ? 1u : 0u;
+  return (int) stats->dirty_tiles;
+}
+
+int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
+  if (!cache) { return 0; }
+  if (cache->bins) {
+    return ta_cache_update_binned(cache, frame, NULL);
+  }
+  return cache_update_full(cache, frame);
+}
 
 int ta_cache_next_dirty(ta_Cache *cache, int *cursor, ta_Rect *rect) {
   int tile_index = *cursor;

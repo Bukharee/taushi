@@ -63,7 +63,71 @@ typedef struct {
   int has_frame_digest;
   int skipped;
   unsigned invalidate_generation;
+  /* Optional tile-list acceleration. See ta_cache_enable_bins(). */
+  struct ta_CacheBins *bins;
 } ta_Cache;
+
+#define TA_CACHE_DEFAULT_MAX_COMMANDS 8192
+#define TA_CACHE_DEFAULT_COMMANDS_PER_TILE 32
+#define TA_CACHE_DEFAULT_COARSE_SHIFT 3
+
+/* Binning diagnostics for one update. `commands_binned` is the sum of the
+** per-tile list entries; it can exceed the command count because one command
+** may affect several tiles. */
+typedef struct {
+  uint32_t commands_total;
+  uint32_t commands_binned;
+  uint32_t max_commands_per_tile;
+  uint32_t tile_list_overflows;
+  uint32_t coarse_cells;
+  uint32_t dirty_tiles;
+  uint32_t hash_skipped;
+  uint64_t frame_digest;
+} ta_CacheStats;
+
+/* One tile's ordered command list. Entries preserve draw order, so a painter
+** can replay the list front-to-back without walking the whole frame. `clips`
+** holds the effective clip rect for each command; clip state commands are not
+** stored. When `overflow` is set the list is incomplete and the painter must
+** fall back to scanning the full command stream for that tile. */
+typedef struct {
+  const uint32_t *command_indices;
+  const ta_Rect *clips;
+  uint32_t count;
+  int overflow;
+} ta_CacheTileCommands;
+
+/* Memory needed for the optional tile lists, coarse bitsets, command
+** fingerprints and dirty work list. Zero on invalid arguments. */
+size_t ta_cache_bins_memory_required(int width, int height, int tile_size,
+  int max_commands, int commands_per_tile, int coarse_shift);
+
+/* Enable per-tile command lists. `memory` must be at least the size returned
+** by ta_cache_bins_memory_required() and is owned by the caller; the cache
+** never allocates. The block is zeroed here. Enabling bins invalidates every
+** tile. `coarse_shift` is the log2 number of tiles per coarse cell (3 means
+** 8x8 tiles); pass 0 for the default. Returns 0 on invalid arguments or a
+** block that is too small. */
+int ta_cache_enable_bins(ta_Cache *cache, void *memory, size_t memory_size,
+  int max_commands, int commands_per_tile, int coarse_shift);
+void ta_cache_disable_bins(ta_Cache *cache);
+
+/* Update with bins and fill optional diagnostics. Falls back to the full
+** scan when bins are not enabled. ta_cache_update() automatically uses this
+** path when bins are enabled. */
+int ta_cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
+  ta_CacheStats *stats);
+
+/* Read one tile's ordered command list. Returns 0 when bins are disabled or
+** the tile index is out of range. */
+int ta_cache_get_tile_commands(const ta_Cache *cache, int tile_index,
+  ta_CacheTileCommands *commands);
+
+/* The GPU-style dirty work list: dirty tile indices in ascending order. The
+** cache paints nothing itself; hosts and painters can use this to drive a
+** heatmap or a backend work list. Returns 0 when bins are disabled. */
+int ta_cache_dirty_tile_count(const ta_Cache *cache);
+int ta_cache_dirty_tile_at(const ta_Cache *cache, int index);
 
 /* Number of tiles needed for a given surface size. */
 int ta_cache_tile_count(int width, int height, int tile_size);
