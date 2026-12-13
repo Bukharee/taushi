@@ -845,13 +845,50 @@ static void replay(ta_CpuBackend *backend, const ta_Frame *frame,
   paint_finish(&paint);
 }
 
+static int rect_contains(ta_Rect outer, ta_Rect inner) {
+  return outer.x <= inner.x && outer.y <= inner.y &&
+    outer.x + outer.w >= inner.x + inner.w &&
+    outer.y + outer.h >= inner.y + inner.h;
+}
+
+static uint32_t tile_paint_start(const ta_Frame *frame, ta_Rect tile,
+  const ta_CacheTileCommands *commands)
+{
+  uint32_t start = 0;
+  uint32_t entry_index;
+  int composition_depth = 0;
+  for (entry_index = 0; entry_index < commands->count; entry_index++) {
+    uint32_t command_index = commands->command_indices[entry_index];
+    const ta_GpuCommand *command;
+    if (command_index >= frame->command_count) { continue; }
+    command = &frame->commands[command_index];
+    if (command->type == TA_GPU_ALPHA_BEGIN ||
+        command->type == TA_GPU_SHAPES_BEGIN) {
+      composition_depth++;
+    } else if (command->type == TA_GPU_ALPHA_END ||
+               command->type == TA_GPU_SHAPES_END) {
+      if (composition_depth > 0) { composition_depth--; }
+    } else if (composition_depth == 0 &&
+        (command->flags & TA_GPU_FLAG_OPAQUE) &&
+        command->type >= TA_GPU_RECT && command->type <= TA_GPU_TEXTURE &&
+        rect_contains(command_rect(command), tile) &&
+        rect_contains(commands->clips[entry_index], tile)) {
+      /* Everything earlier in the list is hidden behind this command. */
+      start = entry_index;
+    }
+  }
+  return start;
+}
+
 static void replay_commands(ta_CpuBackend *backend, const ta_Frame *frame,
   ta_Rect tile, const ta_CacheTileCommands *commands)
 {
   CpuPaint paint;
   uint32_t entry_index;
+  uint32_t first_entry = tile_paint_start(frame, tile, commands);
   paint_begin(&paint, backend, tile);
-  for (entry_index = 0; entry_index < commands->count; entry_index++) {
+  for (entry_index = first_entry; entry_index < commands->count;
+      entry_index++) {
     uint32_t command_index = commands->command_indices[entry_index];
     if (command_index >= frame->command_count) { continue; }
     paint.clip_rect = intersect(commands->clips[entry_index], tile);
