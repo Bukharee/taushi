@@ -1101,7 +1101,7 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   dirty_tile_count = ta_cache_update_binned(&cpu_backend->cache, frame,
     &cache_stats);
   stats->hash_time_ms = cpu_now_ms() - phase_start;
-  stats->bin_time_ms = stats->hash_time_ms;
+  stats->bin_time_ms = 0.0;
   stats->hash_skipped = cache_stats.hash_skipped;
   stats->commands_binned = cache_stats.commands_binned;
   stats->max_commands_per_tile = cache_stats.max_commands_per_tile;
