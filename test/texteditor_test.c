@@ -349,6 +349,24 @@ int main(void) {
   assert(editor.scroll_y > 0.0f);
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_PAGE_DOWN);
   assert(editor.cursor == 29);
+  assert(editor.scroll_y == 90.0f);
+
+  /* The wheel scrolls away from the caret without snapping back. A later
+  ** caret move reveals the caret again at the new scroll position. */
+  ctx->mouse_pos = ta_vec2(15, 65);
+  ta_input_scroll(ctx, 0, -32);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(editor.scroll_y == 58.0f);
+  assert(editor.cursor == 29);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_UP);
+  assert(editor.cursor == 26);
+  assert(editor.scroll_y == 74.0f);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y >= 45);
+  assert(caret.y + caret.h <= 115);
+  ta_input_scroll(ctx, 0, 1000);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(editor.scroll_y == 90.0f);
 
   /* Click focus positions the caret by visual line and column. */
   reset_editor(buffer, sizeof(buffer), "one\ntwo\nthree");

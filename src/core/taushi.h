@@ -458,6 +458,7 @@ typedef struct {
   float scroll_y;           /* vertical scroll in points */
   uint8_t dragging;         /* mouse selection in progress */
   uint8_t has_goal_column;
+  uint8_t was_focused;      /* previous frame's focus, for caret reveal */
   int line_count;           /* visual lines in use this frame */
   int line_truncated;       /* the line table filled before the text ended */
   ta_TextEditorLine lines[TA_TEXT_EDITOR_LINE_CAPACITY];

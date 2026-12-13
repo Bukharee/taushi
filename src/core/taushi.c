@@ -3387,6 +3387,9 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   int scroll_y;
   int caret_line = 0;
   int layout_dirty = 0;
+  int reveal_caret = 0;
+  int focus_gained;
+  int mouse_over_text;
   ta_Font font;
   ta_Color text_color;
   ta_Color caret_color;
@@ -3422,6 +3425,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     if (pressed) { ta_set_focus(context, id); }
   }
   focused = (context->focus == id);
+  focus_gained = focused && !state->was_focused;
   state->cursor = textbox_boundary(buffer, length, state->cursor);
   state->anchor = textbox_boundary(buffer, length, state->anchor);
   font = context->style->font;
@@ -3435,10 +3439,19 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   line_height = context->text_height(font);
   if (line_height < 1) { line_height = 1; }
   text_editor_rebuild_layout(context, buffer, length, inner_width, state);
+  mouse_over_text = ta_mouse_over(context,
+    ta_rect(inner_x, inner_y, inner_width, inner_height));
+
+  if (interactive && mouse_over_text && context->scroll_delta.y != 0.0f) {
+    /* The wheel scrolls the editor itself, not whichever container holds it.
+    ** The caret is not revealed here: scrolling away from it is intentional. */
+    state->scroll_y += context->scroll_delta.y;
+    context->scroll_delta = ta_vec2(0, 0);
+    text_editor_clamp_scroll(state, state->line_count * line_height,
+      inner_height);
+  }
 
   if (focused && interactive) {
-    int mouse_over_text = ta_mouse_over(context,
-      ta_rect(inner_x, inner_y, inner_width, inner_height));
     if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
       int click_count = context->mouse_click_count;
       uint32_t position;
@@ -3465,11 +3478,13 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
         state->dragging = 1;
       }
       state->has_goal_column = 0;
+      reveal_caret = 1;
     } else if ((context->mouse_down & TA_MOUSE_LEFT) && state->dragging) {
       state->cursor = text_editor_hit_test(context, buffer, state,
         context->mouse_pos.x, context->mouse_pos.y, inner_x, inner_y,
         line_height, (int) state->scroll_y);
       state->has_goal_column = 0;
+      reveal_caret = 1;
     }
     if (!(context->mouse_down & TA_MOUSE_LEFT)) {
       state->dragging = 0;
@@ -3508,6 +3523,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, input, 1)) {
             layout_dirty = 1;
+            reveal_caret = 1;
             result |= TA_RES_CHANGE;
           }
           break;
@@ -3516,6 +3532,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, "\n", 0)) {
             layout_dirty = 1;
+            reveal_caret = 1;
             result |= TA_RES_CHANGE;
           }
           break;
@@ -3533,6 +3550,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
                 &state->cursor, &state->anchor, delete_start, delete_end)) {
             state->has_goal_column = 0;
             layout_dirty = 1;
+            reveal_caret = 1;
             result |= TA_RES_CHANGE;
           }
           break;
@@ -3551,11 +3569,13 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
         case TA_EDIT_MOVE_PAGE_DOWN:
           text_editor_move_cursor(context, buffer, length, state,
             event->command, event_shift, line_height, inner_height);
+          reveal_caret = 1;
           break;
         case TA_EDIT_SELECT_ALL:
           state->anchor = 0;
           state->cursor = length;
           state->has_goal_column = 0;
+          reveal_caret = 1;
           break;
         case TA_EDIT_SUBMIT:
           ta_set_focus(context, 0);
@@ -3588,7 +3608,9 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
 
   if (focused) {
     caret_line = text_editor_line_for_offset(state, state->cursor);
-    text_editor_reveal_caret(state, caret_line, line_height, inner_height);
+    if (reveal_caret || focus_gained) {
+      text_editor_reveal_caret(state, caret_line, line_height, inner_height);
+    }
   }
   text_editor_clamp_scroll(state, content_height, inner_height);
   scroll_y = (int) state->scroll_y;
@@ -3651,6 +3673,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       node->is_selected = has_selection;
     }
   }
+  state->was_focused = (uint8_t) (focused != 0);
 
   return result;
 }
