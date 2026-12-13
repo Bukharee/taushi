@@ -116,8 +116,12 @@ the component kit for its inspector gallery and control surfaces.
   and block input underneath while open. An active select option is separate
   from the committed value: Up/Down wrap, Home/End jump, printable input types
   ahead, Enter commits and Escape cancels. Menus track an active row, support
-  Up/Down/Home/End, commit with Enter, cancel with Escape or an outside click,
-  and return focus to the opener. Tooltips use a non-interactive overlay root
+  Up/Down/Home/End and case-insensitive type-ahead, commit with Enter, cancel
+  with Escape or an outside click, and return focus to the opener. Both clamp
+  to the viewport set by `ta_set_screen_bounds`: they flip above the anchor near
+  the bottom edge, shift inside the right edge, and a list taller than the
+  viewport windows around the active row instead of running off screen.
+  Tooltips use a non-interactive overlay root
   (`TA_OPT_NOINPUT`) and a caller-provided `ta_set_time` clock: they never take
   focus or pointer input and hide on leave or input. Radius, borders, focus
   rings and shadows are tokens; setting them to zero removes them. A headless
@@ -151,7 +155,8 @@ the component kit for its inspector gallery and control surfaces.
   command/glyph/vertex/texture budget. Budget overflow sets `failed` and
   `ta_failed(ctx)`; it does not abort mid-frame. `ta_set_time` supplies the
   explicit frame clock used by delayed components; there is no hidden static
-  clock.
+  clock. `ta_set_screen_bounds` supplies the popup placement viewport that
+  clamping and scroll-to-active use; there is no hidden window size.
 - `ta_MetalConfig` sizes the Metal frame rings; backend textures use fixed slot
   tables with generation-encoded handles. Taushi-owned allocations are counted,
   and `ta_PaintStats.frame_allocs` is exposed for the zero-allocation frame rule.

@@ -243,6 +243,9 @@ static void style_window(ta_Context *context) {
 
 static void process_frame(ta_Context *context, int width, int height) {
   ta_begin(context);
+  /* The window is the popup placement viewport: selects and menus near an
+  ** edge flip and shift to stay on screen. */
+  ta_set_screen_bounds(context, ta_rect(0, 0, width, height));
   /* draw the background as an ordinary command: a cached renderer can then
   ** repaint any tile without the application having to clear it separately */
   ta_draw_rect(context, ta_rect(0, 0, width, height),

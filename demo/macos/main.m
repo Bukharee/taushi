@@ -284,6 +284,9 @@ static void render_frame(void) {
     double now = [NSDate timeIntervalSinceReferenceDate];
     ta_set_time(ctx, now);
     ta_begin(ctx);
+    /* The view is the popup placement viewport in layout points, so popups
+    ** clamp against the same coordinates the UI is drawn in. */
+    ta_set_screen_bounds(ctx, ta_rect(0, 0, view_width, view_height));
     editor_ui_frame(ctx, &ui, view_width, view_height);
     ta_end(ctx);
     ta_macos_accessibility_update(mac_accessibility);
