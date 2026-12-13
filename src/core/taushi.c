@@ -2826,6 +2826,23 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
 ** multi-line text editor
 **============================================================================*/
 
+static uint32_t text_editor_paragraph_start(const char *buffer,
+  uint32_t position)
+{
+  while (position > 0 && buffer[position - 1] != '\n') { position--; }
+  return position;
+}
+
+
+static uint32_t text_editor_paragraph_end(const char *buffer, uint32_t length,
+  uint32_t position)
+{
+  if (position > length) { position = length; }
+  while (position < length && buffer[position] != '\n') { position++; }
+  return position;
+}
+
+
 static int text_editor_grapheme_is_space(const char *buffer, uint32_t length,
   uint32_t position)
 {
@@ -3076,6 +3093,56 @@ static int text_editor_replace_selection(ta_TextEditorState *state,
 }
 
 
+/* Resolve a deletion command to a byte range. Word and line deletion stay
+** inside the logical line; a plain Backspace/Delete at a line edge removes the
+** newline and joins the two lines. */
+static int text_editor_delete_range_for_command(const ta_TextEditorState *state,
+  const char *buffer, uint32_t length, int command, uint32_t *start,
+  uint32_t *end)
+{
+  uint32_t cursor = state->cursor;
+  uint32_t line_start;
+  uint32_t line_end;
+  if (text_editor_selection(state, start, end)) {
+    return *start < *end;
+  }
+  if (command == TA_EDIT_BACKSPACE ||
+      command == TA_EDIT_DELETE_WORD_BACKWARD ||
+      command == TA_EDIT_DELETE_TO_LINE_START) {
+    if (cursor == 0) { return 0; }
+    if (command == TA_EDIT_BACKSPACE) {
+      *start = (uint32_t) ta_utf8_prev_grapheme(buffer, length, cursor);
+    } else if (command == TA_EDIT_DELETE_WORD_BACKWARD) {
+      line_start = text_editor_paragraph_start(buffer, cursor);
+      *start = textbox_prev_word(buffer, length, cursor);
+      if (*start < line_start) { *start = line_start; }
+      if (*start == cursor) {
+        *start = (uint32_t) ta_utf8_prev_grapheme(buffer, length, cursor);
+      }
+    } else {
+      *start = text_editor_paragraph_start(buffer, cursor);
+    }
+    *end = cursor;
+  } else {
+    if (cursor >= length) { return 0; }
+    *start = cursor;
+    if (command == TA_EDIT_DELETE) {
+      *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, cursor);
+    } else if (command == TA_EDIT_DELETE_WORD_FORWARD) {
+      line_end = text_editor_paragraph_end(buffer, length, cursor);
+      *end = textbox_next_word(buffer, length, cursor);
+      if (*end > line_end) { *end = line_end; }
+      if (*end == cursor) {
+        *end = (uint32_t) ta_utf8_next_grapheme(buffer, length, cursor);
+      }
+    } else {
+      *end = text_editor_paragraph_end(buffer, length, cursor);
+    }
+  }
+  return *start < *end;
+}
+
+
 static void text_editor_draw_selection(ta_Context *context, const char *buffer,
   const ta_TextEditorState *state, int origin_x, int origin_y,
   int line_height, int scroll_y, uint32_t selection_start,
@@ -3215,6 +3282,23 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
             result |= TA_RES_CHANGE;
           }
           break;
+        case TA_EDIT_BACKSPACE:
+        case TA_EDIT_DELETE:
+        case TA_EDIT_DELETE_WORD_BACKWARD:
+        case TA_EDIT_DELETE_WORD_FORWARD:
+        case TA_EDIT_DELETE_TO_LINE_START:
+        case TA_EDIT_DELETE_TO_LINE_END: {
+          uint32_t delete_start;
+          uint32_t delete_end;
+          if (text_editor_delete_range_for_command(state, buffer, length,
+              event->command, &delete_start, &delete_end) &&
+              textbox_history_delete_range(&state->history, buffer, &length,
+                &state->cursor, &state->anchor, delete_start, delete_end)) {
+            state->has_goal_column = 0;
+            result |= TA_RES_CHANGE;
+          }
+          break;
+        }
         case TA_EDIT_SUBMIT:
           ta_set_focus(context, 0);
           result |= TA_RES_SUBMIT;

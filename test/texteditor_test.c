@@ -185,6 +185,67 @@ int main(void) {
   assert(editor.anchor == 1);
   assert(editor.history.entry_count > 0);
 
+  /* Backspace at a line start and Delete at a line end remove the newline and
+  ** join the lines. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.cursor = 4;
+  editor.anchor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_BACKSPACE);
+  assert(strcmp(buffer, "onetwo") == 0);
+  assert(editor.cursor == 3);
+  assert(editor.line_count == 1);
+
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.cursor = 3;
+  editor.anchor = 3;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_DELETE);
+  assert(strcmp(buffer, "onetwo") == 0);
+  assert(editor.cursor == 3);
+
+  /* Word and line deletion stay inside the logical line; a word delete at the
+  ** line start joins the previous line without taking its last word. */
+  reset_editor(buffer, sizeof(buffer), "alpha beta\ngamma delta");
+  editor.cursor = (uint32_t) strlen(buffer);
+  editor.anchor = editor.cursor;
+  input_frame(buffer, sizeof(buffer), NULL, 0,
+    TA_EDIT_DELETE_WORD_BACKWARD);
+  assert(strcmp(buffer, "alpha beta\ngamma ") == 0);
+  editor.cursor = 11;
+  editor.anchor = 11;
+  input_frame(buffer, sizeof(buffer), NULL, 0,
+    TA_EDIT_DELETE_WORD_BACKWARD);
+  assert(strcmp(buffer, "alpha betagamma ") == 0);
+
+  reset_editor(buffer, sizeof(buffer), "alpha beta\ngamma");
+  editor.cursor = 6;
+  editor.anchor = 6;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_DELETE_WORD_FORWARD);
+  assert(strcmp(buffer, "alpha \ngamma") == 0);
+  assert(editor.cursor == 6);
+
+  reset_editor(buffer, sizeof(buffer), "alpha beta");
+  editor.cursor = 6;
+  editor.anchor = 6;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_DELETE_TO_LINE_START);
+  assert(strcmp(buffer, "beta") == 0);
+  assert(editor.cursor == 0);
+
+  reset_editor(buffer, sizeof(buffer), "alpha beta");
+  editor.cursor = 5;
+  editor.anchor = 5;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_DELETE_TO_LINE_END);
+  assert(strcmp(buffer, "alpha") == 0);
+  assert(editor.cursor == 5);
+
+  /* A selection spanning lines is removed as one range. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.anchor = 1;
+  editor.cursor = 6;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_BACKSPACE);
+  assert(strcmp(buffer, "oo") == 0);
+  assert(editor.cursor == 1);
+  assert(editor.anchor == 1);
+
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");
   {
