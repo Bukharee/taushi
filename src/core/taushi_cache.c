@@ -537,7 +537,8 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
     if (is_composition_boundary(command->type)) {
       /* A CLIP_SET inside the group can expand the clip, so the boundary
       ** itself must be binned wherever the group can affect pixels. */
-      visible_rect = intersect_rects(command_rect(command), screen_rect(cache));
+      visible_rect = intersect_rects(command_rect(command),
+        screen_rect(cache));
     } else {
       visible_rect = intersect_rects(command_rect(command), clip);
     }
