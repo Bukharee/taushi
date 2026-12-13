@@ -7,13 +7,14 @@
 
 #include "taushi_ui_internal.h"
 
-static ta_Rect select_popup_rect(const ta_UiTheme *theme, ta_Rect anchor,
-  int count)
+static ta_Rect select_popup_rect(ta_Context *context, const ta_UiTheme *theme,
+  ta_Rect anchor, int count)
 {
   int item_height = theme->control_sm;
   int height = count * item_height + (count - 1) * theme->gap +
     theme->pad_x * 2;
-  return ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
+  ta_Rect popup = ta_rect(anchor.x, anchor.y + anchor.h + 2, anchor.w, height);
+  return ta_clamp_popup_rect(context, popup, anchor);
 }
 
 static int select_contains_point(ta_Rect rect, ta_Vec2 point)
@@ -208,7 +209,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   }
 
   if (was_open) {
-    ta_Rect popup_rect = select_popup_rect(theme, rect, count);
+    ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
     context->ui_popup_frame = context->frame;
     context->popup_modal = 1;
     if (context->ui_select_active < 0) {
@@ -248,7 +249,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
          context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
        (focus && ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN))))) {
-    ta_Rect popup_rect = select_popup_rect(theme, rect, count);
+    ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
     ta_push_id(context, &id, (int) sizeof(id));
     ta_open_popup_at(context, "!select", popup_rect);
     ta_pop_id(context);
@@ -264,7 +265,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     *selected >= 0 && *selected < count ? labels[*selected] : "", id);
 
   if (context->ui_popup_owner == id && !opened) {
-    ta_Rect popup_rect = select_popup_rect(theme, rect, count);
+    ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
     int open;
     ta_push_id(context, &id, (int) sizeof(id));
     open = ta_begin_popup_at(context, "!select", popup_rect);

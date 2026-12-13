@@ -1322,6 +1322,49 @@ static void test_select_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
   assert(selected == 1);
 }
 
+static ta_Rect select_popup_container_rect(ta_Context *ctx, ta_Id id) {
+  ta_Rect result = ta_rect(0, 0, 0, 0);
+  ta_push_id(ctx, &id, (int) sizeof(id));
+  {
+    ta_Container *popup = ta_get_container(ctx, "!select");
+    if (popup) { result = popup->rect; }
+  }
+  ta_pop_id(ctx);
+  return result;
+}
+
+static void test_select_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
+  const char *const labels[3] = { "One", "Two", "Three" };
+  const ta_UiTheme *theme = ui->theme;
+  int popup_height = 3 * theme->control_sm + 2 * theme->gap +
+    theme->pad_x * 2;
+  int selected = 0;
+  ta_Rect rect = ta_rect(760, 500, 200, 28);
+  ta_Rect popup;
+
+  /* With no viewport the popup keeps its unclamped placement. */
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  popup = select_popup_container_rect(ctx, 77);
+  assert(popup.x == rect.x);
+  assert(popup.y == rect.y + rect.h + 2);
+  assert(popup.h == popup_height);
+  press_select_key(ctx, ui, rect, labels, 3, &selected, 77, TA_KEY_ESCAPE);
+
+  /* A viewport flips the popup above the control and shifts it inside the
+  ** right edge without changing its height. */
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+  open_select_with_keyboard(ctx, ui, rect, labels, 3, &selected, 77);
+  popup = select_popup_container_rect(ctx, 77);
+  assert(popup.x >= 0 && popup.x + popup.w <= 800);
+  assert(popup.y >= 0 && popup.y + popup.h <= 600);
+  assert(popup.y + popup.h <= rect.y);
+  assert(popup.h == popup_height);
+  press_select_key(ctx, ui, rect, labels, 3, &selected, 77, TA_KEY_ESCAPE);
+  assert(ctx->ui_popup_owner == 0);
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+}
+
 static void test_select_outside_click(ta_Context *ctx, const ta_Ui *ui) {
   const char *const labels[3] = { "One", "Two", "Three" };
   ta_Rect rect = ta_rect(0, 0, 200, 28);
@@ -1923,6 +1966,7 @@ int main(void) {
   test_select_labeled(ctx, &ui);
   test_select_keyboard(ctx, &ui);
   test_select_type_ahead(ctx, &ui);
+  test_select_popup_clamp(ctx, &ui);
   test_select_outside_click(ctx, &ui);
   test_number_steps_and_locale(ctx, &ui);
   test_menu(ctx, &ui);
