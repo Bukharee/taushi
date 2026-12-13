@@ -11,6 +11,29 @@
 
 static ta_Context *ctx;
 static ta_TextEditorState editor;
+static char clipboard[128];
+static int clipboard_length;
+
+static void clipboard_set(void *user, const char *text, int length) {
+  (void) user;
+  if (length < 0) { length = 0; }
+  if (length > (int) sizeof(clipboard) - 1) {
+    length = (int) sizeof(clipboard) - 1;
+  }
+  memcpy(clipboard, text, (size_t) length);
+  clipboard[length] = '\0';
+  clipboard_length = length;
+}
+
+static int clipboard_get(void *user, char *output, int capacity) {
+  int length = clipboard_length;
+  (void) user;
+  if (capacity <= 0) { return 0; }
+  if (length > capacity - 1) { length = capacity - 1; }
+  memcpy(output, clipboard, (size_t) length);
+  output[length] = '\0';
+  return length;
+}
 
 static int text_width(ta_Font font, const char *text, int length) {
   (void) font;
@@ -97,6 +120,8 @@ int main(void) {
   assert(ctx);
   ctx->text_width = text_width;
   ctx->text_height = text_height;
+  ctx->clipboard.set_text = clipboard_set;
+  ctx->clipboard.get_text = clipboard_get;
   arena_position = ta_arena_pos(&arena);
 
   /* Newlines produce one visual line each, including an empty last line for a
@@ -419,6 +444,84 @@ int main(void) {
   assert(editor.anchor == 0);
   assert(editor.cursor == 4);
   mouse_frame(buffer, sizeof(buffer), 15, 65, 0, 0, 1);
+
+  /* Copy, cut and paste move UTF-8 bytes through the host clipboard. */
+  reset_editor(buffer, sizeof(buffer), "abcdef");
+  editor.anchor = 2;
+  editor.cursor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_COPY);
+  assert(strcmp(clipboard, "cd") == 0);
+  assert(strcmp(buffer, "abcdef") == 0);
+  editor.anchor = 1;
+  editor.cursor = 5;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_PASTE);
+  assert(strcmp(buffer, "acdf") == 0);
+  assert(editor.cursor == 3);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "abcdef") == 0);
+  assert(editor.anchor == 1);
+  assert(editor.cursor == 5);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "acdf") == 0);
+
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.anchor = 0;
+  editor.cursor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_CUT);
+  assert(strcmp(clipboard, "one\n") == 0);
+  assert(strcmp(buffer, "two") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "one\ntwo") == 0);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 4);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "two") == 0);
+
+  /* CRLF and lone CR paste as LF line breaks. */
+  clipboard_set(NULL, "x\r\ny\rz", 6);
+  reset_editor(buffer, sizeof(buffer), "");
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_PASTE);
+  assert(strcmp(buffer, "x\ny\nz") == 0);
+  assert(editor.line_count == 3);
+  assert(editor.cursor == 5);
+
+  /* Undo/redo walk typing, newline and deletion steps in order. */
+  reset_editor(buffer, sizeof(buffer), "");
+  input_frame(buffer, sizeof(buffer), "ab", 0, 0);
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_RETURN, 0);
+  input_frame(buffer, sizeof(buffer), "cd", 0, 0);
+  assert(strcmp(buffer, "ab\ncd") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "ab\n") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "ab") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "ab") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "ab\n") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "ab\ncd") == 0);
+
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.cursor = 4;
+  editor.anchor = 4;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_BACKSPACE);
+  assert(strcmp(buffer, "onetwo") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "one\ntwo") == 0);
+  assert(editor.cursor == 4);
+
+  /* A new edit after undo discards the redo suffix. */
+  reset_editor(buffer, sizeof(buffer), "");
+  input_frame(buffer, sizeof(buffer), "a", 0, 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_UNDO);
+  assert(strcmp(buffer, "") == 0);
+  input_frame(buffer, sizeof(buffer), "b", 0, 0);
+  assert(strcmp(buffer, "b") == 0);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
+  assert(strcmp(buffer, "b") == 0);
 
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");

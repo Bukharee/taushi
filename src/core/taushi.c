@@ -3316,6 +3316,29 @@ static int text_editor_delete_range_for_command(const ta_TextEditorState *state,
 }
 
 
+/* Paste is normalized to LF. A CRLF pair becomes one line break, and a lone CR
+** becomes one too, so text copied from Windows or old documents never leaves a
+** literal carriage return in the buffer. */
+static int text_editor_sanitize_paste(char *text, int length)
+{
+  int read_index = 0;
+  int write_index = 0;
+  while (read_index < length) {
+    if (text[read_index] == '\r') {
+      text[write_index++] = '\n';
+      if (read_index + 1 < length && text[read_index + 1] == '\n') {
+        read_index++;
+      }
+    } else {
+      text[write_index++] = text[read_index];
+    }
+    read_index++;
+  }
+  text[write_index] = '\0';
+  return write_index;
+}
+
+
 static void text_editor_draw_selection(ta_Context *context, const char *buffer,
   const ta_TextEditorState *state, int origin_x, int origin_y,
   int line_height, int scroll_y, uint32_t selection_start,
@@ -3497,6 +3520,9 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
         event_index < context->edit_event_count && focused; event_index++) {
       ta_EditEvent *event;
       int event_shift;
+      int event_has_selection;
+      uint32_t event_selection_start = 0;
+      uint32_t event_selection_end = 0;
       if (layout_dirty) {
         text_editor_rebuild_layout(context, buffer, length, inner_width,
           state);
@@ -3504,6 +3530,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       }
       event = &context->edit_events[event_index];
       event_shift = (event->flags & TA_EDIT_FLAG_SHIFT) != 0;
+      event_has_selection = text_editor_selection(state, &event_selection_start,
+        &event_selection_end);
       switch (event->command) {
         case TA_EDIT_INSERT_TEXT: {
           char input[TA_INPUT_TEXT_CAPACITY];
@@ -3576,6 +3604,57 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           state->cursor = length;
           state->has_goal_column = 0;
           reveal_caret = 1;
+          break;
+        case TA_EDIT_COPY:
+          if (event_has_selection) {
+            textbox_copy_selection(context, buffer, event_selection_start,
+              event_selection_end);
+          }
+          break;
+        case TA_EDIT_CUT:
+          if (event_has_selection) {
+            textbox_copy_selection(context, buffer, event_selection_start,
+              event_selection_end);
+            if (textbox_history_delete_range(&state->history, buffer, &length,
+                &state->cursor, &state->anchor, event_selection_start,
+                event_selection_end)) {
+              state->has_goal_column = 0;
+              layout_dirty = 1;
+              reveal_caret = 1;
+              result |= TA_RES_CHANGE;
+            }
+          }
+          break;
+        case TA_EDIT_PASTE: {
+          int pasted;
+          if (!context->clipboard.get_text) { break; }
+          pasted = context->clipboard.get_text(context->clipboard.user,
+            context->clipboard_text, (int) sizeof(context->clipboard_text));
+          if (pasted < 0) { pasted = 0; }
+          if (pasted >= (int) sizeof(context->clipboard_text)) {
+            pasted = (int) sizeof(context->clipboard_text) - 1;
+          }
+          context->clipboard_text[pasted] = '\0';
+          pasted = text_editor_sanitize_paste(context->clipboard_text, pasted);
+          if (pasted <= 0) { break; }
+          if (text_editor_replace_selection(state, buffer, buffer_size,
+              &length, context->clipboard_text, 0)) {
+            layout_dirty = 1;
+            reveal_caret = 1;
+            result |= TA_RES_CHANGE;
+          }
+          break;
+        }
+        case TA_EDIT_UNDO:
+        case TA_EDIT_REDO:
+          if (textbox_history_apply_range(&state->history, buffer,
+              buffer_size, &length, &state->cursor, &state->anchor,
+              event->command == TA_EDIT_REDO)) {
+            state->has_goal_column = 0;
+            layout_dirty = 1;
+            reveal_caret = 1;
+            result |= TA_RES_CHANGE;
+          }
           break;
         case TA_EDIT_SUBMIT:
           ta_set_focus(context, 0);
