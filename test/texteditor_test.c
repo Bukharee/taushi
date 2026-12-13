@@ -408,6 +408,40 @@ int main(void) {
   assert(editor.anchor == 5);
   assert(editor.cursor == 5);
 
+  /* Shift+Home/End keep the anchor while moving to the line edges. */
+  reset_editor(buffer, sizeof(buffer), "ab\ncd");
+  editor.cursor = 4;
+  editor.anchor = 4;
+  ctx->key_down |= TA_KEY_SHIFT;
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_HOME, 0);
+  assert(editor.anchor == 4);
+  assert(editor.cursor == 3);
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_END, 0);
+  assert(editor.anchor == 4);
+  assert(editor.cursor == 5);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+
+  /* A selection spanning lines emits one highlight per touched line. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo");
+  editor.anchor = 1;
+  editor.cursor = 6;
+  draw_frame(buffer, sizeof(buffer), 0);
+  {
+    int command_index;
+    int selection_rectangles = 0;
+    ta_Color selection = ctx->style->colors[TA_COLOR_SELECTION];
+    for (command_index = 0; command_index < ctx->display_count;
+        command_index++) {
+      const ta_GpuCommand *command = &ctx->display[command_index];
+      if (command->type == TA_GPU_RECT && command->color.r == selection.r &&
+          command->color.g == selection.g && command->color.b == selection.b &&
+          command->color.a == selection.a) {
+        selection_rectangles++;
+      }
+    }
+    assert(selection_rectangles >= 2);
+  }
+
   /* Cmd/Ctrl+Home and Cmd/Ctrl+End reach the document through the key map. */
   reset_editor(buffer, sizeof(buffer), "ab\ncd");
   editor.cursor = 4;
