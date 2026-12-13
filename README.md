@@ -243,7 +243,8 @@ the component kit for its inspector gallery and control surfaces.
   and timing diagnostics, and CAMetalLayer presentation. A target readback API
   backs a cached-vs-forced image test. Unsupported commands, invalid streams
   and budget overflow now return an explicit negative status instead of
-  silently leaving stale pixels.
+  silently leaving stale pixels. A malformed core frame sets `ta_Frame.failed`
+  and `TA_FRAME_INVALID`, and both backends reject it.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - CMake package with installable targets and headers, CTest, and macOS/Linux
