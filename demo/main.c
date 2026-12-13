@@ -17,6 +17,8 @@ static ta_Context *context;
 static ta_CpuBackend cpu_backend;
 static DemoText demo_text;
 static unsigned pixels[WIDTH * HEIGHT];
+static unsigned display_pixels[WIDTH * HEIGHT];
+static int show_heatmap;
 static ta_CacheTile tile_storage[
   ((WIDTH + TILE_SIZE - 1) / TILE_SIZE) *
   ((HEIGHT + TILE_SIZE - 1) / TILE_SIZE)];
@@ -38,8 +40,59 @@ static int text_height(ta_Font font) {
 }
 
 
+static unsigned heatmap_blend(unsigned destination, unsigned source,
+  int alpha)
+{
+  int destination_red = (int) ((destination >> 16) & 0xff);
+  int destination_green = (int) ((destination >> 8) & 0xff);
+  int destination_blue = (int) (destination & 0xff);
+  int source_red = (int) ((source >> 16) & 0xff);
+  int source_green = (int) ((source >> 8) & 0xff);
+  int source_blue = (int) (source & 0xff);
+  int red = (source_red * alpha + destination_red * (255 - alpha)) / 255;
+  int green = (source_green * alpha + destination_green * (255 - alpha)) / 255;
+  int blue = (source_blue * alpha + destination_blue * (255 - alpha)) / 255;
+  return ((unsigned) red << 16) | ((unsigned) green << 8) | (unsigned) blue;
+}
+
+/* Copy the retained framebuffer and tint each tile by list occupancy. This is
+** a debug view, so it never writes into the backend's retained pixels. */
+static void build_heatmap(void) {
+  ta_Rect tile_rect;
+  int tile_x, tile_y;
+  memcpy(display_pixels, pixels, sizeof(display_pixels));
+  for (tile_y = 0; tile_y < cpu_backend.cache.rows; tile_y++) {
+    for (tile_x = 0; tile_x < cpu_backend.cache.cols; tile_x++) {
+      ta_CacheTileCommands tile_commands;
+      int tile_index = tile_y * cpu_backend.cache.cols + tile_x;
+      int x, y;
+      int count = 0;
+      int is_dirty = cpu_backend.cache.tiles[tile_index].dirty;
+      int overflow = 0;
+      int red, green, alpha;
+      if (ta_cache_get_tile_commands(&cpu_backend.cache, tile_index,
+          &tile_commands)) {
+        count = (int) tile_commands.count;
+        overflow = tile_commands.overflow;
+      }
+      ta_cache_get_tile_rect(&cpu_backend.cache, tile_x, tile_y, &tile_rect);
+      red = overflow ? 255 : ta_min(count * 9, 220);
+      green = overflow ? 0 : 70;
+      alpha = is_dirty ? 110 : 45;
+      for (y = tile_rect.y; y < tile_rect.y + tile_rect.h; y++) {
+        for (x = tile_rect.x; x < tile_rect.x + tile_rect.w; x++) {
+          display_pixels[y * WIDTH + x] = heatmap_blend(
+            display_pixels[y * WIDTH + x],
+            ((unsigned) red << 16) | ((unsigned) green << 8), alpha);
+        }
+      }
+    }
+  }
+}
+
 static void upload(void) {
-  SDL_UpdateTexture(texture, NULL, pixels, WIDTH * sizeof(unsigned));
+  SDL_UpdateTexture(texture, NULL,
+    show_heatmap ? display_pixels : pixels, WIDTH * sizeof(unsigned));
 }
 
 static void present(void) {
@@ -102,6 +155,11 @@ static void handle_event(SDL_Event *event) {
     case SDL_KEYDOWN:
     case SDL_KEYUP: {
       int key = key_map[event->key.keysym.sym & 0xff];
+      if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_F1) {
+        show_heatmap = !show_heatmap;
+        needs_repaint = 1;
+        break;
+      }
       if (key && event->type == SDL_KEYDOWN) { ta_input_keydown(context, key); }
       if (key && event->type == SDL_KEYUP) { ta_input_keyup(context, key); }
       break;
@@ -167,7 +225,8 @@ int main(int argc, char **argv) {
     frame.flags = TA_FRAME_ALLOW_SKIP;
     painted = backend->vt->submit(backend, &frame, &stats);
 
-    if (painted || needs_repaint) {
+    if (painted || needs_repaint || show_heatmap) {
+      if (show_heatmap) { build_heatmap(); }
       upload();
       present();
       needs_repaint = 0;
