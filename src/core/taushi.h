@@ -562,6 +562,8 @@ struct ta_Context {
   int ui_select_scroll;
   /* Active row of the open themed menu. Only one menu popup can be open. */
   int ui_menu_active;
+  /* First visible row of an open menu when it is taller than the screen. */
+  int ui_menu_scroll;
   /* Numeric-field edit session. `ui_number_commit_id` names the field whose
   ** last committed model value is `ui_number_commit_value`; Escape restores
   ** it. `ui_number_scrub_id` owns an active drag-scrub and

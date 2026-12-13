@@ -1975,6 +1975,94 @@ static void test_menu_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->ui_popup_owner == 0);
 }
 
+static void test_menu_scroll(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiMenuItem items[30];
+  ta_Rect rect = ta_rect(100, 300, 160, 28);
+  const ta_UiTheme *theme = ui->theme;
+  int rows = (600 - theme->pad_y * 2) / theme->control_sm;
+  int height;
+  int chosen = -1;
+  int res;
+  int i;
+
+  for (i = 0; i < 30; i++) {
+    items[i].label = "Action placeholder";
+    items[i].value = i * 10;
+  }  if (rows > 30) { rows = 30; }
+  height = rows * theme->control_sm + theme->pad_y * 2;
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+
+  /* Open with the pointer. */
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 120, 314);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 120, 314, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 314, TA_MOUSE_LEFT);
+  assert(ctx->ui_popup_owner == 501);
+  {
+    ta_Rect popup = menu_popup_container_rect(ctx, 501);
+    assert(popup.h == height);
+    assert(popup.y + popup.h <= 600);
+  }
+  assert(ctx->ui_menu_scroll == 0);
+
+  /* End scrolls the window to the last row; Home returns to the top. */
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(ctx->ui_menu_active == 29);
+  assert(ctx->ui_menu_scroll == 30 - rows);
+
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  assert(ctx->ui_menu_scroll == 0);
+
+  /* Stepping down past the window advances it by one row. */
+  for (i = 0; i < rows; i++) {
+    ta_input_keydown(ctx, TA_KEY_DOWN);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+    end(ctx);
+    ta_input_keyup(ctx, TA_KEY_DOWN);
+  }
+  assert(ctx->ui_menu_active == rows);
+  assert(ctx->ui_menu_scroll == 1);
+
+  /* The first visible row is `scroll`, and committing it returns its value. */
+  {
+    ta_Rect popup = menu_popup_container_rect(ctx, 501);
+    int x = popup.x + theme->pad_x + 8;
+    int y = popup.y + theme->pad_y + theme->control_sm / 2;
+    ta_input_mousemove(ctx, x, y);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+    end(ctx);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+    end(ctx);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    begin(ctx);
+    res = ta_ui_menu(ctx, ui, rect, "Actions", items, 30, &chosen, 501);
+    end(ctx);
+  }
+  assert(res == 1);
+  assert(chosen == 10);
+  assert(ctx->ui_popup_owner == 0);
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+}
+
 static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect target = ta_rect(100, 100, 80, 24);
   ta_Id id = 601;
@@ -2148,6 +2236,7 @@ int main(void) {
   test_menu(ctx, &ui);
   test_menu_popup_clamp(ctx, &ui);
   test_menu_type_ahead(ctx, &ui);
+  test_menu_scroll(ctx, &ui);
   test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 

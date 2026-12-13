@@ -13,12 +13,50 @@ static int menu_pointer_on(ta_Rect rect, ta_Vec2 pointer)
     pointer.y >= rect.y && pointer.y < rect.y + rect.h;
 }
 
+/* `slot` is the row's position within the visible window, not its index in
+** the caller's item array. */
 static ta_Rect menu_item_rect(ta_Rect popup, const ta_UiTheme *theme,
-  int index)
+  int slot)
 {
   return ta_rect(popup.x + theme->pad_x,
-    popup.y + theme->pad_y + index * theme->control_sm,
+    popup.y + theme->pad_y + slot * theme->control_sm,
     popup.w - theme->pad_x * 2, theme->control_sm);
+}
+
+/* How many rows fit on screen. Without a viewport every row is shown. */
+static int menu_visible_rows(ta_Context *ctx, const ta_UiTheme *theme,
+  int count)
+{
+  ta_Rect bounds = ta_get_screen_bounds(ctx);
+  int rows;
+  if (bounds.h <= 0 || theme->control_sm <= 0) { return count; }
+  rows = (bounds.h - theme->pad_y * 2) / theme->control_sm;
+  if (rows < 1) { rows = 1; }
+  if (rows > count) { rows = count; }
+  return rows;
+}
+
+/* Keep the active row inside the visible window. Idempotent. */
+static void menu_sync_scroll(ta_Context *ctx, const ta_UiTheme *theme,
+  int count)
+{
+  int rows = menu_visible_rows(ctx, theme, count);
+  int active = ctx->ui_menu_active;
+  int scroll = ctx->ui_menu_scroll;
+  if (rows >= count) {
+    ctx->ui_menu_scroll = 0;
+    return;
+  }
+  if (active < 0) { active = 0; }
+  if (active >= count) { active = count - 1; }
+  if (active < scroll) {
+    scroll = active;
+  } else if (active >= scroll + rows) {
+    scroll = active - rows + 1;
+  }
+  if (scroll > count - rows) { scroll = count - rows; }
+  if (scroll < 0) { scroll = 0; }
+  ctx->ui_menu_scroll = scroll;
 }
 
 static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
@@ -26,7 +64,7 @@ static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
 {
   const ta_UiTheme *theme = ui->theme;
   int width = anchor.w;
-  int item_height = theme->control_sm;
+  int rows = menu_visible_rows(ctx, theme, count);
   int i;
   for (i = 0; i < count; i++) {
     int label_width = ctx->text_width(ui->fonts.body, items[i].label,
@@ -36,7 +74,7 @@ static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
     }
   }
   return ta_clamp_popup_rect(ctx, ta_rect(anchor.x, anchor.y + anchor.h + 2,
-    width, count * item_height + theme->pad_y * 2), anchor);
+    width, rows * theme->control_sm + theme->pad_y * 2), anchor);
 }
 
 static void menu_type_ahead(ta_Context *ctx, const ta_UiMenuItem *items,
@@ -68,6 +106,7 @@ static void menu_close_popup(ta_Context *ctx, ta_Id id)
     ctx->popup_modal = 1;
     ta_set_focus(ctx, id);
   }
+  ctx->ui_menu_scroll = 0;
   tui_type_ahead_reset(ctx);
 }
 
@@ -110,18 +149,22 @@ static int menu_draw_popup(ta_Context *ctx, const ta_Ui *ui,
   ta_Rect popup = container->rect;
   int mouse_moved = ctx->mouse_delta.x != 0 || ctx->mouse_delta.y != 0;
   int committed = 0;
+  int rows = menu_visible_rows(ctx, theme, count);
+  int first = ctx->ui_menu_scroll;
+  int last = first + rows;
   int i;
+  if (last > count) { last = count; }
   if (mouse_moved) {
-    for (i = 0; i < count; i++) {
-      if (menu_pointer_on(menu_item_rect(popup, theme, i),
+    for (i = first; i < last; i++) {
+      if (menu_pointer_on(menu_item_rect(popup, theme, i - first),
           ctx->mouse_pos)) {
         ctx->ui_menu_active = i;
         break;
       }
     }
   }
-  for (i = 0; i < count; i++) {
-    ta_Rect item = menu_item_rect(popup, theme, i);
+  for (i = first; i < last; i++) {
+    ta_Rect item = menu_item_rect(popup, theme, i - first);
     ta_Id item_id;
     int hover;
     ta_Color text = i == ctx->ui_menu_active ? theme->text : theme->text_muted;
@@ -207,6 +250,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
        (ctx->key_pressed & TA_KEY_SPACE));
     if (pointer_open || keyboard_open) {
       ctx->ui_menu_active = 0;
+      ctx->ui_menu_scroll = 0;
       tui_type_ahead_reset(ctx);
       ctx->ui_popup_owner = id;
       ctx->ui_popup_frame = ctx->frame;
@@ -219,6 +263,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 
   if (ctx->ui_popup_owner == id) {
     int open;
+    menu_sync_scroll(ctx, ui->theme, count);
     popup_rect = menu_popup_rect(ctx, ui, rect, items, count);
     ta_push_id(ctx, &id, (int) sizeof(id));
     if (opened) { ta_open_popup_at(ctx, "!menu", popup_rect); }
