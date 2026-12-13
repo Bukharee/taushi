@@ -25,6 +25,14 @@ AppKit host.
 - Textured quads and glyph runs using an RGBA8 atlas (R8 glyph atlases are
   expanded on upload).
 - Analytic SDF rectangles with corner radius, circles, rings and diamonds.
+- Generated line and triangle geometry from the shared vertex buffer.
+- Whole-frame digest skip: an idle frame returns before uploading commands or
+  dispatching the cache kernel.
+- Explicit paint status and timing diagnostics. Invalid frames, unsupported
+  commands and capacity overflow return a negative status instead of silently
+  leaving stale pixels.
+- `ta_metal_read_pixels()` and a macOS cached-vs-forced image test covering
+  ordinary frames, texture updates and resize.
 - Presentation by blitting the persistent target to the `CAMetalLayer`
   drawable.
 - Synchronous submit for the MVP; one command buffer per dirty tile.
@@ -32,10 +40,10 @@ AppKit host.
 ## Not yet implemented
 
 - Coarse-region bitsets, per-tile command lists and indirect paint dispatch.
-- Combined shape groups.
-- Alpha barriers.
-- Transforms and generated line/triangle geometry.
-- Texture updates and external `MTLTexture`/IOSurface import for video.
+- Combined shape groups and alpha barriers (the ABI and CPU reference support
+  them; this backend rejects them explicitly).
+- Transforms.
+- Texture updates through external `MTLTexture`/IOSurface import for video.
 - Asynchronous submit and triple buffering.
 
 These are the next stages, not architectural exceptions. All of them fit the
@@ -48,10 +56,11 @@ same `ta_Frame`/`ta_Backend` contract.
 - `CAMetalLayer.contentsScale` follows the window backing scale; the target is
   pixel-sized while the display list and tile grid remain in logical points.
   The host is resizable and invalidates the cache on size/backing changes.
-- The host currently keeps a 60 Hz timer. GPU work is skipped when no tile is
-  dirty, but a production host should drive rendering from display-link/event
-  wakeups.
+- The host currently keeps a 60 Hz timer. The backend now skips the whole
+  painter when the frame digest matches; a production host should still drive
+  rendering from display-link/event wakeups.
 - The compute cache hashes every command against every tile. This is the
   correctness version; coarse-region/tile lists and indirect dispatch are next.
+  The portable cache already implements and tests the same ordered-list model.
 - Texture upload is synchronous and external/IOSurface textures are not wired
   up yet.

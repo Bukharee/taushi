@@ -209,16 +209,32 @@ the component kit for its inspector gallery and control surfaces.
   animation, bidi and rich-text titles are not complete yet; those stay in the
   text backend/editor rather than leaking into widget code.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
-  2D dirty-rectangle merging, explicit invalidation and resize support.
+  2D dirty-rectangle merging, explicit invalidation and resize support. A
+  whole-frame digest skips hashing and painting entirely when the command
+  stream, payloads, texture revisions and invalidate generation are unchanged.
+- Optional coarse-region binning for the cache: command fingerprints, a
+  coarse-cell bitset, fixed-capacity ordered command lists per fine tile,
+  list-overflow fallback and an ordered dirty-tile work list. The reference
+  backend paints from those lists instead of rescanning the frame per tile.
+  `ta_cache_update_binned()` reports bin, list-overflow and per-tile occupancy
+  diagnostics, and the SDL demo overlays them with F1.
 - CPU reference backend implementing the same `ta_Backend` contract as the
-  Metal backend.
+  Metal backend. It composites nested alpha barriers once per group, combines
+  shape-group distance fields before fill/outline/glow, rasterizes generated
+  lines and triangles, and starts each tile at the last opaque command which
+  covers it. Transforms are rejected explicitly until the reference path
+  implements them.
 - Handmade-Hero-style memory model: fixed arena/temporary-memory API, explicit
   lifetimes, no per-frame general-purpose allocation; the Metal backend uses
   persistent 3-slot frame buffers and backend scratch.
 - Metal backend: persistent BGRA8 target, **Metal compute tile hashing and
   dirty-flag generation**, retained tiles, per-command scissor clipping,
-  textured rects/glyphs, SDF circles/rings/diamonds/rounded rects, and
-  CAMetalLayer presentation.
+  textured rects/glyphs, generated lines/triangles, SDF
+  circles/rings/diamonds/rounded rects, whole-frame digest skip, paint status
+  and timing diagnostics, and CAMetalLayer presentation. A target readback API
+  backs a cached-vs-forced image test. Unsupported commands, invalid streams
+  and budget overflow now return an explicit negative status instead of
+  silently leaving stale pixels.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - CMake package with installable targets and headers, CTest, and macOS/Linux
@@ -231,18 +247,29 @@ the component kit for its inspector gallery and control surfaces.
   CPU backend, and a fake-host spellcheck test covering cache invalidation,
   range bounds, UTF-8 snapping and underline commands.
 - Pixel-equivalence test: cached and full rendering are compared across a
-  scripted interaction sequence.
+  scripted interaction sequence. The CPU composition test covers alpha
+  barriers, nested barriers, combined shape groups, lines and triangles; the
+  tile-bin test compares binned hashing against the full cache and checks list
+  order, overflow fallback, skip and dynamic commands.
 - Differential fuzz test: 300 randomized frames by default, comparing cached
   and full rendering pixel-for-pixel.
-- GPU painter command/backend ABI with a headless builder test.
+- Metal cached-vs-forced image test on macOS: renders the same scripted frames
+  through the retained cache and through `TA_FRAME_FORCE_PAINT`, reads both
+  targets back and compares them, including texture updates and resize.
+- GPU painter command/backend ABI with a headless builder test and frame
+  validation tests.
 
 ## Roadmap
 
-1. **GPU tile lists.** The Metal compute cache currently hashes every command
-   against every tile. The next optimization is coarse-region bitsets and
-   per-tile command lists, then indirect paint dispatch.
-2. **Composition features.** Shape groups, alpha barriers, front-to-back
-   early-out and richer resource revisions.
+1. **Metal tile lists and indirect paint.** The portable cache now proves the
+   coarse-region/ordered-list model and paints from it. The Metal compute cache
+   still hashes every command against every tile and reads dirty flags back to
+   the CPU. Port the same binning to Metal compute, keep the dirty work list on
+   the GPU, and dispatch one paint interpreter over the changed tiles.
+2. **Composition features on Metal.** The core emits shape groups and alpha
+   barriers and the CPU reference implements them. The Metal raster path still
+   rejects both; the compute interpreter is the natural place to add combined
+   distance fields, shader-local alpha barriers and front-to-back early-out.
 3. **Production AppKit host.** IME through `NSTextInputClient`, richer text
    shaping/fallback, table/outline accessibility and validated VoiceOver
    support, full keyboard handling, display-link pacing, resizing/Retina and
