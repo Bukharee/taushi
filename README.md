@@ -115,8 +115,9 @@ the component kit for its inspector gallery and control surfaces.
 - App layout: `ta_ui_split_row`/`ta_ui_split_column` divide a region into a
   fixed part and the rest, `ta_ui_dock` builds the header/footer/sidebar/main
   editor frame in one call, `ta_ui_stack_begin`/`ta_ui_stack_row` advance
-  full-width form rows, and `ta_ui_form_row` splits a row into a label cell and
-  a control cell. None of them allocate or need a frame.
+  full-width form rows, `ta_ui_form_row` splits a row into a label cell and a
+  control cell, and `ta_ui_center` places a dialog-sized box. None of them
+  allocate or need a frame.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
