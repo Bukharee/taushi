@@ -172,6 +172,30 @@ static void test_skip_and_dynamic(void) {
   printf("ok: whole-frame skip and dynamic commands work with bins\n");
 }
 
+static void test_full_scan_fallback(void) {
+  static _Alignas(16) unsigned char tiny_memory[BINS_MEMORY];
+  ta_Cache tiny_cache;
+  ta_CacheTile tiny_tiles[MAX_TILES];
+  ta_CacheTileCommands tile_commands;
+  ta_CacheStats stats;
+  assert(ta_cache_init(&tiny_cache, WIDTH, HEIGHT, TILE_SIZE, tiny_tiles,
+    MAX_TILES));
+  assert(ta_cache_enable_bins(&tiny_cache, tiny_memory, sizeof(tiny_memory),
+    1, 1, 2));
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  add_rect(30, 30, 20, 20, ta_color(200, 0, 0, 255));
+  frame.flags = TA_FRAME_FORCE_PAINT;
+  assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) > 0);
+  assert(ta_cache_get_tile_commands(&tiny_cache, 0, &tile_commands));
+  assert(tile_commands.overflow);
+  assert(stats.tile_list_overflows ==
+    (uint32_t) (tiny_cache.cols * tiny_cache.rows));
+  commands[1].color = ta_color(0, 200, 0, 255);
+  assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) > 0);
+  printf("ok: a frame over the command budget falls back to a full scan\n");
+}
+
 static void test_dirty_work_list(void) {
   int index;
   int dirty = ta_cache_dirty_tile_count(&binned);
@@ -200,6 +224,7 @@ int main(void) {
 
   test_bins_and_order();
   test_overflow_fallback();
+  test_full_scan_fallback();
   test_skip_and_dynamic();
   test_dirty_work_list();
   printf("all tile-bin tests passed\n");
