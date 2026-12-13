@@ -454,6 +454,7 @@ typedef struct {
   ta_Id id;
   uint32_t cursor;          /* byte offset, always a grapheme boundary */
   uint32_t anchor;          /* selection anchor byte offset */
+  uint32_t last_cursor;     /* previous frame's caret, for external moves */
   int goal_column;          /* remembered caret x for Up/Down */
   float scroll_y;           /* vertical scroll in points */
   uint8_t dragging;         /* mouse selection in progress */
@@ -465,6 +466,9 @@ typedef struct {
   ta_TextEditorLine lines[TA_TEXT_EDITOR_LINE_CAPACITY];
   ta_TextBoxHistory history;
 } ta_TextEditorState;
+
+/* Short compatibility name for the caller-owned editor state. */
+typedef ta_TextEditorState ta_TextEditor;
 
 #define TA_SPELLCHECK_RANGE_CAPACITY 32
 

@@ -453,6 +453,12 @@ int main(void) {
   draw_frame(buffer, sizeof(buffer), 0);
   assert(editor.scroll_y == 90.0f);
 
+  /* A programmatic caret move outside the event queue still reveals it. */
+  editor.cursor = 0;
+  editor.anchor = 0;
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(editor.scroll_y == 0.0f);
+
   /* Click focus positions the caret by visual line and column. */
   reset_editor(buffer, sizeof(buffer), "one\ntwo\nthree");
   ta_set_focus(ctx, 0);
@@ -537,13 +543,19 @@ int main(void) {
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_REDO);
   assert(strcmp(buffer, "two") == 0);
 
-  /* CRLF and lone CR paste as LF line breaks. */
+  /* CRLF and lone CR paste as LF line breaks. Text events and accessibility
+  ** value replacement use the same normalization. */
   clipboard_set(NULL, "x\r\ny\rz", 6);
   reset_editor(buffer, sizeof(buffer), "");
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_PASTE);
   assert(strcmp(buffer, "x\ny\nz") == 0);
   assert(editor.line_count == 3);
   assert(editor.cursor == 5);
+
+  reset_editor(buffer, sizeof(buffer), "");
+  input_frame(buffer, sizeof(buffer), "a\r\nb", 0, 0);
+  assert(strcmp(buffer, "a\nb") == 0);
+  assert(editor.line_count == 2);
 
   /* Undo/redo walk typing, newline and deletion steps in order. */
   reset_editor(buffer, sizeof(buffer), "");
@@ -702,9 +714,10 @@ int main(void) {
     assert(strlen(many) == offset);
   }
 
-  /* Accessibility can replace the whole value through the existing action. */
+  /* Accessibility can replace the whole value through the existing action,
+  ** with the same CRLF normalization as paste. */
   reset_editor(buffer, sizeof(buffer), "a");
-  ta_accessibility_request_set_value(ctx, EDITOR_ID, "one\ntwo");
+  ta_accessibility_request_set_value(ctx, EDITOR_ID, "one\r\ntwo");
   draw_frame(buffer, sizeof(buffer), 0);
   assert(strcmp(buffer, "one\ntwo") == 0);
   assert(editor.cursor == 7);

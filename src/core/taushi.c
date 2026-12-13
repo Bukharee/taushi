@@ -3477,12 +3477,14 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     int pressed = ta_accessibility_consume_press(context, id);
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
+      text_editor_sanitize_paste(requested, (int) strlen(requested));
       length = text_editor_copy_buffer(buffer, buffer_size, requested);
       memset(&state->history, 0, sizeof(state->history));
       state->cursor = length;
       state->anchor = length;
       state->has_goal_column = 0;
       state->prefer_next_line = 0;
+      reveal_caret = 1;
       result |= TA_RES_CHANGE;
       ta_set_focus(context, id);
     }
@@ -3492,6 +3494,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   focus_gained = focused && !state->was_focused;
   state->cursor = textbox_boundary(buffer, length, state->cursor);
   state->anchor = textbox_boundary(buffer, length, state->anchor);
+  if (state->cursor != state->last_cursor) { reveal_caret = 1; }
   font = context->style->font;
   padding = context->style->padding;
   inner_x = rect.x + padding;
@@ -3598,6 +3601,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           memcpy(input, context->input_text + event->text_offset,
             (size_t) input_length);
           input[input_length] = '\0';
+          input_length = text_editor_sanitize_paste(input, input_length);
+          if (input_length <= 0) { break; }
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, input, 1)) {
             layout_dirty = 1;
@@ -3850,6 +3855,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     context->composition_text[0] = '\0';
     context->composition_cursor = 0;
   }
+  state->last_cursor = state->cursor;
   state->was_focused = (uint8_t) (focused != 0);
 
   return result;
