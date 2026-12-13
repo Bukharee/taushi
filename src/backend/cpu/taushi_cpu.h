@@ -17,6 +17,16 @@
 #define TA_CPU_ALPHA_DEPTH 4
 
 typedef struct {
+  /* Command budget covered by the coarse bitsets. A frame above this falls
+  ** back to the full scan instead of losing correctness. 0 uses the default. */
+  int max_commands;
+  /* Fixed number of entries per tile before that tile falls back. */
+  int commands_per_tile;
+  /* log2 of tiles per coarse cell; 0 uses the default (8x8 tiles). */
+  int coarse_shift;
+} ta_CpuBackendConfig;
+
+typedef struct {
   int width, height;
   uint32_t format;
   uint32_t flags;
@@ -51,11 +61,22 @@ typedef struct {
   ** only at creation/resize, never in the frame path. */
   void *bins_memory;
   size_t bins_memory_size;
+  int bins_max_commands;
+  int bins_commands_per_tile;
+  int bins_coarse_shift;
 } ta_CpuBackend;
 
 int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity);
+
+/* Same as ta_cpu_backend_init with explicit tile-list budgets. A NULL config
+** uses TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE and
+** TA_CACHE_DEFAULT_COARSE_SHIFT. */
+int ta_cpu_backend_init_ex(ta_CpuBackend *cpu_backend, unsigned *pixels,
+  int width, int height, int tile_size,
+  ta_CacheTile *tiles, int tile_capacity,
+  const ta_CpuBackendConfig *config);
 
 ta_Backend *ta_cpu_backend(ta_CpuBackend *cpu_backend);
 

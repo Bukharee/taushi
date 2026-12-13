@@ -902,15 +902,15 @@ static int cpu_allocate_bins(ta_CpuBackend *cpu_backend, int width,
   int height)
 {
   size_t required = ta_cache_bins_memory_required(width, height,
-    cpu_backend->tile_size, TA_CACHE_DEFAULT_MAX_COMMANDS,
-    TA_CACHE_DEFAULT_COMMANDS_PER_TILE, TA_CACHE_DEFAULT_COARSE_SHIFT);
+    cpu_backend->tile_size, cpu_backend->bins_max_commands,
+    cpu_backend->bins_commands_per_tile, cpu_backend->bins_coarse_shift);
   void *memory;
   if (required == 0) { return 0; }
   memory = ta_memory_alloc(required);
   if (!memory) { return 0; }
   if (!ta_cache_enable_bins(&cpu_backend->cache, memory, required,
-      TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
-      TA_CACHE_DEFAULT_COARSE_SHIFT)) {
+      cpu_backend->bins_max_commands, cpu_backend->bins_commands_per_tile,
+      cpu_backend->bins_coarse_shift)) {
     ta_memory_free(memory);
     return 0;
   }
@@ -949,8 +949,8 @@ static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
     return 1;
   }
   required = ta_cache_bins_memory_required(width, height,
-    cpu_backend->tile_size, TA_CACHE_DEFAULT_MAX_COMMANDS,
-    TA_CACHE_DEFAULT_COMMANDS_PER_TILE, TA_CACHE_DEFAULT_COARSE_SHIFT);
+    cpu_backend->tile_size, cpu_backend->bins_max_commands,
+    cpu_backend->bins_commands_per_tile, cpu_backend->bins_coarse_shift);
   if (required > 0) {
     new_memory = ta_memory_alloc(required);
     if (!new_memory) { return 0; }
@@ -962,8 +962,9 @@ static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
     if (!ta_cache_resize(&cpu_backend->cache, width, height)) {
       if (old_memory) {
         ta_cache_enable_bins(&cpu_backend->cache, old_memory, old_size,
-          TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
-          TA_CACHE_DEFAULT_COARSE_SHIFT);
+          cpu_backend->bins_max_commands,
+          cpu_backend->bins_commands_per_tile,
+          cpu_backend->bins_coarse_shift);
       }
       ta_memory_free(new_memory);
       return 0;
@@ -973,8 +974,9 @@ static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
     ta_memory_free(old_memory);
     if (new_memory) {
       if (!ta_cache_enable_bins(&cpu_backend->cache, new_memory, required,
-          TA_CACHE_DEFAULT_MAX_COMMANDS, TA_CACHE_DEFAULT_COMMANDS_PER_TILE,
-          TA_CACHE_DEFAULT_COARSE_SHIFT)) {
+          cpu_backend->bins_max_commands,
+          cpu_backend->bins_commands_per_tile,
+          cpu_backend->bins_coarse_shift)) {
         ta_memory_free(new_memory);
         return 0;
       }
@@ -1177,6 +1179,16 @@ int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   int width, int height, int tile_size,
   ta_CacheTile *tiles, int tile_capacity)
 {
+  return ta_cpu_backend_init_ex(cpu_backend, pixels, width, height,
+    tile_size, tiles, tile_capacity, NULL);
+}
+
+
+int ta_cpu_backend_init_ex(ta_CpuBackend *cpu_backend, unsigned *pixels,
+  int width, int height, int tile_size,
+  ta_CacheTile *tiles, int tile_capacity,
+  const ta_CpuBackendConfig *config)
+{
   memset(cpu_backend, 0, sizeof(*cpu_backend));
   cpu_backend->pixels = pixels;
   cpu_backend->width = width;
@@ -1184,6 +1196,14 @@ int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
   cpu_backend->tiles = tiles;
   cpu_backend->tile_capacity = tile_capacity;
   cpu_backend->tile_size = tile_size > 0 ? tile_size : TA_CACHE_TILE_SIZE;
+  cpu_backend->bins_max_commands = config && config->max_commands > 0
+    ? config->max_commands : TA_CACHE_DEFAULT_MAX_COMMANDS;
+  cpu_backend->bins_commands_per_tile =
+    config && config->commands_per_tile > 0
+    ? config->commands_per_tile : TA_CACHE_DEFAULT_COMMANDS_PER_TILE;
+  cpu_backend->bins_coarse_shift = config && config->coarse_shift > 0
+    ? config->coarse_shift : TA_CACHE_DEFAULT_COARSE_SHIFT;
+  if (cpu_backend->bins_coarse_shift > 8) { return 0; }
   if (!ta_cache_init(&cpu_backend->cache, width, height,
       cpu_backend->tile_size, tiles, tile_capacity)) {
     return 0;
