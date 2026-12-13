@@ -298,6 +298,7 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     ta_Rect item = menu_item_rect(panel, theme, i - first);
     ta_Id item_id;
     int hover;
+    int item_requested;
     int has_submenu = menu_row_has_submenu(&items[i]);
     int expanded = is_deepest ? 0 : ctx->ui_menu_path[level] == i;
     ta_Color text = (is_deepest ? i == ctx->ui_menu_active : expanded)
@@ -309,6 +310,7 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     ta_pop_id(ctx);
     ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
     hover = ctx->hover == item_id;
+    item_requested = ta_accessibility_consume_press(ctx, item_id);
     if (is_deepest ? i == ctx->ui_menu_active : expanded) {
       ta_ui_round_rect(ctx, tui_inset(item, 1), (float) theme->radius_xs,
         theme->surface_pressed);
@@ -329,6 +331,28 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
       ta_Rect icon_rect = ta_rect(item.x + item.w - theme->pad_x / 2 - icon_size,
         item.y + (item.h - icon_size) / 2, icon_size, icon_size);
       ta_ui_icon(ctx, ui, TA_UI_ICON_CHEVRON_RIGHT, icon_rect, text);
+    }
+    {
+      ta_AccessibilityNode *node = ta_accessibility_register(ctx, item_id,
+        TA_ACCESSIBILITY_ROLE_OPTION, item, items[i].label, NULL);
+      if (node) {
+        node->is_focused = ctx->focus == item_id;
+        node->is_selected = is_deepest ? i == ctx->ui_menu_active : expanded;
+        node->is_expanded = has_submenu ? expanded : 0;
+      }
+    }
+    if (item_requested) {
+      if (has_submenu) {
+        requests->open_level = level;
+        requests->open_row = i;
+      } else if (is_deepest) {
+        requests->committed = 1;
+        requests->value = items[i].value;
+        return;
+      } else {
+        requests->truncate_to = level + 1;
+        requests->focus_row = i;
+      }
     }
     if (!hover) { continue; }
     if (!is_deepest) {
@@ -375,6 +399,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int was_open;
   int result = 0;
   int opened = 0;
+  int activation_requested;
   int i;
   if (!ctx || !ui || !ui->theme || !items || count <= 0 || !id) {
     return 0;
@@ -386,6 +411,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   was_open = ctx->ui_popup_owner == id;
   ta_update_control(ctx, id, rect,
     TA_OPT_FOCUSABLE | (was_open ? TA_OPT_POPUP_CHILD : 0));
+  activation_requested = ta_accessibility_consume_press(ctx, id);
 
   if (was_open) {
     const ta_UiMenuItem *level_items[TA_MENU_DEPTH];
@@ -406,7 +432,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (ctx->ui_menu_active >= level_counts[deepest]) {
         ctx->ui_menu_active = level_counts[deepest] - 1;
       }
-      if (pointer_on_opener) {
+      if (pointer_on_opener || activation_requested) {
         menu_close_popup(ctx, id);
         was_open = 0;
       } else if (ctx->key_pressed & TA_KEY_ESCAPE) {
@@ -465,7 +491,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     int keyboard_open = focus && !ctx->popup_modal &&
       ((ctx->key_pressed & TA_KEY_RETURN) ||
        (ctx->key_pressed & TA_KEY_SPACE));
-    if (pointer_open || keyboard_open) {
+    if (pointer_open || keyboard_open || activation_requested) {
       menu_reset_open_state(ctx);
       tui_type_ahead_reset(ctx);
       ctx->ui_popup_owner = id;
@@ -476,6 +502,14 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
 
   menu_draw_opener(ctx, ui, rect, label, id, ctx->ui_popup_owner == id);
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, label, NULL);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_expanded = ctx->ui_popup_owner == id;
+    }
+  }
 
   if (ctx->ui_popup_owner == id) {
     const ta_UiTheme *theme = ui->theme;
@@ -557,6 +591,9 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
     ctx->ui_popup_frame = ctx->frame;
     ctx->popup_modal = 1;
+    ta_accessibility_open_group(ctx,
+      tui_accessibility_group_id(ctx, id, "!menu-list"),
+      TA_ACCESSIBILITY_ROLE_LIST, union_rect, label[0] ? label : NULL);
     {
       int pointer_in_deepest = menu_pointer_on(panel[deepest], ctx->mouse_pos);
       for (level = 0; level <= deepest; level++) {
@@ -568,6 +605,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           pointer_in_deepest, &requests);
       }
     }
+    ta_accessibility_close_group(ctx);
     ta_end_window(ctx);
     if (requests.committed) {
       if (chosen) { *chosen = requests.value; }

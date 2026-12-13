@@ -712,6 +712,7 @@ typedef struct {
   int active;
   int open;
   int select_index;
+  int menu_chosen;
 } GroupState;
 
 static void render_group_panel(ta_Context *ctx, const ta_Ui *ui,
@@ -721,7 +722,13 @@ static void render_group_panel(ta_Context *ctx, const ta_Ui *ui,
   const char *const tabs[3] = { "Video", "Text", "Audio" };
   const char *const options[3] = { "One", "Two", "Three" };
   ta_UiRadioItem items[3];
+  ta_UiMenuItem menu_items[2];
   memset(items, 0, sizeof(items));
+  memset(menu_items, 0, sizeof(menu_items));
+  menu_items[0].label = "Copy";
+  menu_items[0].value = 1;
+  menu_items[1].label = "Paste";
+  menu_items[1].value = 2;
   items[0].rect = ta_rect(10, 50, 240, 28);
   items[0].label = "Low";
   items[0].value = 1;
@@ -737,6 +744,8 @@ static void render_group_panel(ta_Context *ctx, const ta_Ui *ui,
     align_labels, 3, &state->toggle, 901);
   ta_ui_radio_group(ctx, ui, items, 3, &state->radio, 902);
   ta_ui_tabs(ctx, ui, ta_rect(10, 180, 300, 28), tabs, 3, &state->active);
+  ta_ui_menu(ctx, ui, ta_rect(10, 260, 120, 28), "Edit", menu_items, 2,
+    &state->menu_chosen, 904);
   ta_ui_select(ctx, ui, ta_rect(10, 220, 200, 28), options, 3,
     &state->select_index, 903);
   ta_end(ctx);
@@ -751,6 +760,7 @@ static void test_component_groups(ta_Context *ctx, const ta_Ui *ui) {
   const char *const radio_labels[3] = { "Low", "Mid", "High" };
   const char *const tab_labels[3] = { "Video", "Text", "Audio" };
   const char *const option_labels[3] = { "One", "Two", "Three" };
+  const char *const menu_labels[2] = { "Copy", "Paste" };
 
   memset(&state, 0, sizeof(state));
   state.radio = 1;
@@ -782,6 +792,30 @@ static void test_component_groups(ta_Context *ctx, const ta_Ui *ui) {
   assert_child_labels(ctx, tab_group, tab_labels, 3);
   assert(parent_of(ctx, find_label(ctx, "Text")) == tab_group);
   assert(parent_of(ctx, find_label(ctx, "Audio")) == tab_group);
+
+  /* A menu is a popup button plus a list of option rows. */
+  node = find_label(ctx, "Edit");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_POPUP_BUTTON);
+  assert(node->parent == -1);
+  ta_accessibility_request_press(ctx, 904);
+  render_group_panel(ctx, ui, &state);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 904);
+  node = find_label(ctx, "Copy");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_OPTION);
+  parent = parent_of(ctx, node);
+  assert(parent && parent->role == TA_ACCESSIBILITY_ROLE_LIST);
+  assert(strcmp(parent->label, "Edit") == 0);
+  assert(parent->parent == -1);
+  assert_child_labels(ctx, parent, menu_labels, 2);
+  assert(ta_accessibility_node_index(ctx, 904) <
+    ta_accessibility_node_index(ctx, parent->id));
+  ta_accessibility_request_press(ctx, find_label(ctx, "Copy")->id);
+  render_group_panel(ctx, ui, &state);
+  assert(state.menu_chosen == 1);
+  assert(ctx->ui_popup_owner == 0);
+  render_group_panel(ctx, ui, &state);
+  assert(find_label(ctx, "Copy") == NULL);
 
   /* The select control stays a root popup button. */
   node = ta_accessibility_find_node(ctx, 903);
