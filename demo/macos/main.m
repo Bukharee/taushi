@@ -51,7 +51,29 @@ static int view_width = WIDTH;
 static int view_height = HEIGHT;
 static NSView *g_view;
 static int needs_present;
+static int idle_streak;
 static double scroll_accum;
+
+static void render_frame(void);
+
+/* The display timer is an animation clock, not a polling loop. It runs while
+** frames paint (clock-driven component motion, hover animation) and stops
+** after a short idle streak. Input events re-arm it, so a static editor sleeps
+** instead of waking the CPU and GPU 60 times a second. */
+static void start_animation_timer(void) {
+  if (timer && timer.isValid) { return; }
+  timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES
+    block:^(NSTimer *unused) {
+      (void) unused;
+      render_frame();
+    }];
+  [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+static void stop_animation_timer(void) {
+  [timer invalidate];
+  timer = nil;
+}
 
 
 static EditorFont *font_for(ta_Font font) {
@@ -295,11 +317,24 @@ static void render_frame(void) {
   }
   frame.flags = TA_FRAME_ALLOW_SKIP;
   painted = backend->vt->submit(backend, &frame, &stats);
-  if (painted) { needs_present = 1; }
+  if (painted < 0) {
+    static int reported_paint_failure;
+    if (!reported_paint_failure) {
+      fprintf(stderr, "paint submit failed with status %d\n", painted);
+      reported_paint_failure = 1;
+    }
+  }
+  if (painted > 0) {
+    needs_present = 1;
+    idle_streak = 0;
+  } else if (painted == 0) {
+    idle_streak++;
+  }
 
   if (needs_present) {
     if (backend->vt->present(backend)) { needs_present = 0; }
   }
+  if (idle_streak > 20) { stop_animation_timer(); }
 }
 
 
@@ -777,11 +812,6 @@ static ta_EditCommand edit_command_for_modified_key(int key,
 @end
 
 @implementation TaushiAppDelegate
-- (void)tick:(NSTimer*)t {
-  (void) t;
-  render_frame();
-}
-
 - (void)windowDidChangeOcclusionState:(NSNotification*)notification {
   (void) notification;
   needs_present = 1;
@@ -863,9 +893,18 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   [self.window makeFirstResponder:view];
   [self.window setAcceptsMouseMovedEvents:YES];
 
-  timer = [NSTimer timerWithTimeInterval:1.0 / 60.0
-    target:self selector:@selector(tick:) userInfo:nil repeats:YES];
-  [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+  /* Input events wake the animation timer and render once after AppKit has
+  ** delivered the event to the view. The timer then stops again when the UI
+  ** settles. */
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskAny
+    handler:^NSEvent*(NSEvent *event) {
+      start_animation_timer();
+      dispatch_async(dispatch_get_main_queue(), ^{
+        render_frame();
+      });
+      return event;
+    }];
+  start_animation_timer();
   [NSApp activateIgnoringOtherApps:YES];
 }
 

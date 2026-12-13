@@ -56,9 +56,10 @@ same `ta_Frame`/`ta_Backend` contract.
 - `CAMetalLayer.contentsScale` follows the window backing scale; the target is
   pixel-sized while the display list and tile grid remain in logical points.
   The host is resizable and invalidates the cache on size/backing changes.
-- The host currently keeps a 60 Hz timer. The backend now skips the whole
-  painter when the frame digest matches; a production host should still drive
-  rendering from display-link/event wakeups.
+- The host runs a 60 Hz animation timer only while frames paint, stops it after
+  a short idle streak, and re-arms it from input events. The backend now skips
+  the whole painter when the frame digest matches; a production host should
+  move the same pacing to display-link/event wakeups.
 - The compute cache hashes every command against every tile. This is the
   correctness version; coarse-region/tile lists and indirect dispatch are next.
   The portable cache already implements and tests the same ordered-list model.
