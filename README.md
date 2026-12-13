@@ -260,7 +260,8 @@ the component kit for its inspector gallery and control surfaces.
   scripted interaction sequence. The CPU composition test covers alpha
   barriers, nested barriers, combined shape groups, lines and triangles; the
   tile-bin test compares binned hashing against the full cache and checks list
-  order, overflow fallback, skip and dynamic commands.
+  order, overflow and full-scan fallback, digest resets, NOCACHE commands,
+  texture revisions and dynamic commands.
 - Differential fuzz test: 300 randomized frames by default, comparing cached
   and full rendering pixel-for-pixel.
 - Metal cached-vs-forced image test on macOS: renders the same scripted frames
