@@ -1030,6 +1030,14 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
     stats->status = validation.status;
     return validation.status;
   }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    ta_GpuCommandType type = frame->commands[command_index].type;
+    if (type == TA_GPU_TRANSFORM_PUSH || type == TA_GPU_TRANSFORM_POP) {
+      stats->status = TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+      return TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+    }
+  }
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
     ta_cache_invalidate(&cpu_backend->cache);
   }
