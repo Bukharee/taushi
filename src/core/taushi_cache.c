@@ -186,9 +186,15 @@ uint64_t ta_frame_digest(const ta_Frame *frame) {
       (size_t) frame->vertex_count * sizeof(*frame->vertices));
   }
   digest_bytes(&digest, &frame->texture_count, sizeof(frame->texture_count));
-  if (frame->textures && frame->texture_count > 0) {
-    digest_bytes(&digest, frame->textures,
-      (size_t) frame->texture_count * sizeof(*frame->textures));
+  if (frame->textures) {
+    uint32_t texture_index;
+    for (texture_index = 0; texture_index < frame->texture_count;
+        texture_index++) {
+      digest_bytes(&digest, &frame->textures[texture_index].id,
+        sizeof(frame->textures[texture_index].id));
+      digest_bytes(&digest, &frame->textures[texture_index].revision,
+        sizeof(frame->textures[texture_index].revision));
+    }
   }
   /* Commands marked dynamic are allowed to depend on the frame clock. Static
   ** streams ignore it so an idle caret blink does not repaint the world. */
