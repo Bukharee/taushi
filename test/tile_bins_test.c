@@ -194,6 +194,29 @@ static void test_nocache_never_skips(void) {
   printf("ok: NOCACHE commands are never whole-frame skipped\n");
 }
 
+static void test_texture_revision(void) {
+  static ta_TextureRevision revisions[2];
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  {
+    ta_GpuCommand *texture = add_command(TA_GPU_TEXTURE);
+    texture->x = 10; texture->y = 10; texture->w = 40; texture->h = 40;
+    texture->texture = 1;
+    texture->p0 = 0; texture->p1 = 0; texture->p2 = 1; texture->p3 = 1;
+  }
+  memset(revisions, 0, sizeof(revisions));
+  revisions[0].id = 1;
+  revisions[0].revision = 1;
+  frame.textures = revisions;
+  frame.texture_count = 1;
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(update_both() > 0);
+  revisions[0].revision = 2;
+  assert(update_both() > 0);
+  assert(ta_cache_update_binned(&binned, &frame, &(ta_CacheStats) { 0 }) == 0);
+  printf("ok: texture revisions invalidate sampled tiles\n");
+}
+
 static void test_skip_and_dynamic(void) {
   ta_CacheStats stats;
   reset_frame();
@@ -286,6 +309,7 @@ int main(void) {
   test_full_scan_fallback();
   test_skip_with_plain_frames();
   test_nocache_never_skips();
+  test_texture_revision();
   test_skip_and_dynamic();
   test_dirty_work_list();
   printf("all tile-bin tests passed\n");

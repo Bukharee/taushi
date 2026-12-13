@@ -270,14 +270,31 @@ int main(void) {
       check_frame(metal, cached, forced, pixel_width, pixel_height, 2);
     }
 
-    /* Resize invalidates everything and must not leave stale pixels. */
+    /* A texture revision alone must dirty the tiles that sample it. */
+    {
+      build_frame(0);
+      textures[0].revision = 11;
+      assert(submit(metal, 0, &stats) >= 0);
+      read_target(metal, cached, pixel_width * 4);
+      textures[0].revision = 12;
+      assert(submit(metal, 0, &stats) == 1);
+      assert(stats.status == TA_PAINT_STATUS_PAINTED);
+      read_target(metal, cached, pixel_width * 4);
+      build_frame(0);
+      textures[0].revision = 12;
+      assert(submit(metal, TA_FRAME_FORCE_PAINT, &stats) >= 0);
+      read_target(metal, forced, pixel_width * 4);
+      compare(cached, forced, pixel_width, pixel_height, pixel_width * 4,
+        "texture revision");
+    }
+
+    /* Resize invalidates everything and must not leave stale pixels. Compare
+    ** a cached frame against a forced repaint at the new size. */
     if (WIDTH > 64 && HEIGHT > 64) {
       assert(ta_metal_resize(metal, WIDTH - 32, HEIGHT - 16));
       pixel_width = (int) ((WIDTH - 32) * scale);
       pixel_height = (int) ((HEIGHT - 16) * scale);
-      build_frame(1);
-      assert(submit(metal, TA_FRAME_FORCE_PAINT, &stats) >= 0);
-      read_target(metal, cached, pixel_width * 4);
+      check_frame(metal, cached, forced, pixel_width, pixel_height, 3);
     }
 
     ta_metal_destroy(metal);
