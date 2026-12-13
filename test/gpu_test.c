@@ -172,6 +172,26 @@ int main(void) {
 
   ta_gpu_list_reset(&list);
   {
+    ta_GpuCommand *begin = ta_gpu_shapes_begin(&list,
+      ta_rect(10, 10, 10, 10), color, color, 2.0f);
+    ta_GpuCommand *child = ta_gpu_rect(&list, ta_rect(20, 20, 10, 10),
+      color, 0.0f);
+    ta_GpuCommand *end = ta_gpu_shapes_end(&list);
+    ta_Frame built_frame;
+    ta_PaintValidation built_validation;
+    assert(begin && child && end);
+    assert(begin->x == 7 && begin->y == 7);
+    assert(begin->w == 26 && begin->h == 26);
+    memset(&built_frame, 0, sizeof(built_frame));
+    built_frame.commands = list.commands;
+    built_frame.command_count = list.command_count;
+    assert(ta_frame_validate(&built_frame,
+      TA_FRAME_VALIDATE_GROUP_BOUNDS, &built_validation) ==
+      TA_PAINT_STATUS_PAINTED);
+  }
+
+  ta_gpu_list_reset(&list);
+  {
     ta_GpuCommand *begin = ta_gpu_alpha_begin(&list,
       ta_rect(-2000000000, 0, 1, 1), 0.5f);
     ta_GpuCommand *child = ta_gpu_rect(&list,
