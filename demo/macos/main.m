@@ -324,6 +324,7 @@ static void render_frame(void) {
       fprintf(stderr, "paint submit failed with status %d\n", painted);
       reported_paint_failure = 1;
     }
+    idle_streak++;
   }
   if (painted > 0) {
     needs_present = 1;
