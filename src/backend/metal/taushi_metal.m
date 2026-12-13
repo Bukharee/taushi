@@ -692,9 +692,11 @@ static int metal_command_supported(ta_GpuCommandType type) {
     }
   }
 
-  if (frame->flags & TA_FRAME_FORCE_PAINT) {
+  if ((frame->flags & TA_FRAME_FORCE_PAINT) ||
+      !(frame->flags & TA_FRAME_ALLOW_SKIP) ||
+      ta_frame_has_nocache(frame)) {
     _hasFrameDigest = NO;
-  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+  } else {
     uint64_t digest = ta_frame_digest(frame) ^
       ((uint64_t) _invalidateGeneration * 0x9e3779b97f4a7c15ull);
     if (_cacheValid && _hasFrameDigest && digest == _lastFrameDigest) {
