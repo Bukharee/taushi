@@ -261,6 +261,7 @@ int main(void) {
     /* A texture revision must invalidate the cached pixels. */
     {
       ta_TextureUpdate update;
+      image_pixels[0] ^= 0xff;
       memset(&update, 0, sizeof(update));
       update.x = 0; update.y = 0; update.w = 4; update.h = 4;
       update.stride = 16;
