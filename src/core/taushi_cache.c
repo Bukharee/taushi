@@ -20,6 +20,8 @@
 ** IN THE SOFTWARE.
 */
 
+#include <limits.h>
+#include <math.h>
 #include <string.h>
 #include "taushi_cache.h"
 
@@ -123,9 +125,21 @@ static int grid_size(int width, int height, int tile_size,
 }
 
 
+static int cache_coordinate(float value, int *out) {
+  if (!(value > (float) INT_MIN && value < (float) INT_MAX)) { return 0; }
+  *out = (int) value;
+  return 1;
+}
+
 static ta_Rect command_rect(const ta_GpuCommand *command) {
-  return ta_rect((int) command->x, (int) command->y,
-    (int) command->w, (int) command->h);
+  int x, y, width, height;
+  if (!cache_coordinate(command->x, &x) ||
+      !cache_coordinate(command->y, &y) ||
+      !cache_coordinate(command->w, &width) ||
+      !cache_coordinate(command->h, &height)) {
+    return ta_rect(0, 0, 0, 0);
+  }
+  return ta_rect(x, y, width, height);
 }
 
 
@@ -633,6 +647,7 @@ int ta_cache_enable_bins(ta_Cache *cache, void *memory, size_t memory_size,
   if (!cache || !cache->tiles || !memory) { return 0; }
   if (((uintptr_t) memory & 15u) != 0) { return 0; }
   if (coarse_shift <= 0) { coarse_shift = TA_CACHE_DEFAULT_COARSE_SHIFT; }
+  if (coarse_shift > 8) { coarse_shift = 8; }
   if (!cache_bins_layout(cache->width, cache->height, cache->tile_size,
       max_commands, commands_per_tile, coarse_shift, &columns, &rows,
       &coarse_columns, &coarse_rows, &coarse_words)) {

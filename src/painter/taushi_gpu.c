@@ -5,6 +5,7 @@
 ** under the terms of the MIT license. See `LICENSE` for details.
 */
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 #include "taushi_gpu.h"
@@ -372,7 +373,11 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
     int reason = TA_PAINT_VALID;
     int stack_index;
     if (!isfinite(command->x) || !isfinite(command->y) ||
-        !isfinite(command->w) || !isfinite(command->h)) {
+        !isfinite(command->w) || !isfinite(command->h) ||
+        command->x <= (float) INT_MIN || command->x >= (float) INT_MAX ||
+        command->y <= (float) INT_MIN || command->y >= (float) INT_MAX ||
+        command->w <= (float) INT_MIN || command->w >= (float) INT_MAX ||
+        command->h <= (float) INT_MIN || command->h >= (float) INT_MAX) {
       reason = TA_PAINT_INVALID_BOUNDS;
     } else if (command->type == TA_GPU_NONE ||
         (command->type >= TA_GPU_COUNT &&

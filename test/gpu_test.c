@@ -183,7 +183,12 @@ int main(void) {
     assert(ta_frame_validate(&frame, 0, &validation) ==
       TA_PAINT_STATUS_ERROR_INVALID);
     assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
+    valid_commands[1].w = 1.0e30f;
+    assert(ta_frame_validate(&frame, 0, &validation) ==
+      TA_PAINT_STATUS_ERROR_INVALID);
+    assert(validation.reason == TA_PAINT_INVALID_BOUNDS);
 
+    valid_commands[1].w = 10;
     valid_commands[1].type = (ta_GpuCommandType) 100;
     assert(ta_frame_validate(&frame, 0, &validation) ==
       TA_PAINT_STATUS_ERROR_INVALID);
