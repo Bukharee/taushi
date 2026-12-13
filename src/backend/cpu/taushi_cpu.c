@@ -942,6 +942,12 @@ static int cpu_resize(ta_Backend *backend, int width, int height, float scale) {
   size_t required;
   void *new_memory = NULL;
   (void) scale;
+  if (!cpu_backend->cache.bins) {
+    if (!ta_cache_resize(&cpu_backend->cache, width, height)) { return 0; }
+    cpu_backend->width = width;
+    cpu_backend->height = height;
+    return 1;
+  }
   required = ta_cache_bins_memory_required(width, height,
     cpu_backend->tile_size, TA_CACHE_DEFAULT_MAX_COMMANDS,
     TA_CACHE_DEFAULT_COMMANDS_PER_TILE, TA_CACHE_DEFAULT_COARSE_SHIFT);
