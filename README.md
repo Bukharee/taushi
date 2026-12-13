@@ -165,7 +165,9 @@ the component kit for its inspector gallery and control surfaces.
   viewport windows around the active row instead of running off screen.
   Tooltips use a non-interactive overlay root
   (`TA_OPT_NOINPUT`) and a caller-provided `ta_set_time` clock: they never take
-  focus or pointer input and hide on leave or input. Radius, borders, focus
+  focus or pointer input and hide on leave or input. A host that sleeps while
+  idle calls `ta_needs_frame` to keep its animation clock alive until a tooltip
+  delay or tab/slider ease finishes. Radius, borders, focus
   rings and shadows are tokens; setting them to zero removes them. A headless
   test covers widget state, focus order, keyboard control, popup selection,
   menu commit/cancel and tooltip show/hide.

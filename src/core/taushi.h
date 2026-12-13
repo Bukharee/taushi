@@ -888,10 +888,11 @@ void ta_add_last_command_flags(ta_Context *context, ta_GpuCommandFlags flags);
 ** cannot combine distance fields yet may approximate the group by drawing the
 ** children normally; that behavior is documented by the backend.
 **
-** Scopes nest up to TA_COMPOSITIONSTACK_SIZE and must close in order. Closing
-** without an open scope marks the context failed instead of corrupting the
-** stream. These commands are part of the display list; the core is still an
-** immediate-mode API and does not retain a scene graph.
+** Scopes nest up to TA_COMPOSITIONSTACK_SIZE and must close in order and
+** inside the same root/container that opened them. Closing without an open
+** scope marks the context failed instead of corrupting the stream. These
+** commands are part of the display list; the core is still an immediate-mode
+** API and does not retain a scene graph.
 */
 void ta_begin_alpha(ta_Context *context, float opacity);
 void ta_end_alpha(ta_Context *context);
