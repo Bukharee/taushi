@@ -151,6 +151,24 @@ typedef struct {
 
 void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock);
 
+/* A vertical row cursor: begin on a region, then take one full-width row at a
+** time. Rows keep their requested height even past the bottom, so a caller
+** that cares can consult ta_ui_stack_room() and scroll or clip instead of
+** silently shrinking controls. */
+typedef struct {
+  ta_Rect bounds;
+  int cursor;
+  int gap;
+} ta_UiStack;
+
+void ta_ui_stack_begin(ta_UiStack *stack, ta_Rect bounds, int gap);
+ta_Rect ta_ui_stack_row(ta_UiStack *stack, int height);
+/* Everything from the cursor to the bottom, then the cursor sits at the end. */
+ta_Rect ta_ui_stack_rest(ta_UiStack *stack);
+/* Space consumed so far, and space left, both in pixels. */
+int ta_ui_stack_used(const ta_UiStack *stack);
+int ta_ui_stack_room(const ta_UiStack *stack);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

@@ -54,6 +54,52 @@ void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
   *second = ta_rect(bounds.x, bounds.y + size + spacing, bounds.w, remaining);
 }
 
+void ta_ui_stack_begin(ta_UiStack *stack, ta_Rect bounds, int gap)
+{
+  if (!stack) { return; }
+  memset(stack, 0, sizeof(*stack));
+  stack->bounds = bounds;
+  stack->gap = layout_gap(gap);
+}
+
+ta_Rect ta_ui_stack_row(ta_UiStack *stack, int height)
+{
+  ta_Rect row;
+  int size;
+  if (!stack) { return ta_rect(0, 0, 0, 0); }
+  size = layout_size(height);
+  row = ta_rect(stack->bounds.x, stack->bounds.y + stack->cursor,
+    stack->bounds.w, size);
+  stack->cursor += size + stack->gap;
+  return row;
+}
+
+ta_Rect ta_ui_stack_rest(ta_UiStack *stack)
+{
+  int remaining;
+  ta_Rect row;
+  if (!stack) { return ta_rect(0, 0, 0, 0); }
+  remaining = stack->bounds.h - stack->cursor;
+  if (remaining < 0) { remaining = 0; }
+  row = ta_rect(stack->bounds.x, stack->bounds.y + stack->cursor,
+    stack->bounds.w, remaining);
+  stack->cursor = stack->bounds.h;
+  return row;
+}
+
+int ta_ui_stack_used(const ta_UiStack *stack)
+{
+  return stack ? stack->cursor : 0;
+}
+
+int ta_ui_stack_room(const ta_UiStack *stack)
+{
+  int remaining;
+  if (!stack) { return 0; }
+  remaining = stack->bounds.h - stack->cursor;
+  return remaining > 0 ? remaining : 0;
+}
+
 void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock)
 {
   ta_Rect rest = bounds;

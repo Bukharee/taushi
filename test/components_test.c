@@ -879,6 +879,49 @@ static void test_dock(void) {
   assert(dock.main.w == 400 && dock.main.h == 300);
 }
 
+static void test_stack(void) {
+  ta_UiStack stack;
+  ta_Rect row;
+  ta_Rect bounds = ta_rect(10, 20, 100, 200);
+
+  ta_ui_stack_begin(&stack, bounds, 8);
+  assert(ta_ui_stack_used(&stack) == 0);
+  assert(ta_ui_stack_room(&stack) == 200);
+
+  row = ta_ui_stack_row(&stack, 20);
+  assert(row.x == 10 && row.y == 20 && row.w == 100 && row.h == 20);
+  assert(ta_ui_stack_used(&stack) == 28);
+  assert(ta_ui_stack_room(&stack) == 172);
+
+  row = ta_ui_stack_row(&stack, 30);
+  assert(row.x == 10 && row.y == 48 && row.w == 100 && row.h == 30);
+
+  row = ta_ui_stack_rest(&stack);
+  assert(row.x == 10 && row.y == 86 && row.w == 100 && row.h == 134);
+  assert(ta_ui_stack_room(&stack) == 0);
+
+  /* Rows past the bottom keep their height rather than shrinking. */
+  ta_ui_stack_begin(&stack, bounds, 0);
+  ta_ui_stack_row(&stack, 190);
+  row = ta_ui_stack_row(&stack, 40);
+  assert(row.h == 40 && row.y == 210);
+  assert(ta_ui_stack_room(&stack) == 0);
+  /* With the cursor already past the bottom, the rest starts where the cursor
+  ** is and has no height. */
+  row = ta_ui_stack_rest(&stack);
+  assert(row.h == 0 && row.y == 250);
+
+  /* Negative sizes count as zero, and a NULL stack is harmless. */
+  ta_ui_stack_begin(&stack, bounds, -5);
+  row = ta_ui_stack_row(&stack, -20);
+  assert(row.h == 0 && row.y == 20);
+  assert(ta_ui_stack_used(&stack) == 0);
+  row = ta_ui_stack_row(NULL, 10);
+  assert(row.w == 0 && row.h == 0);
+  assert(ta_ui_stack_used(NULL) == 0);
+  assert(ta_ui_stack_room(NULL) == 0);
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2779,6 +2822,7 @@ int main(void) {
   test_number_scrub(ctx, &ui);
   test_split_helpers();
   test_dock();
+  test_stack();
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
