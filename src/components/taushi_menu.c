@@ -35,8 +35,8 @@ static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
       width = label_width + theme->pad_x * 2;
     }
   }
-  return ta_rect(anchor.x, anchor.y + anchor.h + 2, width,
-    count * item_height + theme->pad_y * 2);
+  return ta_clamp_popup_rect(ctx, ta_rect(anchor.x, anchor.y + anchor.h + 2,
+    width, count * item_height + theme->pad_y * 2), anchor);
 }
 
 static void menu_close_popup(ta_Context *ctx, ta_Id id)

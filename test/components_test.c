@@ -1800,6 +1800,64 @@ static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
 }
 
 
+static ta_Rect menu_popup_container_rect(ta_Context *ctx, ta_Id id) {
+  ta_Rect result = ta_rect(0, 0, 0, 0);
+  ta_push_id(ctx, &id, (int) sizeof(id));
+  {
+    ta_Container *popup = ta_get_container(ctx, "!menu");
+    if (popup) { result = popup->rect; }
+  }
+  ta_pop_id(ctx);
+  return result;
+}
+
+static void test_menu_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
+  const ta_UiMenuItem items[3] = {
+    { "Rename", 10 },
+    { "Duplicate", 20 },
+    { "Delete", 30 }
+  };
+  const ta_UiTheme *theme = ui->theme;
+  int popup_height = 3 * theme->control_sm + theme->pad_y * 2;
+  ta_Rect rect = ta_rect(760, 520, 200, 28);
+  ta_Rect popup;
+  int chosen = -1;
+
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 780, 534);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 780, 534, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 780, 534, TA_MOUSE_LEFT);
+  assert(ctx->ui_popup_owner == 501);
+
+  /* The viewport flips the menu above the opener and shifts it inside the
+  ** right edge; its height is preserved. */
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 800, 600));
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  popup = menu_popup_container_rect(ctx, 501);
+  assert(popup.x >= 0 && popup.x + popup.w <= 800);
+  assert(popup.y >= 0 && popup.y + popup.h <= 600);
+  assert(popup.y + popup.h <= rect.y);
+  assert(popup.h == popup_height);
+
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(ctx->ui_popup_owner == 0);
+  assert(chosen == -1);
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+}
+
+
 static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect target = ta_rect(100, 100, 80, 24);
   ta_Id id = 601;
@@ -1970,6 +2028,7 @@ int main(void) {
   test_select_outside_click(ctx, &ui);
   test_number_steps_and_locale(ctx, &ui);
   test_menu(ctx, &ui);
+  test_menu_popup_clamp(ctx, &ui);
   test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
