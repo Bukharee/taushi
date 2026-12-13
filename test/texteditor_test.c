@@ -53,6 +53,26 @@ static int input_frame(char *buffer, int capacity, const char *input,
   return result;
 }
 
+static int mouse_frame(char *buffer, int capacity, int x, int y, int down,
+  int pressed, int click_count)
+{
+  int result = 0;
+  ctx->mouse_pos = ta_vec2(x, y);
+  ctx->mouse_down = down;
+  ctx->mouse_pressed = pressed;
+  ctx->mouse_click_count = click_count;
+  ta_begin(ctx);
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 160))) {
+    result = ta_text_editor_ex(ctx, buffer, capacity, &editor, EDITOR_ID,
+      EDITOR_RECT, 0);
+    ta_end_window(ctx);
+  }
+  ta_end(ctx);
+  ctx->mouse_pressed = 0;
+  ctx->mouse_click_count = 1;
+  return result;
+}
+
 static void reset_editor(char *buffer, int capacity, const char *text) {
   ta_set_focus(ctx, 0);
   draw_frame(buffer, capacity, 0);
@@ -329,6 +349,58 @@ int main(void) {
   assert(editor.scroll_y > 0.0f);
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_PAGE_DOWN);
   assert(editor.cursor == 29);
+
+  /* Click focus positions the caret by visual line and column. */
+  reset_editor(buffer, sizeof(buffer), "one\ntwo\nthree");
+  ta_set_focus(ctx, 0);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ctx->focus == 0);
+  mouse_frame(buffer, sizeof(buffer), 15, 45, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(ctx->focus == EDITOR_ID);
+  assert(editor.cursor == 0);
+  assert(editor.anchor == 0);
+  mouse_frame(buffer, sizeof(buffer), 15, 65, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(editor.cursor == 4);
+  mouse_frame(buffer, sizeof(buffer), 23, 65, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(editor.cursor == 5);
+
+  /* Drag extends from the press anchor across lines. */
+  mouse_frame(buffer, sizeof(buffer), 15, 45, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(editor.cursor == 0);
+  assert(editor.anchor == 0);
+  assert(editor.dragging);
+  mouse_frame(buffer, sizeof(buffer), 23, 65, TA_MOUSE_LEFT, 0, 1);
+  assert(editor.cursor == 5);
+  assert(editor.anchor == 0);
+  mouse_frame(buffer, sizeof(buffer), 23, 65, 0, 0, 1);
+  assert(!editor.dragging);
+  assert(editor.cursor == 5);
+  assert(editor.anchor == 0);
+
+  /* Double-click selects a word; triple-click selects the document. */
+  mouse_frame(buffer, sizeof(buffer), 23, 45, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 2);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 3);
+  mouse_frame(buffer, sizeof(buffer), 23, 45, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 3);
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 13);
+
+  /* Shift-click extends the existing selection instead of replacing it. */
+  editor.anchor = 0;
+  editor.cursor = 0;
+  ctx->key_down |= TA_KEY_SHIFT;
+  mouse_frame(buffer, sizeof(buffer), 15, 65, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  ctx->key_down &= ~TA_KEY_SHIFT;
+  assert(editor.anchor == 0);
+  assert(editor.cursor == 4);
+  mouse_frame(buffer, sizeof(buffer), 15, 65, 0, 0, 1);
 
   /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
   reset_editor(buffer, sizeof(buffer), "kept");

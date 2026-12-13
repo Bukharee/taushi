@@ -3117,6 +3117,22 @@ static uint32_t text_editor_hit_test_line(ta_Context *context,
 }
 
 
+static uint32_t text_editor_hit_test(ta_Context *context, const char *buffer,
+  const ta_TextEditorState *state, int x, int y, int origin_x, int origin_y,
+  int line_height, int scroll_y)
+{
+  int line_index;
+  if (state->line_count <= 0) { return 0; }
+  line_index = (y - origin_y + scroll_y) / line_height;
+  if (line_index < 0) { line_index = 0; }
+  if (line_index >= state->line_count) {
+    line_index = state->line_count - 1;
+  }
+  return text_editor_hit_test_line(context, buffer, &state->lines[line_index],
+    x - origin_x);
+}
+
+
 static void text_editor_move_vertical(ta_Context *context, const char *buffer,
   uint32_t length, ta_TextEditorState *state, int delta, int extend)
 {
@@ -3419,6 +3435,46 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   line_height = context->text_height(font);
   if (line_height < 1) { line_height = 1; }
   text_editor_rebuild_layout(context, buffer, length, inner_width, state);
+
+  if (focused && interactive) {
+    int mouse_over_text = ta_mouse_over(context,
+      ta_rect(inner_x, inner_y, inner_width, inner_height));
+    if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
+      int click_count = context->mouse_click_count;
+      uint32_t position;
+      if (click_count < 1) { click_count = 1; }
+      position = text_editor_hit_test(context, buffer, state,
+        context->mouse_pos.x, context->mouse_pos.y, inner_x, inner_y,
+        line_height, (int) state->scroll_y);
+      if (click_count >= 3) {
+        state->anchor = 0;
+        state->cursor = length;
+        state->dragging = 0;
+      } else if (click_count == 2) {
+        uint32_t word_start = position;
+        uint32_t word_end = position;
+        textbox_word_range(buffer, length, position, &word_start, &word_end);
+        state->anchor = word_start;
+        state->cursor = word_end;
+        state->dragging = 0;
+      } else {
+        state->cursor = position;
+        if (!(context->key_down & TA_KEY_SHIFT)) {
+          state->anchor = position;
+        }
+        state->dragging = 1;
+      }
+      state->has_goal_column = 0;
+    } else if ((context->mouse_down & TA_MOUSE_LEFT) && state->dragging) {
+      state->cursor = text_editor_hit_test(context, buffer, state,
+        context->mouse_pos.x, context->mouse_pos.y, inner_x, inner_y,
+        line_height, (int) state->scroll_y);
+      state->has_goal_column = 0;
+    }
+    if (!(context->mouse_down & TA_MOUSE_LEFT)) {
+      state->dragging = 0;
+    }
+  }
 
   if (focused && interactive) {
     int event_index;
