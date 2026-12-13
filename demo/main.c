@@ -239,7 +239,7 @@ int main(int argc, char **argv) {
       present();
       needs_repaint = 0;
     } else if (ta_needs_frame(context)) {
-      SDL_Delay(1);
+      SDL_Delay(16);
     } else {
       if (SDL_WaitEvent(&event)) {
         if (event.type == SDL_QUIT) { running = 0; }
