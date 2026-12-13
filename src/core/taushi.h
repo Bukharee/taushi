@@ -25,6 +25,7 @@
 #define TA_CLIPSTACK_SIZE      32
 #define TA_IDSTACK_SIZE        32
 #define TA_LAYOUTSTACK_SIZE    16
+#define TA_COMPOSITIONSTACK_SIZE 16
 #define TA_CONTAINERPOOL_SIZE  48
 #define TA_TREENODEPOOL_SIZE   48
 #define TA_MAX_WIDTHS          16
@@ -375,6 +376,14 @@ typedef struct {
   int no_input;
 } ta_Container;
 
+/* One open alpha or shape-composition scope. The begin command is patched with
+** the union of its children's bounds when the scope closes. */
+typedef struct {
+  int command_index;        /* begin command, or -1 when the frame overflowed */
+  int kind;                 /* TA_GPU_ALPHA_BEGIN or TA_GPU_SHAPES_BEGIN */
+  ta_Rect bounds;
+} ta_CompositionScope;
+
 /*
 ** Fixed undo history for the focused text box. An entry describes one edit as
 ** a byte range: `removed_length` bytes were deleted at `position`, then
@@ -614,6 +623,7 @@ struct ta_Context {
   ta_stack(ta_Rect, TA_CLIPSTACK_SIZE) clip_stack;
   ta_stack(ta_Id, TA_IDSTACK_SIZE) id_stack;
   ta_stack(ta_Layout, TA_LAYOUTSTACK_SIZE) layout_stack;
+  ta_stack(ta_CompositionScope, TA_COMPOSITIONSTACK_SIZE) composition_stack;
 
   /* retained state pools */
   ta_PoolItem container_pool[TA_CONTAINERPOOL_SIZE];
@@ -850,6 +860,38 @@ int ta_accessibility_consume_decrement(ta_Context *context, ta_Id id);
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */
 ta_GpuCommand* ta_push_command(ta_Context *context, ta_GpuCommandType type);
+ta_GpuCommand* ta_get_last_command(ta_Context *context);
+/* Annotate the command just emitted. OPAQUE promises the command covers its
+** bounds with opaque pixels (a solid rounded rectangle does, a circle does
+** not); DYNAMIC and NOCACHE force the affected tiles to repaint. Custom
+** controls that animate without changing their command bytes should add
+** TA_GPU_FLAG_DYNAMIC or bump a texture revision. */
+void ta_set_last_command_flags(ta_Context *context, ta_GpuCommandFlags flags);
+void ta_add_last_command_flags(ta_Context *context, ta_GpuCommandFlags flags);
+
+/*
+** Composition scopes.
+**
+** ta_begin_alpha()/ta_end_alpha() fade the enclosed commands as one unit: two
+** 50% children do not become 75% opaque where they overlap. The begin command
+** is patched with the union of the children's bounds when the scope closes, so
+** the tile cache treats the whole group as one dependency.
+**
+** ta_begin_shapes()/ta_end_shapes() combine enclosed analytic shapes into one
+** silhouette before applying the group's fill, outline and glow. Backends that
+** cannot combine distance fields yet may approximate the group by drawing the
+** children normally; that behavior is documented by the backend.
+**
+** Scopes nest up to TA_COMPOSITIONSTACK_SIZE and must close in order. Closing
+** without an open scope marks the context failed instead of corrupting the
+** stream. These commands are part of the display list; the core is still an
+** immediate-mode API and does not retain a scene graph.
+*/
+void ta_begin_alpha(ta_Context *context, float opacity);
+void ta_end_alpha(ta_Context *context);
+void ta_begin_shapes(ta_Context *context, ta_Color fill, ta_Color outline,
+  float outline_width, float glow_radius);
+void ta_end_shapes(ta_Context *context);
 ta_GpuCommand* ta_push_glyphs(ta_Context *context, ta_Rect bounds,
   ta_TextureId texture, ta_Color color, const ta_Glyph *glyphs, int count);
 ta_GpuCommand* ta_push_texture(ta_Context *context, ta_Rect rect,

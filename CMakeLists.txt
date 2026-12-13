@@ -264,6 +264,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(popup_test PRIVATE taushi_core)
   add_test(NAME popup_test COMMAND popup_test)
 
+  taushi_test(composition_test test/composition_test.c)
+  target_link_libraries(composition_test PRIVATE taushi_core)
+  add_test(NAME composition_test COMMAND composition_test)
+
   taushi_test(flex_test test/flex_test.c)
   target_link_libraries(flex_test PRIVATE taushi_core)
   add_test(NAME flex_test COMMAND flex_test)

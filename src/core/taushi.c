@@ -104,6 +104,20 @@ static ta_Rect expand_rect(ta_Rect rect, int amount) {
 }
 
 
+static ta_Rect union_rects(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
+  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+  min_x = ta_min(first_rect.x, second_rect.x);
+  min_y = ta_min(first_rect.y, second_rect.y);
+  max_x = ta_max(first_rect.x + first_rect.w,
+    second_rect.x + second_rect.w);
+  max_y = ta_max(first_rect.y + first_rect.h,
+    second_rect.y + second_rect.h);
+  return ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
+}
+
+
 static ta_Rect intersect_rects(ta_Rect first_rect, ta_Rect second_rect) {
   int min_x = ta_max(first_rect.x, second_rect.x);
   int min_y = ta_max(first_rect.y, second_rect.y);
@@ -242,6 +256,7 @@ void ta_begin(ta_Context *context) {
   context->root = NULL;
   context->root_stack.idx = 0;
   context->root_list.idx = 0;
+  context->composition_stack.idx = 0;
   context->focus_order_count = 0;
   context->accessibility_node_count = 0;
   context->accessibility_truncated = 0;
@@ -304,6 +319,12 @@ void ta_end(ta_Context *context) {
   expect(context->id_stack.idx        == 0);
   expect(context->layout_stack.idx    == 0);
   expect(context->root_stack.idx      == 0);
+  /* An unclosed alpha/shape scope cannot be repaired here; keep the frame but
+  ** report it so a host does not silently present a half-composited image. */
+  if (context->composition_stack.idx != 0) {
+    context->failed = 1;
+    context->composition_stack.idx = 0;
+  }
 
   /* handle scroll input */
   if (context->scroll_target) {
@@ -897,6 +918,170 @@ ta_GpuCommand* ta_push_command(ta_Context *context, ta_GpuCommandType type) {
 }
 
 
+ta_GpuCommand* ta_get_last_command(ta_Context *context) {
+  int command_index;
+  if (!context) { return NULL; }
+  command_index = context->root ? context->root->tail : context->base_tail;
+  if (command_index < 0 || command_index >= context->command_count) {
+    return NULL;
+  }
+  return &context->commands[command_index];
+}
+
+
+void ta_set_last_command_flags(ta_Context *context,
+  ta_GpuCommandFlags flags)
+{
+  ta_GpuCommand *command = ta_get_last_command(context);
+  if (command) { command->flags = flags; }
+}
+
+
+void ta_add_last_command_flags(ta_Context *context,
+  ta_GpuCommandFlags flags)
+{
+  ta_GpuCommand *command = ta_get_last_command(context);
+  if (command) { command->flags |= flags; }
+}
+
+
+static uint32_t pack_color(ta_Color color) {
+  return (uint32_t) color.r |
+         ((uint32_t) color.g << 8) |
+         ((uint32_t) color.b << 16) |
+         ((uint32_t) color.a << 24);
+}
+
+
+static ta_Rect composition_child_bounds(ta_Context *context,
+  int begin_command_index)
+{
+  ta_Rect bounds = ta_rect(0, 0, 0, 0);
+  int command_index;
+  if (begin_command_index < 0) { return bounds; }
+  for (command_index = begin_command_index + 1;
+      command_index < context->command_count; command_index++) {
+    const ta_GpuCommand *command = &context->commands[command_index];
+    switch (command->type) {
+      case TA_GPU_CLIP_SET:
+      case TA_GPU_CLIP_PUSH:
+      case TA_GPU_CLIP_POP:
+      case TA_GPU_TRANSFORM_PUSH:
+      case TA_GPU_TRANSFORM_POP:
+      case TA_GPU_SHAPES_BEGIN:
+      case TA_GPU_ALPHA_BEGIN:
+        break;
+      case TA_GPU_NONE:
+      default:
+        if (command->w > 0.0f && command->h > 0.0f) {
+          bounds = union_rects(bounds, ta_rect((int) command->x,
+            (int) command->y, (int) command->w, (int) command->h));
+        }
+        break;
+    }
+  }
+  return bounds;
+}
+
+
+static ta_GpuCommand *begin_composition(ta_Context *context,
+  ta_GpuCommandType type)
+{
+  int command_index = -1;
+  ta_GpuCommand *command = NULL;
+  ta_CompositionScope *scope;
+  if (!context->failed &&
+      context->composition_stack.idx < TA_COMPOSITIONSTACK_SIZE) {
+    command_index = context->command_count;
+    command = ta_push_command(context, type);
+    if (context->failed) {
+      command_index = -1;
+      command = NULL;
+    }
+  } else {
+    context->failed = 1;
+  }
+  if (context->composition_stack.idx < TA_COMPOSITIONSTACK_SIZE) {
+    scope = &context->composition_stack.items[
+      context->composition_stack.idx++];
+    scope->command_index = command_index;
+    scope->kind = type;
+    scope->bounds = ta_rect(0, 0, 0, 0);
+  }
+  return command;
+}
+
+
+static void end_composition(ta_Context *context, ta_GpuCommandType begin_type,
+  ta_GpuCommandType end_type)
+{
+  ta_CompositionScope scope;
+  ta_GpuCommand *begin_command = NULL;
+  ta_Rect bounds = ta_rect(0, 0, 0, 0);
+  if (context->composition_stack.idx <= 0 ||
+      context->composition_stack.items[
+        context->composition_stack.idx - 1].kind != (int) begin_type) {
+    context->failed = 1;
+    return;
+  }
+  scope = context->composition_stack.items[
+    --context->composition_stack.idx];
+  if (scope.command_index >= 0 &&
+      scope.command_index < context->command_count) {
+    begin_command = &context->commands[scope.command_index];
+    bounds = composition_child_bounds(context, scope.command_index);
+    begin_command->x = (float) bounds.x;
+    begin_command->y = (float) bounds.y;
+    begin_command->w = (float) bounds.w;
+    begin_command->h = (float) bounds.h;
+  }
+  {
+    ta_GpuCommand *end_command = ta_push_command(context, end_type);
+    if (end_command) {
+      end_command->x = (float) bounds.x;
+      end_command->y = (float) bounds.y;
+      end_command->w = (float) bounds.w;
+      end_command->h = (float) bounds.h;
+    }
+  }
+}
+
+
+void ta_begin_alpha(ta_Context *context, float opacity) {
+  ta_GpuCommand *command;
+  float clamped = opacity;
+  if (clamped < 0.0f) { clamped = 0.0f; }
+  if (clamped > 1.0f) { clamped = 1.0f; }
+  command = begin_composition(context, TA_GPU_ALPHA_BEGIN);
+  if (command) {
+    command->p0 = clamped;
+  }
+}
+
+
+void ta_end_alpha(ta_Context *context) {
+  end_composition(context, TA_GPU_ALPHA_BEGIN, TA_GPU_ALPHA_END);
+}
+
+
+void ta_begin_shapes(ta_Context *context, ta_Color fill, ta_Color outline,
+  float outline_width, float glow_radius)
+{
+  ta_GpuCommand *command = begin_composition(context, TA_GPU_SHAPES_BEGIN);
+  if (command) {
+    command->color = fill;
+    command->data0 = pack_color(outline);
+    command->p0 = outline_width;
+    command->p1 = glow_radius;
+  }
+}
+
+
+void ta_end_shapes(ta_Context *context) {
+  end_composition(context, TA_GPU_SHAPES_BEGIN, TA_GPU_SHAPES_END);
+}
+
+
 ta_GpuCommand* ta_push_glyphs(ta_Context *context, ta_Rect bounds,
   ta_TextureId texture, ta_Color color, const ta_Glyph *glyphs, int count)
 {
@@ -1011,6 +1196,9 @@ void ta_draw_rect(ta_Context *context, ta_Rect rect, ta_Color color) {
     set_command_rect(command, rect);
     command->color = color;
     command->p0 = 0.0f;
+    if (color.a == 255) {
+      command->flags |= TA_GPU_FLAG_OPAQUE;
+    }
   }
 }
 
