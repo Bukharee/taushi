@@ -30,7 +30,8 @@ void ta_macos_accessibility_update(ta_MacAccessibility *accessibility);
 
 #ifdef __OBJC__
 @class NSArray;
-/* Current child elements in frame order. */
+/* Current root child elements in registration order. Container elements own
+** their nested children through -accessibilityChildren. */
 NSArray *ta_macos_accessibility_children(
   ta_MacAccessibility *accessibility);
 /* Element for the node marked focused, or nil. */
