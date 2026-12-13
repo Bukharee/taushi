@@ -94,8 +94,15 @@ the component kit for its inspector gallery and control surfaces.
 
 ## Current state
 
-- Window, panel, button, slider, textbox, label, checkbox, tree and wordwrapped
-  text controls.
+- Window, panel, button, slider, textbox, multi-line text editor, label,
+  checkbox, tree and wordwrapped text controls.
+- Multi-line text editing: `ta_text_editor` takes a caller-owned buffer and
+  zero-initialized `ta_TextEditorState`, wraps by width, keeps a caret and
+  selection per visual line, scrolls vertically, inserts newlines, joins lines
+  on Backspace/Delete, normalizes CRLF paste, moves by visual line with a
+  remembered column, and reuses the bounded undo history. `ta_ui_text_area`
+  adds the themed frame and placeholder. All editor storage is fixed and the
+  frame path never allocates.
 - Flex layout: row or column, optional wrapping, grow and shrink weights
   bounded by min/max, gap, line gap, padding, main-axis justification and
   cross-axis alignment. Shares are apportioned exactly, so items always fill
@@ -123,8 +130,9 @@ the component kit for its inspector gallery and control surfaces.
   helpers allocate or need a frame.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
-  sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
-  selects, menus, color inputs, toggle groups and badges. Number fields
+  multi-line text areas, sliders, checkboxes, radio buttons and radio groups,
+  tabs, section headers, selects, menus, color inputs, toggle groups and
+  badges. Number fields
   drag-scrub from the left strip and step with Up/Down, Page Up/Page Down (10x)
   and an Alt/Option fine step, and can format with a locale decimal separator
   through `ta_ui_number_input_ex`. `ta_ui_slider_ex` draws a filled track with
@@ -217,7 +225,9 @@ the component kit for its inspector gallery and control surfaces.
   CI. Optional backends and demos are discovered, not hardcoded.
 - Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,
   glyph atlas packing, Core Text and HarfBuzz backend tests, undo/redo history
-  bounds, clipboard and IME paths, a full text-to-pixels UI test through the
+  bounds, clipboard and IME paths, multi-line wrapping, line joining, vertical
+  motion, selection, scrolling, paste normalization, capacity exhaustion and
+  single-line/multi-line coexistence, a full text-to-pixels UI test through the
   CPU backend, and a fake-host spellcheck test covering cache invalidation,
   range bounds, UTF-8 snapping and underline commands.
 - Pixel-equivalence test: cached and full rendering are compared across a

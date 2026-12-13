@@ -65,7 +65,7 @@ it never corrupts the following frame.
 | `TA_ACCESSIBILITY_ROLE_BUTTON` | core `ta_button_ex`, `ta_ui_button`, icon buttons |
 | `TA_ACCESSIBILITY_ROLE_CHECKBOX` | core `ta_checkbox`, `ta_ui_checkbox` |
 | `TA_ACCESSIBILITY_ROLE_RADIO_BUTTON` | `ta_ui_radio`, `ta_ui_toggle_group`, radio-group rows |
-| `TA_ACCESSIBILITY_ROLE_TEXT_FIELD` | core textbox/number, `ta_ui_text_input`, `ta_ui_number_input` |
+| `TA_ACCESSIBILITY_ROLE_TEXT_FIELD` | core textbox/number/editor, `ta_ui_text_input`, `ta_ui_number_input`, `ta_ui_text_area` |
 | `TA_ACCESSIBILITY_ROLE_SLIDER` | core `ta_slider_ex`, `ta_ui_slider`, `ta_ui_slider_ex` |
 | `TA_ACCESSIBILITY_ROLE_TAB` | `ta_ui_tabs` rows |
 | `TA_ACCESSIBILITY_ROLE_DISCLOSURE` | core `ta_header_ex` |

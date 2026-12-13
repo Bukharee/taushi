@@ -53,7 +53,8 @@ Native platform owns:
 Taushi core owns:
 
 - the UTF-8 buffer and its fixed capacity,
-- selection, anchor, caret and horizontal scroll state,
+- selection, anchor, caret, wrap and scroll state for single-line and
+  multi-line fields,
 - applying semantic commands to that buffer,
 - the bounded edit history and undo/redo application,
 - text measurement, selection/caret rendering and GPU command emission,
@@ -547,10 +548,11 @@ Still a gap for menus:
 | Text: grapheme-aware backspace/delete | implemented |
 | Text: Cmd/Ctrl word and line deletion | implemented |
 | Text: numeric character filtering | implemented |
-| Text: IME marked text | implemented |
-| Text: host spellcheck underline | implemented |
-| Text: undo/redo with bounded history | implemented |
-| Text: multi-line editing and rich text | gap |
+| Text: IME marked text | implemented for single-line and multi-line |
+| Text: host spellcheck underline | implemented for single-line |
+| Text: undo/redo with bounded history | implemented for single-line and multi-line |
+| Text: multi-line editing, wrapping, vertical motion and scrolling | implemented via `ta_text_editor` / `ta_ui_text_area` |
+| Text: rich text and style spans | gap |
 | Spellcheck suggestions, grammar and ignore-word | gap |
 | Focus: Tab/Shift+Tab traversal | implemented via `TA_OPT_FOCUSABLE` |
 | Number field: range, step, commit/clamp | implemented |
