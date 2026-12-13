@@ -1072,8 +1072,9 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
     return TA_PAINT_STATUS_ERROR_INVALID;
   }
   stats->commands_total = frame->command_count;
-  if (ta_frame_validate(frame, TA_FRAME_VALIDATE_ALLOW_CUSTOM,
-      &validation) != TA_PAINT_STATUS_PAINTED) {
+  if (ta_frame_validate(frame, TA_FRAME_VALIDATE_ALLOW_CUSTOM |
+      TA_FRAME_VALIDATE_GROUP_BOUNDS, &validation) !=
+      TA_PAINT_STATUS_PAINTED) {
     stats->status = validation.status;
     return validation.status;
   }

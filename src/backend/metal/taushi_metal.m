@@ -677,8 +677,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     stats->status = TA_PAINT_STATUS_ERROR_CAPACITY;
     return TA_PAINT_STATUS_ERROR_CAPACITY;
   }
-  if (ta_frame_validate(frame, 0, &validation) !=
-      TA_PAINT_STATUS_PAINTED) {
+  if (ta_frame_validate(frame, TA_FRAME_VALIDATE_GROUP_BOUNDS,
+      &validation) != TA_PAINT_STATUS_PAINTED) {
     _cacheValid = NO;
     stats->status = validation.status;
     return validation.status;

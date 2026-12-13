@@ -151,6 +151,7 @@ int main(void) {
     ta_PaintValidation validation;
     ta_GpuCommand valid_commands[5];
     memset(&frame, 0, sizeof(frame));
+    memset(valid_commands, 0, sizeof(valid_commands));
     valid_commands[0].type = TA_GPU_RECT;
     valid_commands[0].w = 20; valid_commands[0].h = 10;
     valid_commands[1].type = TA_GPU_CLIP_PUSH;
@@ -197,6 +198,36 @@ int main(void) {
     assert(ta_frame_validate(&frame, 0, &validation) ==
       TA_PAINT_STATUS_ERROR_INVALID);
     assert(validation.reason == TA_PAINT_INVALID_COMMAND_RANGE);
+
+    /* A group must cover its children, or tiles can keep stale pixels. */
+    {
+      ta_GpuCommand group_commands[3];
+      ta_Frame group_frame;
+      memset(&group_frame, 0, sizeof(group_frame));
+      memset(group_commands, 0, sizeof(group_commands));
+      group_commands[0].type = TA_GPU_ALPHA_BEGIN;
+      group_commands[0].x = 10; group_commands[0].y = 10;
+      group_commands[0].w = 20; group_commands[0].h = 20;
+      group_commands[1].type = TA_GPU_RECT;
+      group_commands[1].x = 40; group_commands[1].y = 40;
+      group_commands[1].w = 10; group_commands[1].h = 10;
+      group_commands[2].type = TA_GPU_ALPHA_END;
+      group_commands[2].x = 10; group_commands[2].y = 10;
+      group_commands[2].w = 20; group_commands[2].h = 20;
+      group_frame.commands = group_commands;
+      group_frame.command_count = 3;
+      assert(ta_frame_validate(&group_frame,
+        TA_FRAME_VALIDATE_GROUP_BOUNDS, &validation) ==
+        TA_PAINT_STATUS_ERROR_INVALID);
+      assert(validation.reason == TA_PAINT_GROUP_BOUNDS);
+      assert(validation.command_index == 2);
+      group_commands[2].x = 10; group_commands[2].y = 10;
+      group_commands[2].w = 40; group_commands[2].h = 40;
+      group_commands[0].w = 40; group_commands[0].h = 40;
+      assert(ta_frame_validate(&group_frame,
+        TA_FRAME_VALIDATE_GROUP_BOUNDS, &validation) ==
+        TA_PAINT_STATUS_PAINTED);
+    }
   }
 
   backend.vt = &dummy_vtable;

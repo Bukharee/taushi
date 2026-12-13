@@ -81,14 +81,18 @@ enum {
   TA_PAINT_UNBALANCED_CLIP,
   TA_PAINT_UNBALANCED_GROUP,
   TA_PAINT_UNBALANCED_TRANSFORM,
-  TA_PAINT_INVALID_BOUNDS
+  TA_PAINT_INVALID_BOUNDS,
+  TA_PAINT_GROUP_BOUNDS
 };
 
 enum {
   /* Treat type values at or above TA_GPU_COUNT as caller-defined no-op
   ** commands. The CPU reference backend uses this so tests and preview hosts
   ** can hash custom payloads without teaching the painter about them. */
-  TA_FRAME_VALIDATE_ALLOW_CUSTOM = 1u << 0
+  TA_FRAME_VALIDATE_ALLOW_CUSTOM = 1u << 0,
+  /* Check that every alpha/shape group's bounds contain its children. Stale
+  ** pixels are the usual symptom when this contract is broken. */
+  TA_FRAME_VALIDATE_GROUP_BOUNDS = 1u << 1
 };
 
 /* Validate the structural invariants every painter relies on: known command

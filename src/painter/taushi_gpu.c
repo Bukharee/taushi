@@ -5,6 +5,7 @@
 ** under the terms of the MIT license. See `LICENSE` for details.
 */
 
+#include <math.h>
 #include <string.h>
 #include "taushi_gpu.h"
 
@@ -292,9 +293,52 @@ static int is_draw_command_type(ta_GpuCommandType type) {
 }
 
 
+static int validation_min(int first, int second) {
+  return first < second ? first : second;
+}
+
+static int validation_max(int first, int second) {
+  return first > second ? first : second;
+}
+
+static ta_Rect validation_rect(int x, int y, int width, int height) {
+  ta_Rect rect = { x, y, width, height };
+  return rect;
+}
+
+/* Converting a NaN or an out-of-range float to int is undefined behavior. A
+** malformed frame must be rejected, not crash the validator. */
+static int validation_coordinate(float value) {
+  if (!(value > -2147483648.0f && value < 2147483648.0f)) { return 0; }
+  return (int) value;
+}
+
+static ta_Rect validation_union(ta_Rect first_rect, ta_Rect second_rect) {
+  int min_x, min_y, max_x, max_y;
+  if (first_rect.w <= 0 || first_rect.h <= 0) { return second_rect; }
+  if (second_rect.w <= 0 || second_rect.h <= 0) { return first_rect; }
+  min_x = validation_min(first_rect.x, second_rect.x);
+  min_y = validation_min(first_rect.y, second_rect.y);
+  max_x = validation_max(first_rect.x + first_rect.w,
+    second_rect.x + second_rect.w);
+  max_y = validation_max(first_rect.y + first_rect.h,
+    second_rect.y + second_rect.h);
+  return validation_rect(min_x, min_y, max_x - min_x, max_y - min_y);
+}
+
+static int validation_contains(ta_Rect outer, ta_Rect inner) {
+  if (inner.w <= 0 || inner.h <= 0) { return 1; }
+  return outer.x <= inner.x && outer.y <= inner.y &&
+    outer.x + outer.w >= inner.x + inner.w &&
+    outer.y + outer.h >= inner.y + inner.h;
+}
+
 int ta_frame_validate(const ta_Frame *frame, uint32_t options,
   ta_PaintValidation *validation) {
   ta_PaintValidation local;
+  ta_Rect group_bounds[32];
+  ta_Rect group_union[32];
+  int group_stack = 0;
   int clip_depth = 0;
   int group_depth = 0;
   int alpha_depth = 0;
@@ -318,8 +362,19 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
     const ta_GpuCommand *command = &frame->commands[command_index];
+    ta_Rect command_bounds = validation_rect(
+      validation_coordinate(command->x), validation_coordinate(command->y),
+      validation_coordinate(command->w), validation_coordinate(command->h));
+    int is_group_begin = command->type == TA_GPU_SHAPES_BEGIN ||
+      command->type == TA_GPU_ALPHA_BEGIN;
+    int is_group_end = command->type == TA_GPU_SHAPES_END ||
+      command->type == TA_GPU_ALPHA_END;
     int reason = TA_PAINT_VALID;
-    if (command->type == TA_GPU_NONE ||
+    int stack_index;
+    if (!isfinite(command->x) || !isfinite(command->y) ||
+        !isfinite(command->w) || !isfinite(command->h)) {
+      reason = TA_PAINT_INVALID_BOUNDS;
+    } else if (command->type == TA_GPU_NONE ||
         (command->type >= TA_GPU_COUNT &&
          !(options & TA_FRAME_VALIDATE_ALLOW_CUSTOM))) {
       reason = TA_PAINT_INVALID_COMMAND_TYPE;
@@ -347,22 +402,59 @@ int ta_frame_validate(const ta_Frame *frame, uint32_t options,
       else { clip_depth--; }
     } else if (command->type == TA_GPU_CLIP_SET) {
       clip_depth = 0;
-    } else if (command->type == TA_GPU_SHAPES_BEGIN) {
-      group_depth++;
     } else if (command->type == TA_GPU_SHAPES_END) {
       if (group_depth == 0) { reason = TA_PAINT_UNBALANCED_GROUP; }
-      else { group_depth--; }
-    } else if (command->type == TA_GPU_ALPHA_BEGIN) {
-      alpha_depth++;
     } else if (command->type == TA_GPU_ALPHA_END) {
       if (alpha_depth == 0) { reason = TA_PAINT_UNBALANCED_GROUP; }
-      else { alpha_depth--; }
     } else if (command->type == TA_GPU_TRANSFORM_PUSH) {
       transform_depth++;
     } else if (command->type == TA_GPU_TRANSFORM_POP) {
       if (transform_depth == 0) { reason = TA_PAINT_UNBALANCED_TRANSFORM; }
       else { transform_depth--; }
     }
+
+    /* Keep the child union of every open group. This is independent of the
+    ** backend: a group whose bounds do not contain its children will leave
+    ** stale pixels in every tile cache. */
+    if (is_group_begin) {
+      for (stack_index = 0; stack_index < group_stack; stack_index++) {
+        group_union[stack_index] = validation_union(
+          group_union[stack_index], command_bounds);
+      }
+      if (group_stack >= 32) {
+        reason = TA_PAINT_INVALID_COMMAND_RANGE;
+      } else {
+        group_bounds[group_stack] = command_bounds;
+        group_union[group_stack] = validation_rect(0, 0, 0, 0);
+        group_stack++;
+      }
+      if (command->type == TA_GPU_SHAPES_BEGIN) { group_depth++; }
+      else { alpha_depth++; }
+    } else if (is_group_end) {
+      if ((options & TA_FRAME_VALIDATE_GROUP_BOUNDS) && group_stack > 0 &&
+          (!validation_contains(group_bounds[group_stack - 1],
+            group_union[group_stack - 1]) ||
+           !validation_contains(command_bounds,
+            group_union[group_stack - 1]))) {
+        reason = TA_PAINT_GROUP_BOUNDS;
+      }
+      if (group_stack > 0) { group_stack--; }
+      if (command->type == TA_GPU_SHAPES_END) {
+        if (group_depth > 0) { group_depth--; }
+      } else if (alpha_depth > 0) {
+        alpha_depth--;
+      }
+      for (stack_index = 0; stack_index < group_stack; stack_index++) {
+        group_union[stack_index] = validation_union(
+          group_union[stack_index], command_bounds);
+      }
+    } else if (is_draw_command_type(command->type)) {
+      for (stack_index = 0; stack_index < group_stack; stack_index++) {
+        group_union[stack_index] = validation_union(
+          group_union[stack_index], command_bounds);
+      }
+    }
+
     if (reason != TA_PAINT_VALID) {
       validation->status = TA_PAINT_STATUS_ERROR_INVALID;
       validation->reason = reason;
