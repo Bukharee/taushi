@@ -127,6 +127,34 @@ ta_Rect ta_ui_stack_rest(ta_UiStack *stack)
   return row;
 }
 
+int ta_ui_stack_button(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
+  int height, const ta_UiButtonDesc *desc, ta_Rect *rect_out)
+{
+  ta_Rect row = ta_ui_stack_row(stack, height);
+  if (rect_out) { *rect_out = row; }
+  return ta_ui_button(ctx, ui, row, desc);
+}
+
+int ta_ui_stack_form_input(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
+  int height, int label_width, const char *label, char *buffer, int capacity,
+  ta_Id id, const char *placeholder, int flags)
+{
+  const ta_UiTheme *theme;
+  ta_Rect row;
+  ta_Rect label_rect;
+  ta_Rect control;
+  if (!ui || !ui->theme) { return 0; }
+  theme = ui->theme;
+  row = ta_ui_stack_row(stack, height);
+  ta_ui_form_row(row, label_width, theme->gap, &label_rect, &control);
+  if (label) {
+    ta_ui_label(ctx, ui, ui->fonts.label, label_rect, label,
+      theme->text_muted, TA_UI_TEXT_LEFT);
+  }
+  return ta_ui_text_input(ctx, ui, control, buffer, capacity, id, placeholder,
+    flags);
+}
+
 int ta_ui_stack_used(const ta_UiStack *stack)
 {
   return stack ? stack->cursor : 0;

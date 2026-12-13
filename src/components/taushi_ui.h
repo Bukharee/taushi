@@ -178,6 +178,17 @@ ta_Rect ta_ui_stack_rest(ta_UiStack *stack);
 int ta_ui_stack_used(const ta_UiStack *stack);
 int ta_ui_stack_room(const ta_UiStack *stack);
 
+/* Cursor-driven controls: take the next row from the stack and draw into it,
+** so form code never names a rect. The rect-taking components stay available
+** for callers that want to place a control somewhere specific. */
+int ta_ui_stack_button(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
+  int height, const ta_UiButtonDesc *desc, ta_Rect *rect_out);
+/* A themed label plus a text input on the next row; returns the input's change
+** flag. The row is split with ta_ui_form_row and the theme gap. */
+int ta_ui_stack_form_input(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
+  int height, int label_width, const char *label, char *buffer, int capacity,
+  ta_Id id, const char *placeholder, int flags);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

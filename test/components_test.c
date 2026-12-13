@@ -1031,6 +1031,71 @@ static void test_layout_frame(ta_Context *ctx, const ta_Ui *ui) {
   }
 }
 
+/* Cursor-driven controls: no rect appears in this test's call sites. The stack
+** is begun once per frame, like real code, because each row advances it. */
+static void test_stack_controls(ta_Context *ctx, const ta_Ui *ui) {
+  const ta_UiTheme *theme = ui->theme;
+  ta_UiStack stack;
+  ta_UiButtonDesc desc;
+  ta_Rect bounds = ta_rect(0, 0, 240, 200);
+  ta_Rect button_row;
+  char buffer[32] = "name";
+  int control_x = 80 + theme->gap;
+  int control_y = 36;
+  int pressed;
+
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Apply";
+  desc.id = 801;
+
+  ta_input_mousemove(ctx, 20, 14);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  pressed = ta_ui_stack_button(ctx, ui, &stack, 28, &desc, &button_row);
+  end(ctx);
+  assert(pressed == 0);
+  assert(button_row.y == 0 && button_row.h == 28 && button_row.w == 240);
+  assert(ctx->hover == 801);
+
+  ta_input_mousedown(ctx, 20, 14, TA_MOUSE_LEFT);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  ta_ui_stack_button(ctx, ui, &stack, 28, &desc, NULL);
+  end(ctx);
+  ta_input_mouseup(ctx, 20, 14, TA_MOUSE_LEFT);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  pressed = ta_ui_stack_button(ctx, ui, &stack, 28, &desc, NULL);
+  end(ctx);
+  assert(pressed == 1);
+
+  /* The input takes the row after the button, split at the label width. */
+  ta_input_mousemove(ctx, control_x + 10, control_y + 14);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  ta_ui_stack_button(ctx, ui, &stack, 28, &desc, NULL);
+  ta_ui_stack_form_input(ctx, ui, &stack, 28, 80, "Name", buffer,
+    sizeof(buffer), 802, NULL, 0);
+  end(ctx);
+  assert(ta_ui_stack_used(&stack) == 72);
+
+  ta_input_mousedown(ctx, control_x + 10, control_y + 14, TA_MOUSE_LEFT);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  ta_ui_stack_button(ctx, ui, &stack, 28, &desc, NULL);
+  ta_ui_stack_form_input(ctx, ui, &stack, 28, 80, "Name", buffer,
+    sizeof(buffer), 802, NULL, 0);
+  end(ctx);
+  ta_input_mouseup(ctx, control_x + 10, control_y + 14, TA_MOUSE_LEFT);
+  ta_ui_stack_begin(&stack, bounds, 8);
+  begin(ctx);
+  ta_ui_stack_button(ctx, ui, &stack, 28, &desc, NULL);
+  ta_ui_stack_form_input(ctx, ui, &stack, 28, 80, "Name", buffer,
+    sizeof(buffer), 802, NULL, 0);
+  end(ctx);
+  assert(ctx->focus == 802);
+}
+
 static void test_center(void) {
   ta_Rect box;
 
@@ -2953,6 +3018,7 @@ int main(void) {
   test_stack();
   test_form_row();
   test_center();
+  test_stack_controls(ctx, &ui);
   test_layout_frame(ctx, &ui);
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
