@@ -943,7 +943,7 @@ ta_GpuCommand* ta_push_command(ta_Context *context, ta_GpuCommandType type) {
 
 ta_GpuCommand* ta_get_last_command(ta_Context *context) {
   int command_index;
-  if (!context) { return NULL; }
+  if (!context || context->failed) { return NULL; }
   command_index = context->root ? context->root->tail : context->base_tail;
   if (command_index < 0 || command_index >= context->command_count) {
     return NULL;
