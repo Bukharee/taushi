@@ -100,10 +100,16 @@ typedef struct {
 } ta_UiNumberInputConfig;
 
 /* One row in a menu popup. `value` is the caller's option id; the menu
-** commits it when the row is clicked or activated with Enter. */
-typedef struct {
+** commits it when the row is clicked or activated with Enter. A row with a
+** non-empty `submenu` opens those items beside the menu instead of committing;
+** the submenu lists are caller-owned and must outlive the call. */
+typedef struct ta_UiMenuItem {
   const char *label;
   int value;
+  /* Optional child list. `submenu` must be NULL or point at `submenu_count`
+  ** rows. Nested menus stop at TA_MENU_DEPTH levels. */
+  const struct ta_UiMenuItem *submenu;
+  int submenu_count;
 } ta_UiMenuItem;
 
 void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
@@ -208,7 +214,9 @@ int ta_ui_select_labeled(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Id id);
 /* A labelled menu button with a modal popup list. Returns nonzero when an item
 ** commits and writes its value to `chosen`; returns zero when cancelled or
-** still open. The popup is a core root, so panels cannot clip it. */
+** still open. A row with a `submenu` opens child rows beside it instead of
+** committing; Right or hover opens, Left or Escape unwinds one level. The
+** whole chain is one core root, so panels cannot clip it. */
 int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const ta_UiMenuItem *items, int count, int *chosen,
   ta_Id id);

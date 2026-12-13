@@ -154,6 +154,8 @@ enum {
 #define TA_TYPE_AHEAD_CAPACITY 32
 /* Consecutive keystrokes reset after this many idle frames. */
 #define TA_TYPE_AHEAD_FRAMES 30
+/* Maximum open menu levels: the root list plus nested submenus. */
+#define TA_MENU_DEPTH 4
 #define TA_TEXTBOX_HISTORY_CAPACITY 32
 #define TA_TEXTBOX_HISTORY_TEXT_CAPACITY 1024
 #define TA_TEXTBOX_HISTORY_COALESCE_LIMIT 64
@@ -560,10 +562,16 @@ struct ta_Context {
   /* First visible row of an open popup list, when the list is taller than the
   ** screen allows. Kept in view of the active row. */
   int ui_select_scroll;
-  /* Active row of the open themed menu. Only one menu popup can be open. */
+  /* Active row of the deepest open menu level, and its first visible row.
+  ** `ui_menu_levels` is 0 while closed, 1 for the root list and grows with
+  ** each open submenu up to TA_MENU_DEPTH. `ui_menu_path[level]` is the row
+  ** whose submenu is open at the next level; `ui_menu_parent_scroll[level]`
+  ** remembers the parent list's scroll so closing a child restores it. */
   int ui_menu_active;
-  /* First visible row of an open menu when it is taller than the screen. */
   int ui_menu_scroll;
+  int ui_menu_levels;
+  int ui_menu_path[TA_MENU_DEPTH];
+  int ui_menu_parent_scroll[TA_MENU_DEPTH];
   /* Numeric-field edit session. `ui_number_commit_id` names the field whose
   ** last committed model value is `ui_number_commit_value`; Escape restores
   ** it. `ui_number_scrub_id` owns an active drag-scrub and

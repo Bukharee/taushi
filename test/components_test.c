@@ -1744,9 +1744,9 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
 
 static void test_menu(ta_Context *ctx, const ta_Ui *ui) {
   const ta_UiMenuItem items[3] = {
-    { "Rename", 10 },
-    { "Duplicate", 20 },
-    { "Delete", 30 }
+    { "Rename", 10, NULL, 0 },
+    { "Duplicate", 20, NULL, 0 },
+    { "Delete", 30, NULL, 0 }
   };
   ta_Rect rect = ta_rect(0, 300, 160, 28);
   ta_Rect blocked_rect = ta_rect(0, 440, 160, 28);
@@ -1934,9 +1934,9 @@ static ta_Rect menu_popup_container_rect(ta_Context *ctx, ta_Id id) {
 
 static void test_menu_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
   const ta_UiMenuItem items[3] = {
-    { "Rename", 10 },
-    { "Duplicate", 20 },
-    { "Delete", 30 }
+    { "Rename", 10, NULL, 0 },
+    { "Duplicate", 20, NULL, 0 },
+    { "Delete", 30, NULL, 0 }
   };
   const ta_UiTheme *theme = ui->theme;
   int popup_height = 3 * theme->control_sm + theme->pad_y * 2;
@@ -1981,9 +1981,9 @@ static void test_menu_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
 
 static void test_menu_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
   const ta_UiMenuItem items[3] = {
-    { "Rename", 10 },
-    { "Duplicate", 20 },
-    { "Delete", 30 }
+    { "Rename", 10, NULL, 0 },
+    { "Duplicate", 20, NULL, 0 },
+    { "Delete", 30, NULL, 0 }
   };
   ta_Rect rect = ta_rect(0, 300, 160, 28);
   int chosen = -1;
@@ -2034,6 +2034,7 @@ static void test_menu_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
 
 static void test_menu_scroll(ta_Context *ctx, const ta_Ui *ui) {
   ta_UiMenuItem items[30];
+  memset(items, 0, sizeof(items));
   ta_Rect rect = ta_rect(100, 300, 160, 28);
   const ta_UiTheme *theme = ui->theme;
   int rows = (600 - theme->pad_y * 2) / theme->control_sm;
