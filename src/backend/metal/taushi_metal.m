@@ -1272,6 +1272,7 @@ static void metal_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
     state.textures[index - 1] = [NSNull null];
     state.textureGens[index - 1]++;
     state.textureLinear[index - 1] = 0;
+    [state invalidateCache];
   }
 }
 

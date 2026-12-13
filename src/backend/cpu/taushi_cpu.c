@@ -1022,6 +1022,7 @@ static void cpu_destroy_texture(ta_Backend *backend, ta_TextureId texture_id) {
         cpu_backend->texture_generations[index - 1] == generation) {
       memset(&cpu_backend->textures[index - 1], 0, sizeof(ta_CpuTexture));
       cpu_backend->texture_generations[index - 1]++;
+      ta_cache_invalidate(&cpu_backend->cache);
     }
   }
 }
