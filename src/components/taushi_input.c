@@ -862,6 +862,33 @@ static ta_Rect color_input_popup_rect(ta_Context *ctx, const ta_UiTheme *theme,
   return ta_clamp_popup_rect(ctx, popup, anchor);
 }
 
+/* The palette is a wrapped row of fixed-size swatches: four per line, with the
+** theme padding as the outer inset and the same value between items. */
+static void color_palette_layout(const ta_UiTheme *theme, ta_Rect popup,
+  ta_Rect *swatches, int count)
+{
+  ta_FlexOptions options;
+  ta_FlexItem items[8];
+  ta_Rect bounds;
+  int i;
+  if (count > 8) { count = 8; }
+  memset(&options, 0, sizeof(options));
+  memset(items, 0, sizeof(items));
+  options.direction = TA_FLEX_ROW;
+  options.justify = TA_FLEX_START;
+  options.align = TA_FLEX_ALIGN_START;
+  options.wrap = TA_FLEX_WRAP;
+  options.gap = theme->pad_y;
+  options.line_gap = theme->pad_y;
+  for (i = 0; i < count; i++) {
+    items[i].basis = theme->control_sm;
+    items[i].cross = theme->control_sm / 2;
+  }
+  bounds = ta_rect(popup.x + theme->pad_x, popup.y + theme->pad_y,
+    popup.w - theme->pad_x * 2, popup.h - theme->pad_y * 2);
+  ta_flex_layout(bounds, &options, items, count, swatches);
+}
+
 static void color_input_close(ta_Context *ctx, ta_Id id) {
   ta_Container *popup;
   ta_push_id(ctx, &id, (int) sizeof(id));
@@ -949,16 +976,11 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (!open) {
       color_input_close(ctx, id);
     } else {
+      ta_Rect swatches[8];
       ctx->popup_modal = 1;
+      color_palette_layout(t, popup_rect, swatches, 8);
       for (index = 0; index < 8; index++) {
-        int column = index % 4;
-        int row = index / 4;
-        int item_size = t->control_sm;
-        ta_Rect item = ta_rect(popup_rect.x + t->pad_x +
-          column * (item_size + t->pad_y),
-          popup_rect.y + t->pad_y +
-            row * (item_size / 2 + t->pad_y),
-          item_size, item_size / 2);
+        ta_Rect item = swatches[index];
         ta_Id item_id;
         ta_push_id(ctx, &id, (int) sizeof(id));
         item_id = ta_get_id(ctx, &index, (int) sizeof(index));

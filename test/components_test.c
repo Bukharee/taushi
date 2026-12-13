@@ -771,6 +771,85 @@ static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   }
 }
 
+/* The palette is a wrapped flex row, so the second line must still land on the
+** swatches it did when the grid was hand-positioned. */
+static void test_color_palette_grid(ta_Context *ctx, const ta_Ui *ui) {
+  const ta_UiTheme *theme = ui->theme;
+  ta_Rect rect = ta_rect(0, 200, 200, 28);
+  char hex[10] = "#FFFFFF";
+  ta_Rect popup;
+  int x, y;
+
+  ta_input_mousemove(ctx, 100, 214);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mousedown(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 504);
+
+  popup = color_popup_container_rect(ctx, 504);
+  /* Index 5 is the second row, second column: one swatch plus one gap across
+  ** and one row height plus one line gap down. */
+  x = popup.x + theme->pad_x + (theme->control_sm + theme->pad_y) +
+    theme->control_sm / 2;
+  y = popup.y + theme->pad_y + (theme->control_sm / 2 + theme->pad_y) +
+    theme->control_sm / 4;
+  ta_input_mousemove(ctx, x, y);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  assert(strcmp(hex, "#FF6467") == 0);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Row one, far left, is index 4. */
+  ta_input_mousemove(ctx, 100, 214);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mousedown(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 214, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 504);
+  popup = color_popup_container_rect(ctx, 504);
+  x = popup.x + theme->pad_x + theme->control_sm / 2;
+  y = popup.y + theme->pad_y + (theme->control_sm / 2 + theme->pad_y) +
+    theme->control_sm / 4;
+  ta_input_mousemove(ctx, x, y);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 504);
+  end(ctx);
+  assert(strcmp(hex, "#F49500") == 0);
+  assert(ctx->ui_popup_owner == 0);
+}
+
 static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect number_rect = ta_rect(0, 240, 200, 28);
   ta_Rect radio_rect = ta_rect(0, 280, 200, 28);
@@ -2507,6 +2586,7 @@ int main(void) {
   test_number_and_radio(ctx, &ui);
   test_number_scrub(ctx, &ui);
   test_color_input(ctx, &ui);
+  test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
   test_toggle_group(ctx, &ui);
   test_radio_group(ctx, &ui);
