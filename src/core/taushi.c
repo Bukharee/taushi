@@ -2946,9 +2946,26 @@ static void text_editor_rebuild_layout(ta_Context *context, const char *buffer,
 }
 
 
-/* The visual line that displays `offset`. A soft-wrap boundary belongs to the
-** next line so the caret appears at the left edge; a paragraph boundary stays
-** on the line it ends. */
+/* A soft-wrap boundary is one byte offset shared by two visual lines. The
+** affinity flag decides which one the caret belongs to, so a click on the next
+** line and a vertical move clamped to the previous line both render where the
+** user aimed. */
+static void text_editor_update_affinity(ta_TextEditorState *state,
+  int line_index, uint32_t offset)
+{
+  state->prefer_next_line = 0;
+  if (line_index <= 0 || line_index >= state->line_count) { return; }
+  if (offset == state->lines[line_index].start &&
+      offset == state->lines[line_index - 1].end &&
+      !state->lines[line_index - 1].ends_paragraph) {
+    state->prefer_next_line = 1;
+  }
+}
+
+
+/* The visual line that displays `offset`. At a soft-wrap boundary the affinity
+** flag chooses the previous line's end or the next line's start; a paragraph
+** boundary stays on the line it ends. */
 static int text_editor_line_for_offset(const ta_TextEditorState *state,
   uint32_t offset)
 {
@@ -2959,7 +2976,8 @@ static int text_editor_line_for_offset(const ta_TextEditorState *state,
     if (offset < line->start) { return index > 0 ? index - 1 : 0; }
     if (offset < line->end) { return index; }
     if (offset == line->end) {
-      if (!line->ends_paragraph && index + 1 < state->line_count &&
+      if (state->prefer_next_line && !line->ends_paragraph &&
+          index + 1 < state->line_count &&
           state->lines[index + 1].start == offset) {
         continue;
       }
@@ -3097,7 +3115,10 @@ static int text_editor_replace_selection(ta_TextEditorState *state,
     textbox_history_record_insert(&state->history, buffer, position, inserted,
       cursor_before, anchor_before, state->cursor, state->anchor, coalesce);
   }
-  if (changed) { state->has_goal_column = 0; }
+  if (changed) {
+    state->has_goal_column = 0;
+    state->prefer_next_line = 0;
+  }
   return changed;
 }
 
@@ -3127,15 +3148,19 @@ static uint32_t text_editor_hit_test_line(ta_Context *context,
 
 static uint32_t text_editor_hit_test(ta_Context *context, const char *buffer,
   const ta_TextEditorState *state, int x, int y, int origin_x, int origin_y,
-  int line_height, int scroll_y)
+  int line_height, int scroll_y, int *line_out)
 {
   int line_index;
-  if (state->line_count <= 0) { return 0; }
+  if (state->line_count <= 0) {
+    if (line_out) { *line_out = 0; }
+    return 0;
+  }
   line_index = (y - origin_y + scroll_y) / line_height;
   if (line_index < 0) { line_index = 0; }
   if (line_index >= state->line_count) {
     line_index = state->line_count - 1;
   }
+  if (line_out) { *line_out = line_index; }
   return text_editor_hit_test_line(context, buffer, &state->lines[line_index],
     x - origin_x);
 }
@@ -3166,6 +3191,7 @@ static void text_editor_move_vertical(ta_Context *context, const char *buffer,
       &state->lines[target_line], state->goal_column);
   }
   state->cursor = offset;
+  text_editor_update_affinity(state, target_line, offset);
   if (!extend) { state->anchor = offset; }
 }
 
@@ -3192,6 +3218,7 @@ static void text_editor_move_line_edge(const char *buffer, uint32_t length,
   state->cursor = offset;
   if (!extend) { state->anchor = offset; }
   state->has_goal_column = 0;
+  state->prefer_next_line = 0;
 }
 
 
@@ -3202,6 +3229,7 @@ static void text_editor_move_document(ta_TextEditorState *state,
   state->cursor = offset;
   if (!extend) { state->anchor = offset; }
   state->has_goal_column = 0;
+  state->prefer_next_line = 0;
 }
 
 
@@ -3269,6 +3297,7 @@ static void text_editor_move_cursor(ta_Context *context, const char *buffer,
       return;
   }
   state->cursor = cursor;
+  state->prefer_next_line = (uint8_t) (moving_right != 0);
   if (!extend) { state->anchor = cursor; }
   state->has_goal_column = 0;
 }
@@ -3453,6 +3482,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       state->cursor = length;
       state->anchor = length;
       state->has_goal_column = 0;
+      state->prefer_next_line = 0;
       result |= TA_RES_CHANGE;
       ta_set_focus(context, id);
     }
@@ -3488,35 +3518,44 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   if (focused && interactive) {
     if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
       int click_count = context->mouse_click_count;
+      int click_line = 0;
       uint32_t position;
       if (click_count < 1) { click_count = 1; }
       position = text_editor_hit_test(context, buffer, state,
         context->mouse_pos.x, context->mouse_pos.y, inner_x, inner_y,
-        line_height, (int) state->scroll_y);
+        line_height, (int) state->scroll_y, &click_line);
       if (click_count >= 3) {
         state->anchor = 0;
         state->cursor = length;
         state->dragging = 0;
+        state->prefer_next_line = 0;
       } else if (click_count == 2) {
         uint32_t word_start = position;
         uint32_t word_end = position;
+        int word_line;
         textbox_word_range(buffer, length, position, &word_start, &word_end);
         state->anchor = word_start;
         state->cursor = word_end;
         state->dragging = 0;
+        state->prefer_next_line = 0;
+        word_line = text_editor_line_for_offset(state, word_end);
+        text_editor_update_affinity(state, word_line, word_end);
       } else {
         state->cursor = position;
         if (!(context->key_down & TA_KEY_SHIFT)) {
           state->anchor = position;
         }
         state->dragging = 1;
+        text_editor_update_affinity(state, click_line, position);
       }
       state->has_goal_column = 0;
       reveal_caret = 1;
     } else if ((context->mouse_down & TA_MOUSE_LEFT) && state->dragging) {
+      int drag_line = 0;
       state->cursor = text_editor_hit_test(context, buffer, state,
         context->mouse_pos.x, context->mouse_pos.y, inner_x, inner_y,
-        line_height, (int) state->scroll_y);
+        line_height, (int) state->scroll_y, &drag_line);
+      text_editor_update_affinity(state, drag_line, state->cursor);
       state->has_goal_column = 0;
       reveal_caret = 1;
     }
@@ -3588,6 +3627,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
               textbox_history_delete_range(&state->history, buffer, &length,
                 &state->cursor, &state->anchor, delete_start, delete_end)) {
             state->has_goal_column = 0;
+            state->prefer_next_line = 0;
             layout_dirty = 1;
             reveal_caret = 1;
             result |= TA_RES_CHANGE;
@@ -3614,6 +3654,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           state->anchor = 0;
           state->cursor = length;
           state->has_goal_column = 0;
+          state->prefer_next_line = 0;
           reveal_caret = 1;
           break;
         case TA_EDIT_COPY:
@@ -3630,6 +3671,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
                 &state->cursor, &state->anchor, event_selection_start,
                 event_selection_end)) {
               state->has_goal_column = 0;
+              state->prefer_next_line = 0;
               layout_dirty = 1;
               reveal_caret = 1;
               result |= TA_RES_CHANGE;
@@ -3662,6 +3704,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
               buffer_size, &length, &state->cursor, &state->anchor,
               event->command == TA_EDIT_REDO)) {
             state->has_goal_column = 0;
+            state->prefer_next_line = 0;
             layout_dirty = 1;
             reveal_caret = 1;
             result |= TA_RES_CHANGE;

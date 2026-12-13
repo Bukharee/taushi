@@ -341,6 +341,44 @@ int main(void) {
   input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
   assert(editor.cursor == 26);
 
+  /* At a soft-wrap boundary the caret keeps line affinity: moving down from
+  ** the end of one visual line lands on the next, not the one after it. */
+  reset_editor(buffer, sizeof(buffer),
+    "abcdefghijklmnopqrstuvwxyz0123456789ABCD");
+  assert(editor.line_count == 4);
+  editor.cursor = 13;
+  editor.anchor = 13;
+  editor.prefer_next_line = 0;
+  editor.has_goal_column = 0;
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y == 45);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 26);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y == 61);
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_MOVE_DOWN);
+  assert(editor.cursor == 39);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y == 77);
+
+  /* A click at the start of the next visual line keeps the next-line
+  ** affinity; a click at the right edge stays on the line that was clicked. */
+  mouse_frame(buffer, sizeof(buffer), 15, 61, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(editor.cursor == 13);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y == 61);
+  mouse_frame(buffer, sizeof(buffer), 124, 45, TA_MOUSE_LEFT,
+    TA_MOUSE_LEFT, 1);
+  assert(editor.cursor == 13);
+  draw_frame(buffer, sizeof(buffer), 0);
+  assert(ta_textbox_caret_rect(ctx, &caret));
+  assert(caret.y == 45);
+
   /* Home and End are logical line edges; the modifier reaches the document. */
   reset_editor(buffer, sizeof(buffer), "ab\ncd\nef");
   editor.cursor = 4;
