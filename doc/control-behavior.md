@@ -330,6 +330,8 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
   explicit `value`, and values must be distinct within a group.
 - A radio group is one Tab stop. Tab enters at the selected or focused row and
   the next Tab leaves the group; arrow keys keep focus inside it.
+- The group publishes a container node; every row keeps the radio role and its
+  selected state as a child.
 - Check mark is an icon in a token color, not a font glyph.
 - Disabled state dims both box and label.
 
@@ -350,6 +352,8 @@ the right.
   changing the selection; Enter or Space then selects it.
 - The selected segment uses the pressed surface, hover uses the hover surface,
   and labels use normal/muted text.
+- The control publishes one group node containing the selected-segment radio
+  node, so the label and value are not left as a bare run.
 - The API does not expose a disabled segment state yet.
 
 ## Slider
@@ -419,6 +423,8 @@ Behavior shared by both:
   active tab.
 - The active pill slides between items over 140ms with an ease-out curve. This
   uses `ta_set_time`; without a host clock it snaps rather than freezing.
+- Tabs are children of one tab-group accessibility node and keep their tab
+  role and selected state.
 
 ## Section header / disclosure
 
@@ -426,6 +432,8 @@ Behavior shared by both:
 - Chevron points down when expanded and right when collapsed.
 - The whole header row is the target.
 - State is exposed by the chevron and the content visibility, not by hover.
+- Publishes an accessibility heading node with the open state and a press
+  action that toggles it.
 - Disabled headers do not toggle.
 
 ## Select, dropdown, menu and combobox
@@ -454,6 +462,8 @@ Behavior shared by both:
   `TA_OPT_POPUP_CHILD` and `popup_modal`.
 - The selected option is visually distinct from hover and from the active
   option's focus ring.
+- The collapsed control is a root popup button; open options are children of
+  one list node so assistive tech reads the list as a group.
 
 Still a gap for select:
 
@@ -484,6 +494,8 @@ list:
   alone.
 - The popup clamps to the screen viewport like a select, and a row list taller
   than the viewport windows around the active row.
+- The opener publishes a popup button and visible rows are option children of
+  one list node; pressing a row opens its submenu or commits it.
 - The active row is distinct from pointer hover. Moving the pointer over a row
   makes it active so a following Enter commits the row under the pointer.
 - Committing returns the row's value and restores focus to the opener. Cancel
