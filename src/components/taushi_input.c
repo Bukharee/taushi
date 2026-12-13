@@ -93,6 +93,15 @@ int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_label(ctx, ui, ui->fonts.body, placeholder_rect, placeholder,
       theme->text_muted, TA_UI_TEXT_LEFT);
   }
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, placeholder, buffer);
+    if (node) {
+      node->is_focused = ctx->focus == id;
+      node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+      node->is_selected = state->anchor != state->cursor;
+    }
+  }
   return result;
 }
 
