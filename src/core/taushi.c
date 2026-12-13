@@ -1079,8 +1079,8 @@ void ta_layout_row(ta_Context *context, int items, const int *widths, int height
   layout->size.y = height;
   layout->item_index = 0;
   /* a plain row replaces any pending flex rectangles */
-  layout->flex_count = 0;
-  layout->flex_index = 0;
+  layout->solved_count = 0;
+  layout->solved_index = 0;
 }
 
 
@@ -1093,8 +1093,8 @@ int ta_layout_flex(ta_Context *context, int items,
   ta_Rect row;
   int measured = 0;
 
-  layout->flex_count = 0;
-  layout->flex_index = 0;
+  layout->solved_count = 0;
+  layout->solved_index = 0;
   if (items <= 0 || !flex_items) {
     ta_layout_row(context, items > 0 ? items : 1, NULL, height);
     return 0;
@@ -1124,15 +1124,15 @@ int ta_layout_flex(ta_Context *context, int items,
     row.h = measured;
   }
 
-  if (!ta_flex_layout(row, options, flex_items, items, layout->flex_rects)) {
+  if (!ta_flex_layout(row, options, flex_items, items, layout->solved_rects)) {
     ta_layout_row(context, items, NULL, row.h);
     return 0;
   }
   layout->items = items;
   layout->item_index = 0;
   layout->size.y = row.h;
-  layout->flex_count = items;
-  layout->flex_index = 0;
+  layout->solved_count = items;
+  layout->solved_index = 0;
   layout->next_row = ta_max(layout->next_row, row.y + row.h + style->spacing);
   return 1;
 }
@@ -1167,13 +1167,13 @@ ta_Rect ta_layout_next(ta_Context *context) {
     result = layout->next;
     if (next_type == ABSOLUTE) { return (context->last_rect = result); }
 
-  } else if (layout->flex_count > 0) {
+  } else if (layout->solved_count > 0) {
     /* solved flex row: hand out its rectangles in order, then an empty one
     ** past the end so an over-consuming caller stays inside the row */
-    if (layout->flex_index < layout->flex_count) {
-      result = layout->flex_rects[layout->flex_index++];
+    if (layout->solved_index < layout->solved_count) {
+      result = layout->solved_rects[layout->solved_index++];
     } else {
-      result = layout->flex_rects[layout->flex_count - 1];
+      result = layout->solved_rects[layout->solved_count - 1];
       result.x += result.w;
       result.w = 0;
     }

@@ -319,11 +319,11 @@ typedef struct {
   int next_row;
   int next_type;
   int indent;
-  /* Solved rectangles of the current flex row, and how many are left. The
-  ** storage is fixed, so a flex row never allocates. */
-  ta_Rect flex_rects[TA_MAX_WIDTHS];
-  int flex_count;
-  int flex_index;
+  /* Solved rectangles of the current flex or grid row, and how many are left
+  ** to hand out. The storage is fixed, so a solved row never allocates. */
+  ta_Rect solved_rects[TA_MAX_WIDTHS];
+  int solved_count;
+  int solved_index;
 } ta_Layout;
 
 typedef struct {
