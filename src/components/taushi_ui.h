@@ -132,6 +132,25 @@ void ta_ui_split_row(ta_Rect bounds, int gap, int first_size,
 void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
   ta_Rect *first, ta_Rect *second);
 
+/* A window frame: a header across the top, a footer across the bottom, a
+** sidebar on the left and the main region filling what is left. A size of zero
+** omits that region; `gap` separates the ones that are present. */
+typedef struct {
+  int header;
+  int footer;
+  int sidebar;
+  int gap;
+} ta_UiDockSizes;
+
+typedef struct {
+  ta_Rect header;
+  ta_Rect sidebar;
+  ta_Rect main;
+  ta_Rect footer;
+} ta_UiDock;
+
+void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

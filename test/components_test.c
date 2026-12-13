@@ -822,6 +822,63 @@ static void test_split_helpers(void) {
   assert(first.w == 40);
 }
 
+static void test_dock(void) {
+  ta_UiDockSizes sizes;
+  ta_UiDock dock;
+  ta_Rect bounds = ta_rect(0, 0, 400, 300);
+
+  sizes.header = 40;
+  sizes.footer = 24;
+  sizes.sidebar = 120;
+  sizes.gap = 0;
+  ta_ui_dock(bounds, &sizes, &dock);
+  assert(dock.header.x == 0 && dock.header.y == 0 && dock.header.w == 400 &&
+    dock.header.h == 40);
+  assert(dock.footer.x == 0 && dock.footer.y == 276 && dock.footer.w == 400 &&
+    dock.footer.h == 24);
+  assert(dock.sidebar.x == 0 && dock.sidebar.y == 40 &&
+    dock.sidebar.w == 120 && dock.sidebar.h == 236);
+  assert(dock.main.x == 120 && dock.main.y == 40 && dock.main.w == 280 &&
+    dock.main.h == 236);
+  assert(dock.main.y + dock.main.h == dock.footer.y);
+
+  /* With a gap, the footer still keeps the bottom edge and every region is
+  ** separated from its neighbour. */
+  sizes.gap = 10;
+  ta_ui_dock(bounds, &sizes, &dock);
+  assert(dock.header.h == 40);
+  assert(dock.main.y == 50 && dock.main.h == 216);
+  assert(dock.footer.y == 276);
+  assert(dock.sidebar.h == 216);
+  assert(dock.main.x == 130 && dock.main.w == 270);
+  assert(dock.main.x + dock.main.w == 400);
+  assert(dock.main.y + dock.main.h == 266);
+  assert(dock.footer.y == 276);
+
+  /* Omitting a region gives it zero size and no gap. */
+  sizes.header = 0;
+  sizes.footer = 0;
+  sizes.sidebar = 0;
+  ta_ui_dock(bounds, &sizes, &dock);
+  assert(dock.header.h == 0);
+  assert(dock.footer.h == 0 && dock.footer.y == 300);
+  assert(dock.sidebar.w == 0);
+  assert(dock.main.x == 0 && dock.main.y == 0 && dock.main.w == 400 &&
+    dock.main.h == 300);
+
+  /* A region larger than the frame shrinks to it instead of going outside. */
+  sizes.header = 900;
+  sizes.footer = 900;
+  sizes.sidebar = 900;
+  ta_ui_dock(bounds, &sizes, &dock);
+  assert(dock.header.h == 300);
+  assert(dock.main.w == 0 && dock.main.h == 0);
+
+  /* A NULL size description leaves the whole frame to the main region. */
+  ta_ui_dock(bounds, NULL, &dock);
+  assert(dock.main.w == 400 && dock.main.h == 300);
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2721,6 +2778,7 @@ int main(void) {
   test_number_and_radio(ctx, &ui);
   test_number_scrub(ctx, &ui);
   test_split_helpers();
+  test_dock();
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);

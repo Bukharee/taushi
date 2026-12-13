@@ -53,3 +53,49 @@ void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
   if (remaining < 0) { remaining = 0; }
   *second = ta_rect(bounds.x, bounds.y + size + spacing, bounds.w, remaining);
 }
+
+void ta_ui_dock(ta_Rect bounds, const ta_UiDockSizes *sizes, ta_UiDock *dock)
+{
+  ta_Rect rest = bounds;
+  int gap = sizes ? layout_gap(sizes->gap) : 0;
+  int header, footer, sidebar;
+
+  if (!dock) { return; }
+  /* A region the caller did not ask for collapses against its own edge, so it
+  ** still has a sane anchor if someone draws into it. */
+  dock->header = ta_rect(bounds.x, bounds.y, bounds.w, 0);
+  dock->footer = ta_rect(bounds.x, bounds.y + bounds.h, bounds.w, 0);
+  dock->sidebar = ta_rect(bounds.x, bounds.y, 0, bounds.h);
+  dock->main = bounds;
+  if (!sizes) { return; }
+
+  header = layout_size(sizes->header);
+  if (header > rest.h) { header = rest.h; }
+  if (header > 0) {
+    dock->header = ta_rect(rest.x, rest.y, rest.w, header);
+    rest.y += header + gap;
+    rest.h -= header + gap;
+    if (rest.h < 0) { rest.h = 0; }
+  }
+
+  /* The footer keeps the bottom edge, so the gap above it belongs to the
+  ** growing main region. */
+  footer = layout_size(sizes->footer);
+  if (footer > rest.h) { footer = rest.h; }
+  if (footer > 0) {
+    dock->footer = ta_rect(rest.x, rest.y + rest.h - footer, rest.w, footer);
+    rest.h -= footer + gap;
+    if (rest.h < 0) { rest.h = 0; }
+  }
+
+  sidebar = layout_size(sizes->sidebar);
+  if (sidebar > rest.w) { sidebar = rest.w; }
+  if (sidebar > 0) {
+    dock->sidebar = ta_rect(rest.x, rest.y, sidebar, rest.h);
+    rest.x += sidebar + gap;
+    rest.w -= sidebar + gap;
+    if (rest.w < 0) { rest.w = 0; }
+  }
+
+  dock->main = rest;
+}
