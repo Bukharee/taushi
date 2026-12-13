@@ -1039,9 +1039,12 @@ static int cpu_update_texture(ta_Backend *backend, ta_TextureId texture_id,
     return 0;
   }
   /* R8 coverage textures are sampled from the caller's atlas memory, so an
-  ** update is already visible without copying. Other formats would need an
-  ** owned staging buffer; reject them rather than silently ignoring bytes. */
-  return texture->format == TA_TEXTURE_R8;
+  ** update is already visible without copying. The tile hashes cannot see
+  ** that mutation, so invalidate them here. Other formats would need an owned
+  ** staging buffer; reject them rather than silently ignoring bytes. */
+  if (texture->format != TA_TEXTURE_R8) { return 0; }
+  ta_cache_invalidate(&cpu_backend->cache);
+  return 1;
 }
 
 static int is_draw_command(const ta_GpuCommand *command) {
