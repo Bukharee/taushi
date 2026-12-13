@@ -2349,7 +2349,17 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     int mouse_over_text;
     uint32_t position;
     if (inner_width < 1) { inner_width = 1; }
-    text_x = rect.x + padding - (int) context->textbox.scroll_x;
+    if ((options & TA_OPT_ALIGNRIGHT)) {
+      int cur_width = context->text_width(context->style->font, buffer,
+        (int) length);
+      if (cur_width <= inner_width) {
+        text_x = rect.x + rect.w - padding - cur_width;
+      } else {
+        text_x = rect.x + padding - (int) context->textbox.scroll_x;
+      }
+    } else {
+      text_x = rect.x + padding - (int) context->textbox.scroll_x;
+    }
     mouse_over_text = ta_mouse_over(context,
       ta_rect(rect.x + padding, rect.y, inner_width, rect.h));
 
@@ -2592,8 +2602,12 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     if (context->textbox.scroll_x > (float) max_scroll) {
       context->textbox.scroll_x = (float) max_scroll;
     }
-    text_x = rect.x + padding - (int) context->textbox.scroll_x;
-    ta_push_clip_rect(context, ta_rect(rect.x + padding, rect.y, inner_width, rect.h));
+    if ((options & TA_OPT_ALIGNRIGHT) && visual_width <= inner_width) {
+      text_x = rect.x + rect.w - padding - visual_width;
+    } else {
+      text_x = rect.x + padding - (int) context->textbox.scroll_x;
+    }
+    ta_push_clip_rect(context, ta_rect(rect.x + padding, rect.y, inner_width + 2, rect.h));
     if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
       int selection_start_x = context->text_width(font, buffer, (int) selection_start);
       int selection_end_x = context->text_width(font, buffer, (int) selection_end);
