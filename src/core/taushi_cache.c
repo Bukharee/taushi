@@ -24,6 +24,8 @@
 #include "taushi_cache.h"
 
 #define CACHE_HASH_INITIAL 2166136261u
+#define FRAME_HASH_INITIAL 1469598103934665603ull
+#define FRAME_HASH_PRIME   1099511628211ull
 
 /* keep in sync with the unclipped rect used by taushi's clip stack */
 static ta_Rect cache_unclipped_rect = { 0, 0, 0x1000000, 0x1000000 };
@@ -96,6 +98,62 @@ static int grid_size(int width, int height, int tile_size,
 static ta_Rect command_rect(const ta_GpuCommand *command) {
   return ta_rect((int) command->x, (int) command->y,
     (int) command->w, (int) command->h);
+}
+
+
+static void digest_bytes(uint64_t *digest, const void *data, size_t size) {
+  const unsigned char *bytes = data;
+  while (size--) {
+    *digest = (*digest ^ *bytes++) * FRAME_HASH_PRIME;
+  }
+}
+
+
+static int frame_has_dynamic_command(const ta_Frame *frame) {
+  uint32_t command_index;
+  if (!frame || !frame->commands) { return 0; }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    if (frame->commands[command_index].flags & TA_GPU_FLAG_DYNAMIC) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+
+uint64_t ta_frame_digest(const ta_Frame *frame) {
+  uint64_t digest = FRAME_HASH_INITIAL;
+  static const char marker[] = "taushi-frame-v1";
+  if (!frame) { return 0; }
+  digest_bytes(&digest, marker, sizeof(marker));
+  digest_bytes(&digest, &frame->command_count,
+    sizeof(frame->command_count));
+  if (frame->commands && frame->command_count > 0) {
+    digest_bytes(&digest, frame->commands,
+      (size_t) frame->command_count * sizeof(*frame->commands));
+  }
+  digest_bytes(&digest, &frame->glyph_count, sizeof(frame->glyph_count));
+  if (frame->glyphs && frame->glyph_count > 0) {
+    digest_bytes(&digest, frame->glyphs,
+      (size_t) frame->glyph_count * sizeof(*frame->glyphs));
+  }
+  digest_bytes(&digest, &frame->vertex_count, sizeof(frame->vertex_count));
+  if (frame->vertices && frame->vertex_count > 0) {
+    digest_bytes(&digest, frame->vertices,
+      (size_t) frame->vertex_count * sizeof(*frame->vertices));
+  }
+  digest_bytes(&digest, &frame->texture_count, sizeof(frame->texture_count));
+  if (frame->textures && frame->texture_count > 0) {
+    digest_bytes(&digest, frame->textures,
+      (size_t) frame->texture_count * sizeof(*frame->textures));
+  }
+  /* Commands marked dynamic are allowed to depend on the frame clock. Static
+  ** streams ignore it so an idle caret blink does not repaint the world. */
+  if (frame_has_dynamic_command(frame)) {
+    digest_bytes(&digest, &frame->time, sizeof(frame->time));
+  }
+  return digest;
 }
 
 
@@ -213,6 +271,10 @@ int ta_cache_init(ta_Cache *cache, int width, int height, int tile_size,
   cache->tiles = tiles;
   cache->tile_capacity = tile_capacity;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
+  cache->frame_digest = 0;
+  cache->has_frame_digest = 0;
+  cache->skipped = 0;
+  cache->invalidate_generation = 0;
   reset_tiles(cache, 1);
   return 1;
 }
@@ -232,6 +294,10 @@ int ta_cache_resize(ta_Cache *cache, int width, int height) {
   cache->rows = row_count;
   cache->dirty_count = 0;
   cache->dirty_bounds = ta_rect(0, 0, 0, 0);
+  cache->frame_digest = 0;
+  cache->has_frame_digest = 0;
+  cache->skipped = 0;
+  cache->invalidate_generation++;
   reset_tiles(cache, 1);
   return 1;
 }
@@ -248,6 +314,21 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
     return 0;
   }
   tile_count = cache->cols * cache->rows;
+
+  cache->skipped = 0;
+  if (frame->flags & TA_FRAME_FORCE_PAINT) {
+    /* A forced repaint must not be short-circuited by the digest. */
+    cache->has_frame_digest = 0;
+  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+    uint64_t digest = ta_frame_digest(frame);
+    digest ^= (uint64_t) cache->invalidate_generation * 0x9e3779b97f4a7c15ull;
+    if (cache->has_frame_digest && digest == cache->frame_digest) {
+      cache->skipped = 1;
+      return 0;
+    }
+    cache->frame_digest = digest;
+    cache->has_frame_digest = 1;
+  }
 
   /* start with an empty command list for every tile */
   for (index = 0; index < tile_count; index++) {
@@ -311,6 +392,8 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame) {
 void ta_cache_invalidate(ta_Cache *cache) {
   int index, tile_count;
   if (!cache->tiles) { return; }
+  cache->invalidate_generation++;
+  cache->has_frame_digest = 0;
   tile_count = cache->cols * cache->rows;
   for (index = 0; index < tile_count; index++) {
     cache->tiles[index].forced = 1;
@@ -323,6 +406,8 @@ void ta_cache_invalidate_rect(ta_Cache *cache, ta_Rect rect) {
   int first_tile_x, first_tile_y, last_tile_x, last_tile_y;
   int tile_x, tile_y;
   if (!cache->tiles) { return; }
+  cache->invalidate_generation++;
+  cache->has_frame_digest = 0;
   min_x = ta_max(rect.x, 0);
   min_y = ta_max(rect.y, 0);
   max_x = ta_min(rect.x + rect.w - 1, cache->width - 1);

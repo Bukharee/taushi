@@ -46,6 +46,13 @@ typedef struct {
   int dirty_count;        /* number of dirty tiles from the last update */
   ta_Rect dirty_bounds;   /* bounding rectangle of all dirty tiles */
   unsigned iter_serial;   /* iteration stamp for dirty rectangle merging */
+  /* Whole-frame skip. A cheap digest over the command stream and its
+  ** dependencies lets the cache return before hashing any tile when nothing
+  ** changed. `skipped` reports that the last update took this path. */
+  uint64_t frame_digest;  /* digest of the last update */
+  int has_frame_digest;
+  int skipped;
+  unsigned invalidate_generation;
 } ta_Cache;
 
 /* Number of tiles needed for a given surface size. */
@@ -65,8 +72,20 @@ int ta_cache_resize(ta_Cache *cache, int width, int height);
 
 /* Hash a frame's display list into the tile grid and compare it with the
 ** previous update. Returns the number of dirty tiles; when this is 0 the
-** whole painter can be skipped. */
+** whole painter can be skipped.
+**
+** When the frame sets TA_FRAME_ALLOW_SKIP and the command stream, glyph and
+** vertex payloads, texture revisions and invalidate generation all match the
+** previous update, the function returns before walking any tile and sets
+** `cache->skipped`. Time is part of the digest only when a command is marked
+** TA_GPU_FLAG_DYNAMIC, because animated content is allowed to depend on it. */
 int ta_cache_update(ta_Cache *cache, const ta_Frame *frame);
+
+/* A stable 64-bit digest of everything which can change the pixels of a
+** frame, apart from external resource contents (which use revisions) and
+** renderer state (which uses ta_cache_invalidate). Exposed so a GPU backend
+** can perform the same whole-frame skip before uploading anything. */
+uint64_t ta_frame_digest(const ta_Frame *frame);
 
 /* Invalidate the entire cache, or a region of it. Causes the affected tiles
 ** to be marked dirty by the next `ta_cache_update()`. Useful when an input

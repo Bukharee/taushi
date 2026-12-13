@@ -287,6 +287,69 @@ static void test_original_geometry_in_hash(void) {
 }
 
 
+static void test_whole_frame_skip(void) {
+  static ta_CacheTile local_tiles[256];
+  ta_Cache local;
+  assert(ta_cache_init(&local, WIDTH, HEIGHT, 32, local_tiles, 256));
+
+  frame_at(0, 0);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update(&local, &frame) > 0);
+  assert(!local.skipped);
+
+  frame_at(0, 0);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update(&local, &frame) == 0);
+  assert(local.skipped);
+
+  /* A static stream ignores the clock: the digest does not include time. */
+  frame_at(0, 0);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 12.5;
+  assert(ta_cache_update(&local, &frame) == 0);
+  assert(local.skipped);
+
+  /* A dynamic command opts the clock back into the digest. */
+  ta_begin(ctx);
+  {
+    ta_GpuCommand *command = ta_push_command(ctx, TA_GPU_RECT);
+    command->flags = TA_GPU_FLAG_DYNAMIC;
+    command->x = 10; command->y = 10; command->w = 20; command->h = 20;
+    command->color = ta_color(200, 40, 40, 255);
+  }
+  ta_end(ctx);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 1.0;
+  assert(ta_cache_update(&local, &frame) > 0);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 1.0;
+  assert(ta_cache_update(&local, &frame) == 0);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 1.1;
+  assert(ta_cache_update(&local, &frame) > 0);
+
+  /* Explicit invalidation defeats the digest for exactly one update. */
+  ta_cache_invalidate(&local);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 1.1;
+  assert(ta_cache_update(&local, &frame) > 0);
+  assert(!local.skipped);
+  ta_get_frame(ctx, &frame);
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  frame.time = 1.1;
+  assert(ta_cache_update(&local, &frame) == 0);
+  assert(local.skipped);
+  printf("ok: identical frames skip the whole painter\n");
+}
+
+
 static void test_dirty_rect_merging(void) {
   static ta_CacheTile tiles[64];
   ta_Cache c;
@@ -400,6 +463,7 @@ int main(void) {
   test_label_change();
   test_popup_order();
   test_original_geometry_in_hash();
+  test_whole_frame_skip();
   test_dirty_rect_merging();
   test_resize();
   test_no_containers();
