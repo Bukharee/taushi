@@ -163,6 +163,11 @@ int ta_cache_update(ta_Cache *cache, const ta_Frame *frame);
 ** can perform the same whole-frame skip before uploading anything. */
 uint64_t ta_frame_digest(const ta_Frame *frame);
 
+/* True when any command carries TA_GPU_FLAG_NOCACHE. Such a frame must not
+** take the whole-frame skip even when its command bytes are unchanged: the
+** flag is the command's promise that its content changes outside the stream. */
+int ta_frame_has_nocache(const ta_Frame *frame);
+
 /* Invalidate the entire cache, or a region of it. Causes the affected tiles
 ** to be marked dirty by the next `ta_cache_update()`. Useful when an input
 ** which is not part of the command list changes -- a texture atlas revision,

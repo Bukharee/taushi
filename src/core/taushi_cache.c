@@ -131,12 +131,28 @@ static int cache_coordinate(float value, int *out) {
   return 1;
 }
 
+static int is_composition_boundary(ta_GpuCommandType type) {
+  return type == TA_GPU_SHAPES_BEGIN || type == TA_GPU_SHAPES_END ||
+    type == TA_GPU_ALPHA_BEGIN || type == TA_GPU_ALPHA_END;
+}
+
+static ta_Rect screen_rect(const ta_Cache *cache) {
+  return ta_rect(0, 0, cache->width, cache->height);
+}
+
 static ta_Rect command_rect(const ta_GpuCommand *command) {
   int x, y, width, height;
+  int64_t right, bottom;
   if (!cache_coordinate(command->x, &x) ||
       !cache_coordinate(command->y, &y) ||
       !cache_coordinate(command->w, &width) ||
       !cache_coordinate(command->h, &height)) {
+    return ta_rect(0, 0, 0, 0);
+  }
+  right = (int64_t) x + width;
+  bottom = (int64_t) y + height;
+  if (right < INT_MIN || right > INT_MAX ||
+      bottom < INT_MIN || bottom > INT_MAX) {
     return ta_rect(0, 0, 0, 0);
   }
   return ta_rect(x, y, width, height);
@@ -148,6 +164,19 @@ static void digest_bytes(uint64_t *digest, const void *data, size_t size) {
   while (size--) {
     *digest = (*digest ^ *bytes++) * FRAME_HASH_PRIME;
   }
+}
+
+
+int ta_frame_has_nocache(const ta_Frame *frame) {
+  uint32_t command_index;
+  if (!frame || !frame->commands) { return 0; }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    if (frame->commands[command_index].flags & TA_GPU_FLAG_NOCACHE) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 
@@ -419,6 +448,19 @@ int ta_cache_resize(ta_Cache *cache, int width, int height) {
 }
 
 
+static void mark_all_clean(ta_Cache *cache) {
+  int index;
+  int tile_count = cache->cols * cache->rows;
+  for (index = 0; index < tile_count; index++) {
+    cache->tiles[index].dirty = 0;
+    cache->tiles[index].forced = 0;
+    cache->tiles[index].reason = TA_CACHE_DIRTY_NONE;
+  }
+  cache->dirty_count = 0;
+  cache->dirty_reasons = 0;
+  cache->dirty_bounds = ta_rect(0, 0, 0, 0);
+}
+
 static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
   int index, tile_count, tile_x, tile_y;
   ta_Rect clip = cache_unclipped_rect;
@@ -436,14 +478,18 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
   tile_count = cache->cols * cache->rows;
 
   cache->skipped = 0;
-  if (frame->flags & TA_FRAME_FORCE_PAINT) {
-    /* A forced repaint must not be short-circuited by the digest. */
+  if ((frame->flags & TA_FRAME_FORCE_PAINT) ||
+      !(frame->flags & TA_FRAME_ALLOW_SKIP) ||
+      ta_frame_has_nocache(frame)) {
+    /* A forced repaint, an unsolicited frame or external NOCACHE content
+    ** must not be short-circuited by the digest. */
     cache->has_frame_digest = 0;
-  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+  } else {
     uint64_t digest = ta_frame_digest(frame);
     digest ^= (uint64_t) cache->invalidate_generation * 0x9e3779b97f4a7c15ull;
     if (cache->has_frame_digest && digest == cache->frame_digest) {
       cache->skipped = 1;
+      mark_all_clean(cache);
       return 0;
     }
     cache->frame_digest = digest;
@@ -488,7 +534,13 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
       continue;
     }
 
-    visible_rect = intersect_rects(command_rect(command), clip);
+    if (is_composition_boundary(command->type)) {
+      /* A CLIP_SET inside the group can expand the clip, so the boundary
+      ** itself must be binned wherever the group can affect pixels. */
+      visible_rect = intersect_rects(command_rect(command), screen_rect(cache));
+    } else {
+      visible_rect = intersect_rects(command_rect(command), clip);
+    }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     hash_value = hash_command(command, visible_rect, frame, &texture_lookup);
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
@@ -609,7 +661,7 @@ static int cache_bins_layout(int width, int height, int tile_size,
   *row_count = rows;
   *coarse_columns = (columns + (1 << shift) - 1) >> shift;
   *coarse_rows = (rows + (1 << shift) - 1) >> shift;
-  *coarse_words = (max_commands + 63) / 64;
+  *coarse_words = (max_commands - 1) / 64 + 1;
   if (*coarse_columns <= 0 || *coarse_rows <= 0 || *coarse_words <= 0) {
     return 0;
   }
@@ -830,13 +882,16 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   stats->coarse_cells = (uint32_t) (bins->coarse_cols *
     bins->coarse_rows);
 
-  if (frame->flags & TA_FRAME_FORCE_PAINT) {
+  if ((frame->flags & TA_FRAME_FORCE_PAINT) ||
+      !(frame->flags & TA_FRAME_ALLOW_SKIP) ||
+      ta_frame_has_nocache(frame)) {
     cache->has_frame_digest = 0;
-  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+  } else {
     uint64_t digest = ta_frame_digest(frame);
     digest ^= (uint64_t) cache->invalidate_generation * 0x9e3779b97f4a7c15ull;
     if (cache->has_frame_digest && digest == cache->frame_digest) {
       cache->skipped = 1;
+      mark_all_clean(cache);
       stats->hash_skipped = 1;
       stats->frame_digest = digest;
       return 0;
@@ -864,6 +919,9 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
       bins->tile_overflow[tile_index] = 1;
     }
     stats->tile_list_overflows = (uint32_t) tile_count;
+    /* The digest for this frame was already stored above. Clear it so the
+    ** full-scan fallback does not mistake its own digest for an idle frame. */
+    cache->has_frame_digest = 0;
     stats->dirty_tiles = (uint32_t) cache_update_full(cache, frame);
     stats->hash_skipped = cache->skipped ? 1u : 0u;
     return (int) stats->dirty_tiles;
@@ -900,7 +958,12 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
         command->type == TA_GPU_TRANSFORM_POP) {
       continue;
     }
-    visible_rect = intersect_rects(command_rect(command), clip);
+    if (is_composition_boundary(command->type)) {
+      visible_rect = intersect_rects(command_rect(command),
+        screen_rect(cache));
+    } else {
+      visible_rect = intersect_rects(command_rect(command), clip);
+    }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     bins->command_hashes[command_index] = hash_command(command, visible_rect,
       frame, &texture_lookup);

@@ -150,6 +150,50 @@ static void test_overflow_fallback(void) {
   printf("ok: tile-list overflow keeps the tile correct\n");
 }
 
+static void test_skip_with_plain_frames(void) {
+  ta_CacheStats stats;
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  add_rect(10, 10, 20, 20, ta_color(200, 20, 20, 255));
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(ta_cache_update(&full, &frame) > 0);
+
+  /* A frame without ALLOW_SKIP must invalidate the stored digest. */
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(40, 40, 40, 255));
+  add_rect(10, 10, 20, 20, ta_color(20, 200, 20, 255));
+  frame.flags = 0;
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(ta_cache_update(&full, &frame) > 0);
+
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  add_rect(10, 10, 20, 20, ta_color(200, 20, 20, 255));
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(!binned.skipped);
+  assert(ta_cache_update(&full, &frame) > 0);
+  printf("ok: a plain frame clears the whole-frame digest\n");
+}
+
+static void test_nocache_never_skips(void) {
+  ta_CacheStats stats;
+  reset_frame();
+  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
+  add_rect(10, 10, 20, 20, ta_color(200, 20, 20, 255));
+  commands[1].flags = TA_GPU_FLAG_NOCACHE;
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(ta_cache_update(&full, &frame) > 0);
+  assert(stats.hash_skipped == 0);
+  assert(ta_cache_update_binned(&binned, &frame, &stats) > 0);
+  assert(ta_cache_update(&full, &frame) > 0);
+  assert(stats.hash_skipped == 0);
+  assert(!binned.skipped);
+  printf("ok: NOCACHE commands are never whole-frame skipped\n");
+}
+
 static void test_skip_and_dynamic(void) {
   ta_CacheStats stats;
   reset_frame();
@@ -189,6 +233,7 @@ static void test_full_scan_fallback(void) {
   reset_frame();
   add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 20, 20, 255));
   add_rect(30, 30, 20, 20, ta_color(200, 0, 0, 255));
+  add_rect(60, 60, 20, 20, ta_color(0, 0, 200, 255));
   frame.flags = TA_FRAME_FORCE_PAINT;
   assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) > 0);
   assert(ta_cache_get_tile_commands(&tiny_cache, 0, &tile_commands));
@@ -201,6 +246,12 @@ static void test_full_scan_fallback(void) {
   assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) == 0);
   assert(!tiny_cache.skipped);
   frame.failed = 0;
+
+  /* The same fallback must paint an allow-skip frame whose content changed. */
+  frame.flags = TA_FRAME_ALLOW_SKIP;
+  commands[2].color = ta_color(30, 30, 30, 255);
+  assert(ta_cache_update_binned(&tiny_cache, &frame, &stats) > 0);
+  assert(stats.hash_skipped == 0);
   printf("ok: a frame over the command budget falls back to a full scan\n");
 }
 
@@ -233,6 +284,8 @@ int main(void) {
   test_bins_and_order();
   test_overflow_fallback();
   test_full_scan_fallback();
+  test_skip_with_plain_frames();
+  test_nocache_never_skips();
   test_skip_and_dynamic();
   test_dirty_work_list();
   printf("all tile-bin tests passed\n");
