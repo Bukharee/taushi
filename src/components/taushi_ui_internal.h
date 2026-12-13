@@ -61,4 +61,15 @@ static inline ta_Id tui_button_id(ta_Context *ctx,
   return ta_get_id(ctx, &desc->icon, (int) sizeof(desc->icon));
 }
 
+/*
+** Type-ahead for popup lists. The prefix lives in ta_Context; only one popup
+** (select or menu) is open at a time, so one buffer serves both. Callers run
+** tui_type_ahead_prefix() at most once per frame to fold this frame's typed
+** text into the prefix, then match labels with tui_label_starts_with(). A
+** prefix that matches nothing should be cleared with tui_type_ahead_reset().
+*/
+const char *tui_type_ahead_prefix(ta_Context *ctx);
+void tui_type_ahead_reset(ta_Context *ctx);
+int tui_label_starts_with(const char *label, const char *prefix);
+
 #endif

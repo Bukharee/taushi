@@ -19,6 +19,54 @@ void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
   ui->icon_user = icon_user;
 }
 
+static int type_ahead_lower(int character) {
+  if (character >= 'A' && character <= 'Z') {
+    return character - 'A' + 'a';
+  }
+  return character;
+}
+
+void tui_type_ahead_reset(ta_Context *ctx) {
+  ctx->ui_type_ahead[0] = '\0';
+  ctx->ui_type_ahead_frame = 0;
+}
+
+const char *tui_type_ahead_prefix(ta_Context *ctx) {
+  const char *typed = ctx->input_text;
+  size_t typed_length;
+  size_t current;
+  size_t capacity = sizeof(ctx->ui_type_ahead) - 1;
+  if (!typed[0]) { return ctx->ui_type_ahead; }
+  if (ctx->ui_type_ahead_frame != 0 &&
+      ctx->frame - ctx->ui_type_ahead_frame > TA_TYPE_AHEAD_FRAMES) {
+    ctx->ui_type_ahead[0] = '\0';
+  }
+  typed_length = strlen(typed);
+  if (typed_length > capacity) { typed_length = capacity; }
+  current = strlen(ctx->ui_type_ahead);
+  if (current + typed_length > capacity) {
+    current = 0;
+    ctx->ui_type_ahead[0] = '\0';
+  }
+  memcpy(ctx->ui_type_ahead + current, typed, typed_length);
+  ctx->ui_type_ahead[current + typed_length] = '\0';
+  ctx->ui_type_ahead_frame = ctx->frame;
+  return ctx->ui_type_ahead;
+}
+
+int tui_label_starts_with(const char *label, const char *prefix) {
+  while (*prefix) {
+    if (!*label) { return 0; }
+    if (type_ahead_lower((unsigned char) *label) !=
+        type_ahead_lower((unsigned char) *prefix)) {
+      return 0;
+    }
+    label++;
+    prefix++;
+  }
+  return 1;
+}
+
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color)
 {

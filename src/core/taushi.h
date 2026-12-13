@@ -151,9 +151,9 @@ enum {
 #define TA_COMPOSITION_TEXT_CAPACITY 256
 #define TA_EDIT_EVENT_CAPACITY 128
 #define TA_FOCUS_ORDER_CAPACITY 128
-#define TA_SELECT_TYPE_AHEAD_CAPACITY 32
+#define TA_TYPE_AHEAD_CAPACITY 32
 /* Consecutive keystrokes reset after this many idle frames. */
-#define TA_SELECT_TYPE_AHEAD_FRAMES 30
+#define TA_TYPE_AHEAD_FRAMES 30
 #define TA_TEXTBOX_HISTORY_CAPACITY 32
 #define TA_TEXTBOX_HISTORY_TEXT_CAPACITY 1024
 #define TA_TEXTBOX_HISTORY_COALESCE_LIMIT 64
@@ -551,11 +551,12 @@ struct ta_Context {
   int tab_motion_count;
   ta_SliderMotionState slider_motions[TA_SLIDER_MOTION_CAPACITY];
   int slider_motion_count;
-  /* Themed select popup: keyboard-active option, distinct from the committed
-  ** caller value, plus fixed type-ahead text. */
+  /* Themed popup lists (select and menu): keyboard-active row, distinct from
+  ** the committed caller value, plus a shared fixed type-ahead prefix. Only
+  ** one popup is open at a time, so one prefix buffer serves both. */
   int ui_select_active;
-  int ui_select_type_ahead_frame;
-  char ui_select_type_ahead[TA_SELECT_TYPE_AHEAD_CAPACITY];
+  int ui_type_ahead_frame;
+  char ui_type_ahead[TA_TYPE_AHEAD_CAPACITY];
   /* Active row of the open themed menu. Only one menu popup can be open. */
   int ui_menu_active;
   /* Numeric-field edit session. `ui_number_commit_id` names the field whose
