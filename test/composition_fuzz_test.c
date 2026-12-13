@@ -106,7 +106,12 @@ static void build_frame(void) {
     int shape_count = random_range(1, 4);
     int shape;
     int use_shapes = random_range(0, 2) == 0;
+    int expand_clip = random_range(0, 3) == 0;
     ta_GpuCommand *begin;
+    if (expand_clip) {
+      ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
+      clip->x = 0; clip->y = 0; clip->w = 1; clip->h = 1;
+    }
     if (use_shapes) {
       begin = add_command(TA_GPU_SHAPES_BEGIN);
       begin->color = random_color(random_range(80, 255));
@@ -119,6 +124,10 @@ static void build_frame(void) {
     } else {
       begin = add_command(TA_GPU_ALPHA_BEGIN);
       begin->p0 = (float) random_range(0, 100) / 100.0f;
+    }
+    if (expand_clip) {
+      ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
+      clip->x = 0; clip->y = 0; clip->w = WIDTH; clip->h = HEIGHT;
     }
     for (shape = 0; shape < shape_count; shape++) {
       bounds = union_rect(bounds, add_random_shape());

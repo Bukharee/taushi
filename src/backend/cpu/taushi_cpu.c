@@ -462,7 +462,10 @@ static void draw_shape_group(CpuPaint *paint, const ta_Frame *frame,
   int begin_index, int end_index)
 {
   const ta_GpuCommand *begin = &frame->commands[begin_index];
-  ta_Rect rect = intersect(command_rect(begin), paint->clip_rect);
+  /* Group bounds already describe what the combined silhouette can affect.
+  ** Clip commands inside the group are allowed to expand the clip, so using
+  ** the clip captured at the begin command would drop the whole group. */
+  ta_Rect rect = intersect(command_rect(begin), paint->tile_rect);
   ta_Color fill = begin->color;
   ta_Color outline = unpack_color(begin->data0);
   float outline_width = begin->p0;
