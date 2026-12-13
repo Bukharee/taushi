@@ -308,7 +308,7 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_DISCLOSURE, rect, title, NULL);
+      TA_ACCESSIBILITY_ROLE_HEADING, rect, title, NULL);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_expanded = open ? *open : 0;

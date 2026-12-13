@@ -917,7 +917,7 @@ static void test_component_widgets(ta_Context *ctx, const ta_Ui *ui) {
   assert(node && node->role == TA_ACCESSIBILITY_ROLE_TAB);
   assert(!node->is_selected);
   node = find_label(ctx, "Transform");
-  assert(node && node->role == TA_ACCESSIBILITY_ROLE_DISCLOSURE);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_HEADING);
   assert(node->is_expanded);
   node = ta_accessibility_find_node(ctx, 701);
   assert(node && node->role == TA_ACCESSIBILITY_ROLE_POPUP_BUTTON);
