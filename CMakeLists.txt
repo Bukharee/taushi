@@ -308,6 +308,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(cpu_texture_filter_test PRIVATE taushi_cpu)
   add_test(NAME cpu_texture_filter_test COMMAND cpu_texture_filter_test)
 
+  taushi_test(cpu_paint_test test/cpu_paint_test.c)
+  target_link_libraries(cpu_paint_test PRIVATE taushi_cpu)
+  add_test(NAME cpu_paint_test COMMAND cpu_paint_test)
+
   taushi_test(clip_test test/clip_test.c)
   target_link_libraries(clip_test PRIVATE taushi_cpu taushi_components)
   add_test(NAME clip_test COMMAND clip_test)

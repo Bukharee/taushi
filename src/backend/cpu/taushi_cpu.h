@@ -12,6 +12,9 @@
 #include "taushi_cache.h"
 
 #define TA_CPU_MAX_TEXTURES 32
+/* Nested alpha barriers are rare; four levels cover popups fading tooltips and
+** a dialog. Deeper scopes keep painting but are flattened into the parent. */
+#define TA_CPU_ALPHA_DEPTH 4
 
 typedef struct {
   int width, height;
@@ -40,6 +43,10 @@ typedef struct {
   ta_CpuTexture textures[TA_CPU_MAX_TEXTURES];
   uint32_t texture_generations[TA_CPU_MAX_TEXTURES];
   int texture_count;
+  /* One saved tile per open alpha barrier. Allocated at creation, never in the
+  ** frame path. */
+  unsigned *alpha_scratch;
+  size_t alpha_scratch_size;
 } ta_CpuBackend;
 
 int ta_cpu_backend_init(ta_CpuBackend *cpu_backend, unsigned *pixels,
