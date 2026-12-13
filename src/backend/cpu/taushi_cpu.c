@@ -1227,6 +1227,10 @@ int ta_cpu_backend_init_ex(ta_CpuBackend *cpu_backend, unsigned *pixels,
   }
   {
     size_t stride = (size_t) cpu_backend->tile_size;
+    if (stride > (size_t) -1 / stride ||
+        stride * stride > (size_t) -1 / TA_CPU_ALPHA_DEPTH) {
+      return 0;
+    }
     cpu_backend->alpha_scratch_size = stride * stride *
       TA_CPU_ALPHA_DEPTH;
     cpu_backend->alpha_scratch = ta_memory_calloc(
