@@ -103,8 +103,10 @@ the component kit for its inspector gallery and control surfaces.
   caller-owned arrays and `ta_flex_measure` reports the size the content
   needs. Inside a window or panel, `ta_layout_flex` starts a flex row and the
   usual `ta_layout_next` calls return its rectangles, so layout needs no
-  manual rect math; the solved rows use the same fixed `TA_MAX_WIDTHS` storage
-  as `ta_layout_row` and never allocate.
+  manual rect math; solved rows use the same fixed `TA_MAX_WIDTHS` storage as
+  `ta_layout_row` and never allocate, and a row longer than that is refused
+  (returning zero) rather than silently laid out differently. The color-input
+  palette already builds its 4x2 swatch grid this way.
 - Themed component kit (`taushi_components`): data-driven `ta_UiTheme`, neutral
   and areator dark themes, buttons and icon buttons, text and number inputs,
   sliders, checkboxes, radio buttons and radio groups, tabs, section headers,
