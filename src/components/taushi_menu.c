@@ -39,6 +39,22 @@ static ta_Rect menu_popup_rect(ta_Context *ctx, const ta_Ui *ui,
     width, count * item_height + theme->pad_y * 2), anchor);
 }
 
+static void menu_type_ahead(ta_Context *ctx, const ta_UiMenuItem *items,
+  int count)
+{
+  const char *prefix = tui_type_ahead_prefix(ctx);
+  int i;
+  if (!prefix[0]) { return; }
+  for (i = 0; i < count; i++) {
+    if (tui_label_starts_with(items[i].label, prefix)) {
+      ctx->ui_menu_active = i;
+      return;
+    }
+  }
+  /* No row matches: keep the active row and start the prefix over. */
+  tui_type_ahead_reset(ctx);
+}
+
 static void menu_close_popup(ta_Context *ctx, ta_Id id)
 {
   ta_Container *popup;
@@ -52,6 +68,7 @@ static void menu_close_popup(ta_Context *ctx, ta_Id id)
     ctx->popup_modal = 1;
     ta_set_focus(ctx, id);
   }
+  tui_type_ahead_reset(ctx);
 }
 
 static void menu_draw_opener(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -174,6 +191,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (ctx->key_pressed & TA_KEY_END) {
         ctx->ui_menu_active = count - 1;
       }
+      menu_type_ahead(ctx, items, count);
       if (ctx->key_pressed & TA_KEY_RETURN) {
         if (chosen) { *chosen = items[ctx->ui_menu_active].value; }
         result = 1;
@@ -189,6 +207,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
        (ctx->key_pressed & TA_KEY_SPACE));
     if (pointer_open || keyboard_open) {
       ctx->ui_menu_active = 0;
+      tui_type_ahead_reset(ctx);
       ctx->ui_popup_owner = id;
       ctx->ui_popup_frame = ctx->frame;
       ctx->popup_modal = 1;

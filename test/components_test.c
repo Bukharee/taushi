@@ -1858,6 +1858,59 @@ static void test_menu_popup_clamp(ta_Context *ctx, const ta_Ui *ui) {
 }
 
 
+static void test_menu_type_ahead(ta_Context *ctx, const ta_Ui *ui) {
+  const ta_UiMenuItem items[3] = {
+    { "Rename", 10 },
+    { "Duplicate", 20 },
+    { "Delete", 30 }
+  };
+  ta_Rect rect = ta_rect(0, 300, 160, 28);
+  int chosen = -1;
+  int res;
+
+  /* Open with the pointer. */
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 20, 314);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mousedown(ctx, 20, 314, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_mouseup(ctx, 20, 314, TA_MOUSE_LEFT);
+  assert(ctx->ui_popup_owner == 501);
+  assert(ctx->ui_menu_active == 0);
+
+  /* "d" jumps to the first row starting with d (Duplicate) without
+  ** committing. */
+  ta_input_text(ctx, "d");
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(ctx->ui_menu_active == 1);
+  assert(chosen == -1);
+  assert(ctx->ui_popup_owner == 501);
+
+  /* Extending the prefix to "del" refines the match to Delete. */
+  ta_input_text(ctx, "el");
+  begin(ctx);
+  ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  assert(ctx->ui_menu_active == 2);
+  assert(chosen == -1);
+
+  /* Enter commits the active row. */
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  res = ta_ui_menu(ctx, ui, rect, "Actions", items, 3, &chosen, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res == 1);
+  assert(chosen == 30);
+  assert(ctx->ui_popup_owner == 0);
+}
+
 static void test_tooltip(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect target = ta_rect(100, 100, 80, 24);
   ta_Id id = 601;
@@ -2029,6 +2082,7 @@ int main(void) {
   test_number_steps_and_locale(ctx, &ui);
   test_menu(ctx, &ui);
   test_menu_popup_clamp(ctx, &ui);
+  test_menu_type_ahead(ctx, &ui);
   test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
 
