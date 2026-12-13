@@ -786,7 +786,8 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command);
 */
 void ta_input_composition(ta_Context *context, const char *text, int cursor);
 
-/* Last focused textbox caret rect in layout coordinates; zero if none. */
+/* Last focused textbox or text-editor caret rect in layout coordinates; zero
+** if none. Native IME hosts use it for the candidate window. */
 int ta_textbox_caret_rect(const ta_Context *context, ta_Rect *output);
 
 /* Copy the misspelling ranges cached for the last focused single-line text
