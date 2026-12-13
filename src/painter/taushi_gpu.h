@@ -125,6 +125,9 @@ typedef struct {
   ** bounds with the union of its children. */
   uint32_t composition_commands[TA_GPU_COMPOSITION_DEPTH];
   int composition_depth;
+  /* Set when a group union cannot be represented in int coordinates. The
+  ** frame validation rejects the sentinel bounds left on the group. */
+  int composition_overflow;
 } ta_GpuList;
 
 void ta_gpu_list_init(ta_GpuList *list,
