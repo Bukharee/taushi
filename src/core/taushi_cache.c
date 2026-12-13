@@ -224,26 +224,39 @@ static void texture_lookup_build(CacheTextureLookup *lookup,
 }
 
 static int texture_lookup_revision(const CacheTextureLookup *lookup,
-  ta_TextureId texture_id, uint64_t *revision)
+  const ta_Frame *frame, ta_TextureId texture_id, uint64_t *revision)
 {
   unsigned slot = texture_lookup_slot(texture_id);
   unsigned probe;
   for (probe = 0; probe < CACHE_TEXTURE_LOOKUP_CAPACITY; probe++) {
     unsigned candidate = (slot + probe) % CACHE_TEXTURE_LOOKUP_CAPACITY;
-    if (!lookup->used[candidate]) { return 0; }
+    if (!lookup->used[candidate]) { break; }
     if (lookup->ids[candidate] == texture_id) {
       *revision = lookup->revisions[candidate];
       return 1;
+    }
+  }
+  /* More textures than the fixed lookup holds: keep the linear fallback so
+  ** the hash can never silently omit a dependency. */
+  if (frame->textures) {
+    uint32_t texture_index;
+    for (texture_index = 0; texture_index < frame->texture_count;
+        texture_index++) {
+      if (frame->textures[texture_index].id == texture_id) {
+        *revision = frame->textures[texture_index].revision;
+        return 1;
+      }
     }
   }
   return 0;
 }
 
 static void hash_texture_revision(unsigned *hash_value,
-  const CacheTextureLookup *lookup, ta_TextureId texture_id)
+  const CacheTextureLookup *lookup, const ta_Frame *frame,
+  ta_TextureId texture_id)
 {
   uint64_t revision;
-  if (texture_lookup_revision(lookup, texture_id, &revision)) {
+  if (texture_lookup_revision(lookup, frame, texture_id, &revision)) {
     cache_hash(hash_value, &revision, sizeof(revision));
   }
 }
@@ -290,7 +303,8 @@ static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
     }
   }
   if (command->type == TA_GPU_TEXTURE || command->type == TA_GPU_GLYPHS) {
-    hash_texture_revision(&hash_value, texture_lookup, command->texture);
+    hash_texture_revision(&hash_value, texture_lookup, frame,
+      command->texture);
   }
   return hash_value;
 }

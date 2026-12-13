@@ -14,6 +14,7 @@
 #include <string.h>
 #include "taushi_metal.h"
 #include "taushi.h"
+#include "taushi_cache.h"
 
 #define TA_METAL_FRAME_SLOTS 3
 /* R8 textures are expanded to RGBA on upload. The editor's 2048x2048 glyph
