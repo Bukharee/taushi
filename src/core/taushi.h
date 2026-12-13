@@ -219,7 +219,19 @@ typedef enum {
   TA_EDIT_INCREMENT,
   TA_EDIT_DECREMENT,
   TA_EDIT_PAGE_INCREMENT,
-  TA_EDIT_PAGE_DECREMENT
+  TA_EDIT_PAGE_DECREMENT,
+  /* Enter in a text editor inserts a line break. A single-line text box
+  ** treats this command as a submit so existing field behaviour is unchanged.
+  ** TA_EDIT_SUBMIT stays the explicit commit command for both controls. */
+  TA_EDIT_INSERT_NEWLINE,
+  /* Vertical and document motion. Number fields interpret the vertical
+  ** commands as increment/decrement so the key map stays shared. */
+  TA_EDIT_MOVE_UP,
+  TA_EDIT_MOVE_DOWN,
+  TA_EDIT_MOVE_DOCUMENT_START,
+  TA_EDIT_MOVE_DOCUMENT_END,
+  TA_EDIT_MOVE_PAGE_UP,
+  TA_EDIT_MOVE_PAGE_DOWN
 } ta_EditCommand;
 
 enum {

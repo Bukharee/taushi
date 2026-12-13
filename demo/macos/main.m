@@ -688,9 +688,13 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   } else if (selector == @selector(moveToEndOfLineAndModifySelection:)) {
     command = TA_EDIT_MOVE_LINE_END;
   } else if (selector == @selector(moveToBeginningOfDocument:)) {
-    command = TA_EDIT_MOVE_LINE_START;
+    command = TA_EDIT_MOVE_DOCUMENT_START;
   } else if (selector == @selector(moveToEndOfDocument:)) {
-    command = TA_EDIT_MOVE_LINE_END;
+    command = TA_EDIT_MOVE_DOCUMENT_END;
+  } else if (selector == @selector(moveToBeginningOfDocumentAndModifySelection:)) {
+    command = TA_EDIT_MOVE_DOCUMENT_START;
+  } else if (selector == @selector(moveToEndOfDocumentAndModifySelection:)) {
+    command = TA_EDIT_MOVE_DOCUMENT_END;
   } else if (selector == @selector(deleteBackward:)) {
     command = TA_EDIT_BACKSPACE;
   } else if (selector == @selector(deleteForward:)) {
@@ -704,19 +708,19 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   } else if (selector == @selector(deleteToEndOfLine:)) {
     command = TA_EDIT_DELETE_TO_LINE_END;
   } else if (selector == @selector(insertNewline:)) {
-    command = TA_EDIT_SUBMIT;
+    command = TA_EDIT_INSERT_NEWLINE;
   } else if (selector == @selector(insertTab:)) {
     command = TA_EDIT_TAB;
   } else if (selector == @selector(insertBacktab:)) {
     command = TA_EDIT_TAB;
   } else if (selector == @selector(moveUp:)) {
-    command = TA_EDIT_INCREMENT;
+    command = TA_EDIT_MOVE_UP;
   } else if (selector == @selector(moveDown:)) {
-    command = TA_EDIT_DECREMENT;
+    command = TA_EDIT_MOVE_DOWN;
   } else if (selector == @selector(pageUp:)) {
-    command = TA_EDIT_PAGE_INCREMENT;
+    command = TA_EDIT_MOVE_PAGE_UP;
   } else if (selector == @selector(pageDown:)) {
-    command = TA_EDIT_PAGE_DECREMENT;
+    command = TA_EDIT_MOVE_PAGE_DOWN;
   } else if (selector == @selector(selectAll:)) {
     command = TA_EDIT_SELECT_ALL;
   } else if (selector == @selector(copy:)) {

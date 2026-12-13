@@ -718,13 +718,21 @@ void ta_input_keydown(ta_Context *context, int key) {
     }
   }
   if (key & TA_KEY_HOME) {
-    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, edit_flags);
+    if (context->key_down & (TA_KEY_SUPER | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_DOCUMENT_START, edit_flags);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_START, edit_flags);
+    }
   }
   if (key & TA_KEY_END) {
-    ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, edit_flags);
+    if (context->key_down & (TA_KEY_SUPER | TA_KEY_CTRL)) {
+      ta_input_push_edit(context, TA_EDIT_MOVE_DOCUMENT_END, edit_flags);
+    } else {
+      ta_input_push_edit(context, TA_EDIT_MOVE_LINE_END, edit_flags);
+    }
   }
   if (key & TA_KEY_RETURN) {
-    ta_input_push_edit(context, TA_EDIT_SUBMIT, edit_flags);
+    ta_input_push_edit(context, TA_EDIT_INSERT_NEWLINE, edit_flags);
   }
   if (key & TA_KEY_ESCAPE) {
     ta_input_push_edit(context, TA_EDIT_CANCEL, edit_flags);
@@ -734,16 +742,16 @@ void ta_input_keydown(ta_Context *context, int key) {
     ta_input_push_edit(context, TA_EDIT_TAB, edit_flags);
   }
   if (key & TA_KEY_UP) {
-    ta_input_push_edit(context, TA_EDIT_INCREMENT, edit_flags);
+    ta_input_push_edit(context, TA_EDIT_MOVE_UP, edit_flags);
   }
   if (key & TA_KEY_DOWN) {
-    ta_input_push_edit(context, TA_EDIT_DECREMENT, edit_flags);
+    ta_input_push_edit(context, TA_EDIT_MOVE_DOWN, edit_flags);
   }
   if (key & TA_KEY_PAGE_UP) {
-    ta_input_push_edit(context, TA_EDIT_PAGE_INCREMENT, edit_flags);
+    ta_input_push_edit(context, TA_EDIT_MOVE_PAGE_UP, edit_flags);
   }
   if (key & TA_KEY_PAGE_DOWN) {
-    ta_input_push_edit(context, TA_EDIT_PAGE_DECREMENT, edit_flags);
+    ta_input_push_edit(context, TA_EDIT_MOVE_PAGE_DOWN, edit_flags);
   }
 }
 
@@ -2651,7 +2659,10 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
               result |= TA_RES_CHANGE;
             }
             break;
+          case TA_EDIT_INSERT_NEWLINE:
           case TA_EDIT_SUBMIT:
+            /* Enter commits a single-line field; a line break never enters
+            ** its buffer. The multi-line editor handles the newline instead. */
             ta_set_focus(context, 0);
             result |= TA_RES_SUBMIT;
             memset(&context->textbox, 0, sizeof(context->textbox));

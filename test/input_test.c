@@ -83,6 +83,42 @@ int main(void) {
   ctx->key_down = 0;
   ctx->edit_event_count = 0;
 
+  /* Enter is a line-break request at the input boundary. Single-line fields
+  ** consume it as a submit; the multi-line editor inserts a newline. */
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  assert(ctx->edit_event_count == 1);
+  assert(ctx->edit_events[0].command == TA_EDIT_INSERT_NEWLINE);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  ctx->edit_event_count = 0;
+
+  /* Vertical keys are semantic motion, shared by editors and number fields. */
+  ta_input_keydown(ctx, TA_KEY_UP);
+  assert(ctx->edit_events[0].command == TA_EDIT_MOVE_UP);
+  ta_input_keyup(ctx, TA_KEY_UP);
+  ta_input_keydown(ctx, TA_KEY_DOWN);
+  assert(ctx->edit_events[1].command == TA_EDIT_MOVE_DOWN);
+  ta_input_keyup(ctx, TA_KEY_DOWN);
+  ta_input_keydown(ctx, TA_KEY_PAGE_UP);
+  assert(ctx->edit_events[2].command == TA_EDIT_MOVE_PAGE_UP);
+  ta_input_keyup(ctx, TA_KEY_PAGE_UP);
+  ta_input_keydown(ctx, TA_KEY_PAGE_DOWN);
+  assert(ctx->edit_events[3].command == TA_EDIT_MOVE_PAGE_DOWN);
+  ta_input_keyup(ctx, TA_KEY_PAGE_DOWN);
+  ctx->edit_event_count = 0;
+
+  /* Cmd/Ctrl+Home/End reach the document edges; plain Home/End stay on the
+  ** current line. */
+  ctx->key_down |= TA_KEY_SUPER;
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  assert(ctx->edit_events[0].command == TA_EDIT_MOVE_DOCUMENT_START);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  ta_input_keydown(ctx, TA_KEY_END);
+  assert(ctx->edit_events[1].command == TA_EDIT_MOVE_DOCUMENT_END);
+  ta_input_keyup(ctx, TA_KEY_END);
+  ctx->key_down &= ~TA_KEY_SUPER;
+  ctx->edit_event_count = 0;
+  ctx->key_down = 0;
+
   /* Undo/redo are semantic commands too. Shift turns an undo request into a
   ** redo, so a host with only Cmd/Ctrl+Z still gets both directions. */
   ta_input_edit(ctx, TA_EDIT_UNDO);

@@ -130,7 +130,9 @@ static float number_step_for_event(const ta_EditEvent *event, float base_step)
 {
   float multiplier = 1.0f;
   if (event->command == TA_EDIT_PAGE_INCREMENT ||
-      event->command == TA_EDIT_PAGE_DECREMENT) {
+      event->command == TA_EDIT_PAGE_DECREMENT ||
+      event->command == TA_EDIT_MOVE_PAGE_UP ||
+      event->command == TA_EDIT_MOVE_PAGE_DOWN) {
     multiplier *= 10.0f;
   }
   if (event->flags & TA_EDIT_FLAG_SHIFT) { multiplier *= 10.0f; }
@@ -237,13 +239,21 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     float delta = step != 0.0f ? step : 1.0f;
     for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
       ta_EditEvent *event = &ctx->edit_events[event_index];
+      /* Up/Down reach a field as semantic motion commands because the shared
+      ** key map also feeds the multi-line editor. A number field is a spin box,
+      ** so it reads the same motion as an increment or decrement. Native hosts
+      ** may still send the older increment/page commands directly. */
       if (event->command == TA_EDIT_INCREMENT ||
-          event->command == TA_EDIT_PAGE_INCREMENT) {
+          event->command == TA_EDIT_PAGE_INCREMENT ||
+          event->command == TA_EDIT_MOVE_UP ||
+          event->command == TA_EDIT_MOVE_PAGE_UP) {
         *value += number_step_for_event(event, delta);
         event->command = 0;
         increment_changed = 1;
       } else if (event->command == TA_EDIT_DECREMENT ||
-          event->command == TA_EDIT_PAGE_DECREMENT) {
+          event->command == TA_EDIT_PAGE_DECREMENT ||
+          event->command == TA_EDIT_MOVE_DOWN ||
+          event->command == TA_EDIT_MOVE_PAGE_DOWN) {
         *value -= number_step_for_event(event, delta);
         event->command = 0;
         increment_changed = 1;
