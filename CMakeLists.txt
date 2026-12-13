@@ -324,6 +324,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(cache_fuzz_test PRIVATE taushi_cpu)
   add_test(NAME cache_fuzz_test COMMAND cache_fuzz_test 1 300)
 
+  taushi_test(composition_fuzz_test test/composition_fuzz_test.c)
+  target_link_libraries(composition_fuzz_test PRIVATE taushi_cpu)
+  add_test(NAME composition_fuzz_test COMMAND composition_fuzz_test)
+
   taushi_test(gpu_test test/gpu_test.c)
   target_link_libraries(gpu_test PRIVATE taushi_painter)
   add_test(NAME gpu_test COMMAND gpu_test)
