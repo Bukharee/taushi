@@ -601,6 +601,11 @@ void ta_set_time(ta_Context *context, double seconds);
 /* Open a popup container at an explicit rect, and draw it at that rect while
 ** it stays open. Popups are roots, so z-order is handled by the core. */
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);
+/* Same as ta_begin_popup_at() with extra TA_OPT_* flags for the container, for
+** popups that draw their own frames per section (such as a menu with
+** submenus) or otherwise need to override the default popup options. */
+int ta_begin_popup_at_ex(ta_Context *context, const char *name, ta_Rect rect,
+  int extra_options);
 
 /*
 ** Popup placement. Hosts call ta_set_screen_bounds() once per frame (or on

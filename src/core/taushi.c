@@ -3185,12 +3185,19 @@ void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
 
 
 int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect) {
+  return ta_begin_popup_at_ex(context, name, rect, 0);
+}
+
+
+int ta_begin_popup_at_ex(ta_Context *context, const char *name, ta_Rect rect,
+  int extra_options)
+{
   ta_Id id = ta_get_id(context, name, strlen(name));
   ta_Container *container = find_container(context, id);
   if (container && container->open) { container->rect = rect; }
   return ta_begin_window_ex(context, name, rect,
     TA_OPT_POPUP | TA_OPT_NOTITLE | TA_OPT_NORESIZE | TA_OPT_NOSCROLL |
-    TA_OPT_CLOSED);
+    TA_OPT_CLOSED | extra_options);
 }
 
 
