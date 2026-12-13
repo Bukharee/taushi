@@ -115,6 +115,23 @@ typedef struct ta_UiMenuItem {
 void ta_ui_init(ta_Ui *ui, const ta_UiTheme *theme, ta_UiFonts fonts,
   ta_UiIconFn draw_icon, void *icon_user);
 
+/*============================================================================
+** app layout
+**
+** Plain rect arithmetic for placing panels and forms: a fixed region plus the
+** space left over, a dock with header/sidebar/main/footer, a vertical row
+** cursor and a label/control form row. Nothing allocates, and none of it needs
+** a context, so it can run before a frame or inside one.
+**============================================================================*/
+
+/* Split `bounds` into a fixed-size first region and a second region that takes
+** the rest, with `gap` between them. A first size larger than the bounds is
+** clamped. Either output may be NULL. */
+void ta_ui_split_row(ta_Rect bounds, int gap, int first_size,
+  ta_Rect *first, ta_Rect *second);
+void ta_ui_split_column(ta_Rect bounds, int gap, int first_size,
+  ta_Rect *first, ta_Rect *second);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

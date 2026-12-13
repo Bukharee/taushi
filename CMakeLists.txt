@@ -120,6 +120,7 @@ endif()
 add_library(taushi_components STATIC
   src/components/taushi_theme.c
   src/components/taushi_ui.c
+  src/components/taushi_layout.c
   src/components/taushi_button.c
   src/components/taushi_input.c
   src/components/taushi_nav.c

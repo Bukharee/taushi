@@ -789,6 +789,39 @@ static ta_Rect color_popup_container_rect(ta_Context *ctx, ta_Id id) {
   return result;
 }
 
+static void test_split_helpers(void) {
+  ta_Rect first, second;
+  ta_Rect bounds = ta_rect(10, 20, 300, 200);
+
+  ta_ui_split_row(bounds, 8, 100, &first, &second);
+  assert(first.x == 10 && first.y == 20 && first.w == 100 && first.h == 200);
+  assert(second.x == 118 && second.y == 20 && second.w == 192 &&
+    second.h == 200);
+  assert(second.x + second.w == bounds.x + bounds.w);
+
+  ta_ui_split_column(bounds, 4, 30, &first, &second);
+  assert(first.x == 10 && first.y == 20 && first.w == 300 && first.h == 30);
+  assert(second.x == 10 && second.y == 54 && second.w == 300 &&
+    second.h == 166);
+
+  /* A fixed region larger than the parent is clamped; the remainder is zero,
+  ** never negative. */
+  ta_ui_split_row(bounds, 8, 1000, &first, &second);
+  assert(first.w == 300);
+  assert(second.x == 318 && second.w == 0);
+
+  /* Negative gaps and sizes count as zero. */
+  ta_ui_split_row(bounds, -20, -50, &first, &second);
+  assert(first.w == 0);
+  assert(second.x == 10 && second.w == 300);
+
+  /* Either part may be ignored. */
+  ta_ui_split_row(bounds, 8, 40, NULL, &second);
+  assert(second.x == 58 && second.w == 252);
+  ta_ui_split_row(bounds, 8, 40, &first, NULL);
+  assert(first.w == 40);
+}
+
 static void test_color_input(ta_Context *ctx, const ta_Ui *ui) {
   ta_Rect rect = ta_rect(0, 200, 200, 28);
   char hex[10] = "#FFFFFF";
@@ -2687,6 +2720,7 @@ int main(void) {
   test_slider_keyboard(ctx, &ui);
   test_number_and_radio(ctx, &ui);
   test_number_scrub(ctx, &ui);
+  test_split_helpers();
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
