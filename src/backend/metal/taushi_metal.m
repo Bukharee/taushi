@@ -52,6 +52,10 @@ static ta_Color color_make(int r, int g, int b, int a) {
   return c;
 }
 
+static double metal_now_ms(void) {
+  return CFAbsoluteTimeGetCurrent() * 1000.0;
+}
+
 static const char *metal_shader =
   "#include <metal_stdlib>\n"
   "using namespace metal;\n"
@@ -222,8 +226,9 @@ static const char *cache_shader =
 - (ta_TextureId)createTexture:(const ta_TextureDesc*)desc;
 - (id<MTLTexture>)textureFor:(ta_TextureId)texture_id;
 - (void)invalidateCache;
-- (void)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats;
+- (int)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats;
 - (int)present;
+- (int)readPixels:(void*)pixels stride:(int)stride;
 @end
 
 
@@ -233,6 +238,9 @@ static const char *cache_shader =
   id<MTLBuffer> _dirtyBuf;
   BOOL _cacheValid;
   NSUInteger _cacheTiles;
+  uint64_t _lastFrameDigest;
+  BOOL _hasFrameDigest;
+  unsigned _invalidateGeneration;
   __unsafe_unretained NSView *_view;
   float _scale;
   int _pixelWidth;
@@ -460,11 +468,14 @@ static const char *cache_shader =
     _scratchTiles = tiles;
   }
   _cacheValid = NO;
+  _hasFrameDigest = NO;
 }
 
 
 - (void)invalidateCache {
   _cacheValid = NO;
+  _hasFrameDigest = NO;
+  _invalidateGeneration++;
 }
 
 
@@ -598,6 +609,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     case TA_GPU_DIAMOND:
     case TA_GPU_TEXTURE:
     case TA_GPU_GLYPHS:
+    case TA_GPU_LINES:
+    case TA_GPU_TRIANGLES:
     case TA_GPU_CLIP_SET:
     case TA_GPU_CLIP_PUSH:
     case TA_GPU_CLIP_POP:
@@ -607,7 +620,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
   }
 }
 
-- (void)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats {
+- (int)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats {
   TaCacheParams params;
   id<MTLBuffer> cmd_buf;
   id<MTLBuffer> glyph_buf;
@@ -631,25 +644,67 @@ static int metal_command_supported(ta_GpuCommandType type) {
   ta_Rect stack[32];
   int depth = 0;
   id<MTLBuffer> vertex_buffer;
+  ta_PaintValidation validation;
+  double submit_start = metal_now_ms();
+  double phase_start;
 
   memset(stats, 0, sizeof(*stats));
+  stats->status = TA_PAINT_STATUS_SKIPPED;
   ta_memory_frame_begin();
   stats->tiles_total = (uint32_t) (_cols * _rows);
-  if (!_cachePipeline || !_hashA || !_dirtyBuf) { return; }
-  if (_cacheTiles != (NSUInteger) (_cols * _rows)) { return; }
-  if (!_seen || !_runs || !_drawVerts || !_draws) { return; }
+  if (!frame) {
+    stats->status = TA_PAINT_STATUS_ERROR_INVALID;
+    return TA_PAINT_STATUS_ERROR_INVALID;
+  }
+  stats->commands_total = frame->command_count;
+  if (!_cachePipeline || !_hashA || !_dirtyBuf) {
+    stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+    return TA_PAINT_STATUS_ERROR_DEVICE;
+  }
+  if (_cacheTiles != (NSUInteger) (_cols * _rows)) {
+    stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+    return TA_PAINT_STATUS_ERROR_DEVICE;
+  }
+  if (!_seen || !_runs || !_drawVerts || !_draws) {
+    stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+    return TA_PAINT_STATUS_ERROR_DEVICE;
+  }
   if (frame->command_count > _maxCommands ||
       frame->glyph_count > _maxGlyphs ||
       frame->vertex_count > _maxVertices ||
       frame->texture_count > _maxTextures) {
     _cacheValid = NO;
-    return;
+    stats->status = TA_PAINT_STATUS_ERROR_CAPACITY;
+    return TA_PAINT_STATUS_ERROR_CAPACITY;
+  }
+  if (ta_frame_validate(frame, 0, &validation) !=
+      TA_PAINT_STATUS_PAINTED) {
+    _cacheValid = NO;
+    stats->status = validation.status;
+    return validation.status;
   }
   for (i = 0; i < frame->command_count; i++) {
     if (!metal_command_supported(frame->commands[i].type)) {
       _cacheValid = NO;
-      return;
+      stats->status = TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+      return TA_PAINT_STATUS_ERROR_UNSUPPORTED;
     }
+  }
+
+  if (frame->flags & TA_FRAME_FORCE_PAINT) {
+    _hasFrameDigest = NO;
+  } else if (frame->flags & TA_FRAME_ALLOW_SKIP) {
+    uint64_t digest = ta_frame_digest(frame) ^
+      ((uint64_t) _invalidateGeneration * 0x9e3779b97f4a7c15ull);
+    if (_cacheValid && _hasFrameDigest && digest == _lastFrameDigest) {
+      stats->hash_skipped = 1;
+      stats->tiles_skipped = stats->tiles_total;
+      stats->frame_id = frame->frame_id;
+      stats->status = TA_PAINT_STATUS_SKIPPED;
+      return TA_PAINT_STATUS_SKIPPED;
+    }
+    _lastFrameDigest = digest;
+    _hasFrameDigest = YES;
   }
 
   slot = _frameSlot++ % TA_METAL_FRAME_SLOTS;
@@ -665,6 +720,10 @@ static int metal_command_supported(ta_GpuCommandType type) {
     frame->vertex_count * sizeof(ta_Vertex));
   memcpy(tex_buf.contents, frame->textures,
     frame->texture_count * sizeof(ta_TextureRevision));
+  stats->bytes_uploaded = frame->command_count * (uint32_t) sizeof(ta_GpuCommand) +
+    frame->glyph_count * (uint32_t) sizeof(ta_Glyph) +
+    frame->vertex_count * (uint32_t) sizeof(ta_Vertex) +
+    frame->texture_count * (uint32_t) sizeof(ta_TextureRevision);
 
   params.cmd_count = frame->command_count;
   params.glyph_count = frame->glyph_count;
@@ -678,6 +737,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
   params.valid = (_cacheValid &&
     !(frame->flags & TA_FRAME_FORCE_PAINT)) ? 1u : 0u;
 
+  phase_start = metal_now_ms();
   cb = [_queue commandBuffer];
   ce = [cb computeCommandEncoder];
   [ce setComputePipelineState:_cachePipeline];
@@ -694,9 +754,12 @@ static int metal_command_supported(ta_GpuCommandType type) {
   [ce endEncoding];
   [cb commit];
   [cb waitUntilCompleted];
+  stats->hash_time_ms = metal_now_ms() - phase_start;
+  stats->wait_time_ms += stats->hash_time_ms;
   if (cb.status != MTLCommandBufferStatusCompleted || cb.error) {
     _cacheValid = NO;
-    return;
+    stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+    return TA_PAINT_STATUS_ERROR_DEVICE;
   }
 
   dirty_flags = (uint32_t*) _dirtyBuf.contents;
@@ -711,7 +774,11 @@ static int metal_command_supported(ta_GpuCommandType type) {
     _hashA = _hashB;
     _hashB = swap;
     _cacheValid = YES;
-    return;
+    if (!(frame->flags & TA_FRAME_ALLOW_SKIP)) { _hasFrameDigest = NO; }
+    stats->tiles_skipped = stats->tiles_total;
+    stats->frame_id = frame->frame_id;
+    stats->status = TA_PAINT_STATUS_SKIPPED;
+    return TA_PAINT_STATUS_SKIPPED;
   }
 
   /* exact vertex demand, including one glyph run per glyph command */
@@ -725,13 +792,18 @@ static int metal_command_supported(ta_GpuCommandType type) {
         n = frame->glyph_count - cmd->data0;
       }
       max_tris += (uint64_t) n * 6;
+    } else if (cmd->type == TA_GPU_LINES) {
+      max_tris += ((uint64_t) cmd->data1 / 2u) * 6u;
+    } else if (cmd->type == TA_GPU_TRIANGLES) {
+      max_tris += cmd->data1;
     } else if (cmd->type >= TA_GPU_RECT && cmd->type <= TA_GPU_TEXTURE) {
       max_tris += 6;
     }
   }
   if (max_tris > _maxDrawVerts) {
     _cacheValid = NO;
-    return;
+    stats->status = TA_PAINT_STATUS_ERROR_CAPACITY;
+    return TA_PAINT_STATUS_ERROR_CAPACITY;
   }
   verts = _drawVerts;
   draws = _draws;
@@ -861,6 +933,98 @@ static int metal_command_supported(ta_GpuCommandType type) {
         draw->first = first;
         draw->count = vert_count - first;
       }
+    } else if (cmd->type == TA_GPU_TRIANGLES) {
+      uint32_t first = vert_count;
+      uint32_t v;
+      ta_Rect scissor = intersect_rect(clip, r);
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      for (v = 0; v + 2 < cmd->data1; v += 3) {
+        uint32_t base = cmd->data0 + v;
+        uint32_t corner;
+        if (base + 2 >= frame->vertex_count) { break; }
+        for (corner = 0; corner < 3; corner++) {
+          const ta_Vertex *source = &frame->vertices[base + corner];
+          TaMetalVertex *target = &verts[vert_count++];
+          target->x = source->x;
+          target->y = source->y;
+          target->u = source->u;
+          target->v = source->v;
+          target->r = source->color.r / 255.0f;
+          target->g = source->color.g / 255.0f;
+          target->b = source->color.b / 255.0f;
+          target->a = source->color.a / 255.0f;
+          target->shape_type = 0;
+          target->shape_p0 = 0;
+          target->shape_p1 = 0;
+          target->shape_p2 = 0;
+        }
+      }
+      if (vert_count > first) {
+        draw = &draws[draw_count++];
+        draw->texture = _white;
+        draw->linear = 0;
+        draw->scissor = scissor;
+        draw->first = first;
+        draw->count = vert_count - first;
+      }
+    } else if (cmd->type == TA_GPU_LINES) {
+      uint32_t first = vert_count;
+      uint32_t v;
+      float half_width = cmd->p0 > 0.0f ? cmd->p0 * 0.5f : 0.5f;
+      ta_Rect scissor = intersect_rect(clip, r);
+      if (scissor.w <= 0 || scissor.h <= 0) { continue; }
+      for (v = 0; v + 1 < cmd->data1; v += 2) {
+        uint32_t base = cmd->data0 + v;
+        const ta_Vertex *a;
+        const ta_Vertex *b;
+        float dx, dy, length, normal_x, normal_y;
+        if (base + 1 >= frame->vertex_count) { break; }
+        a = &frame->vertices[base];
+        b = &frame->vertices[base + 1];
+        dx = b->x - a->x;
+        dy = b->y - a->y;
+        length = sqrtf(dx * dx + dy * dy);
+        if (length < 1.0e-6f) { continue; }
+        normal_x = -dy / length * half_width;
+        normal_y = dx / length * half_width;
+        {
+          TaMetalVertex quad[6];
+          TaMetalVertex *target = quad;
+          uint32_t corner;
+          struct { float x, y; const ta_Vertex *source; } points[4] = {
+            { a->x + normal_x, a->y + normal_y, a },
+            { a->x - normal_x, a->y - normal_y, a },
+            { b->x - normal_x, b->y - normal_y, b },
+            { b->x + normal_x, b->y + normal_y, b }
+          };
+          int order[6] = { 0, 1, 2, 0, 2, 3 };
+          for (corner = 0; corner < 6; corner++) {
+            int point = order[corner];
+            target[corner].x = points[point].x;
+            target[corner].y = points[point].y;
+            target[corner].u = 0;
+            target[corner].v = 0;
+            target[corner].r = points[point].source->color.r / 255.0f;
+            target[corner].g = points[point].source->color.g / 255.0f;
+            target[corner].b = points[point].source->color.b / 255.0f;
+            target[corner].a = points[point].source->color.a / 255.0f;
+            target[corner].shape_type = 0;
+            target[corner].shape_p0 = 0;
+            target[corner].shape_p1 = 0;
+            target[corner].shape_p2 = 0;
+          }
+          memcpy(&verts[vert_count], quad, sizeof(quad));
+          vert_count += 6;
+        }
+      }
+      if (vert_count > first) {
+        draw = &draws[draw_count++];
+        draw->texture = _white;
+        draw->linear = 0;
+        draw->scissor = scissor;
+        draw->first = first;
+        draw->count = vert_count - first;
+      }
     }
   }
 
@@ -917,6 +1081,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
       }
     }
 
+    phase_start = metal_now_ms();
     pcb = [_queue commandBuffer];
     enc = [pcb renderCommandEncoderWithDescriptor:_renderPass];
     [enc setViewport:(MTLViewport){ 0, 0, _pixelWidth, _pixelHeight, 0, 1 }];
@@ -957,13 +1122,16 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [enc endEncoding];
     [pcb commit];
     [pcb waitUntilCompleted];
+    stats->paint_time_ms = metal_now_ms() - phase_start;
+    stats->wait_time_ms += stats->paint_time_ms;
     if (pcb.status != MTLCommandBufferStatusCompleted || pcb.error) {
       paint_failed = 1;
     }
     if (paint_failed) {
       _cacheValid = NO;
       stats->painted = 0;
-      return;
+      stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+      return TA_PAINT_STATUS_ERROR_DEVICE;
     }
   }
   {
@@ -975,9 +1143,55 @@ static int metal_command_supported(ta_GpuCommandType type) {
   assert(ta_memory_frame_allocs() == 0);
 #endif
   _cacheValid = YES;
+  if (!(frame->flags & TA_FRAME_ALLOW_SKIP)) { _hasFrameDigest = NO; }
   stats->draw_calls = draw_count;
+  stats->draw_commands = draw_count;
+  stats->state_commands = frame->command_count > draw_count
+    ? frame->command_count - draw_count : 0;
   stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
+  stats->frame_id = frame->frame_id;
   stats->painted = 1;
+  stats->status = TA_PAINT_STATUS_PAINTED;
+  stats->submit_time_ms = metal_now_ms() - submit_start;
+  return TA_PAINT_STATUS_PAINTED;
+}
+
+
+- (int)readPixels:(void*)pixels stride:(int)stride {
+  NSUInteger length;
+  id<MTLBuffer> buffer;
+  id<MTLCommandBuffer> cb;
+  id<MTLBlitCommandEncoder> blit;
+  int row;
+  if (!_target || !pixels || stride < _pixelWidth * 4 ||
+      _pixelWidth <= 0 || _pixelHeight <= 0) {
+    return 0;
+  }
+  length = (NSUInteger) _pixelWidth * (NSUInteger) _pixelHeight * 4u;
+  buffer = [_device newBufferWithLength:length
+    options:MTLResourceStorageModeShared];
+  if (!buffer) { return 0; }
+  cb = [_queue commandBuffer];
+  blit = [cb blitCommandEncoder];
+  [blit copyFromTexture:_target sourceSlice:0 sourceLevel:0
+    sourceOrigin:MTLOriginMake(0, 0, 0)
+    sourceSize:MTLSizeMake(_pixelWidth, _pixelHeight, 1)
+    toBuffer:buffer destinationOffset:0
+    destinationBytesPerRow:(NSUInteger) _pixelWidth * 4u
+    destinationBytesPerImage:length];
+  [blit endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  if (cb.status != MTLCommandBufferStatusCompleted || cb.error) {
+    return 0;
+  }
+  for (row = 0; row < _pixelHeight; row++) {
+    memcpy((unsigned char*) pixels + (size_t) row * (size_t) stride,
+      (const unsigned char*) buffer.contents +
+        (size_t) row * (size_t) _pixelWidth * 4u,
+      (size_t) _pixelWidth * 4u);
+  }
+  return 1;
 }
 
 
@@ -1105,8 +1319,7 @@ static int metal_submit(ta_Backend *backend, const ta_Frame *frame,
   ta_PaintStats *stats)
 {
   TaMetalState *state = state_from_backend(backend);
-  [state submit:frame stats:stats];
-  return stats->painted;
+  return [state submit:frame stats:stats];
 }
 
 static int metal_present(ta_Backend *backend) {
@@ -1172,4 +1385,10 @@ int ta_metal_resize(ta_MetalBackend *mb, int width, int height) {
 
 int ta_metal_present(ta_MetalBackend *mb) {
   return metal_present(&mb->backend);
+}
+
+
+int ta_metal_read_pixels(ta_MetalBackend *mb, void *pixels, int stride) {
+  if (!mb || !mb->impl) { return 0; }
+  return [state_from_backend(&mb->backend) readPixels:pixels stride:stride];
 }

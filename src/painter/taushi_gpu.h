@@ -61,6 +61,7 @@ typedef struct {
   double bin_time_ms;
   double paint_time_ms;
   double wait_time_ms;
+  double submit_time_ms;
 } ta_PaintStats;
 
 /* Why a frame could not be submitted. `command_index` and `command_type`

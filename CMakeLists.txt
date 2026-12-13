@@ -380,6 +380,19 @@ if(TAUSHI_BUILD_TESTS)
       taushi_macos_accessibility
       ${TAUSHI_COCOA_FRAMEWORK})
     add_test(NAME macos_accessibility_test COMMAND macos_accessibility_test)
+
+    if(TARGET taushi_metal)
+      taushi_test(metal_cache_test test/metal_cache_test.m)
+      target_include_directories(metal_cache_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/metal)
+      target_compile_options(metal_cache_test PRIVATE -fobjc-arc -fmodules)
+      target_link_libraries(metal_cache_test PRIVATE
+        taushi_metal
+        ${TAUSHI_COCOA_FRAMEWORK}
+        ${TAUSHI_METAL_FRAMEWORK}
+        ${TAUSHI_QUARTZCORE_FRAMEWORK})
+      add_test(NAME metal_cache_test COMMAND metal_cache_test)
+    endif()
   endif()
 
   if(TARGET taushi_text_coretext)

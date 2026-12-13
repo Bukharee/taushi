@@ -34,6 +34,11 @@ ta_Backend *ta_metal_backend(ta_MetalBackend *metal);
 int ta_metal_resize(ta_MetalBackend *metal, int width, int height);
 int ta_metal_present(ta_MetalBackend *metal);
 
+/* Copy the retained target into caller memory as BGRA8 rows. This is a
+** readback operation for tests, diagnostics and power benchmarks; it must not
+** be called in the steady-state frame path. Returns 0 on failure. */
+int ta_metal_read_pixels(ta_MetalBackend *metal, void *pixels, int stride);
+
 #ifdef __cplusplus
 }
 #endif
