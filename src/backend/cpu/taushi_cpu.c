@@ -539,12 +539,13 @@ static void draw_triangles(CpuPaint *paint, const ta_Frame *frame,
     min_y = ta_min(a->y, ta_min(b->y, c->y));
     max_x = ta_max(a->x, ta_max(b->x, c->x));
     max_y = ta_max(a->y, ta_max(b->y, c->y));
-    min_x = ta_max(min_x, (float) paint->clip_rect.x);
-    min_y = ta_max(min_y, (float) paint->clip_rect.y);
-    max_x = ta_min(max_x, (float) (paint->clip_rect.x +
-      paint->clip_rect.w));
-    max_y = ta_min(max_y, (float) (paint->clip_rect.y +
-      paint->clip_rect.h));
+    {
+      ta_Rect bounds = intersect(command_rect(command), paint->clip_rect);
+      min_x = ta_max(min_x, (float) bounds.x);
+      min_y = ta_max(min_y, (float) bounds.y);
+      max_x = ta_min(max_x, (float) (bounds.x + bounds.w));
+      max_y = ta_min(max_y, (float) (bounds.y + bounds.h));
+    }
     if (min_x > max_x || min_y > max_y) { continue; }
     {
       float denominator = (b->y - c->y) * (a->x - c->x) +
@@ -599,12 +600,13 @@ static void draw_lines(CpuPaint *paint, const ta_Frame *frame,
     min_y = ta_min(a->y, b->y) - half_width;
     max_x = ta_max(a->x, b->x) + half_width;
     max_y = ta_max(a->y, b->y) + half_width;
-    min_x = ta_max(min_x, (float) paint->clip_rect.x);
-    min_y = ta_max(min_y, (float) paint->clip_rect.y);
-    max_x = ta_min(max_x, (float) (paint->clip_rect.x +
-      paint->clip_rect.w));
-    max_y = ta_min(max_y, (float) (paint->clip_rect.y +
-      paint->clip_rect.h));
+    {
+      ta_Rect bounds = intersect(command_rect(command), paint->clip_rect);
+      min_x = ta_max(min_x, (float) bounds.x);
+      min_y = ta_max(min_y, (float) bounds.y);
+      max_x = ta_min(max_x, (float) (bounds.x + bounds.w));
+      max_y = ta_min(max_y, (float) (bounds.y + bounds.h));
+    }
     if (min_x > max_x || min_y > max_y) { continue; }
     for (y = (int) min_y; y < (int) max_y; y++) {
       for (x = (int) min_x; x < (int) max_x; x++) {
