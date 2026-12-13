@@ -112,6 +112,16 @@ int main(void) {
     assert([children[6] isAccessibilitySelected]);
     assert(ta_macos_accessibility_focused_element(bridge) == button_element);
 
+    /* Increment/decrement use the bounded core action queue. */
+    assert([children[2] isAccessibilitySelectorAllowed:
+      @selector(accessibilityPerformIncrement)]);
+    assert([children[2] accessibilityPerformIncrement]);
+    assert(ta_accessibility_consume_increment(ctx, 13) == 1);
+    assert([children[2] accessibilityPerformDecrement]);
+    assert(ta_accessibility_consume_decrement(ctx, 13) == 1);
+    assert(![button_element isAccessibilitySelectorAllowed:
+      @selector(accessibilityPerformIncrement)]);
+
     /* Containers publish ordered children, parent links and native roles. */
     ta_begin(ctx);
     group_node = ta_accessibility_open_group(ctx, 10,
@@ -167,6 +177,10 @@ int main(void) {
     node->text_caret = 1;
     node->text_selection_start = 1;
     node->text_selection_end = 5;
+    node->has_numeric_value = 1;
+    node->numeric_value = 3.0;
+    node->numeric_minimum = 0.0;
+    node->numeric_maximum = 10.0;
     ta_end(ctx);
 
     ta_macos_accessibility_update(bridge);
@@ -200,6 +214,8 @@ int main(void) {
       isEqualToString:@"\xF0\x9F\x98\x80"]);
     assert([children[5] accessibilitySelectedTextRange].location == 1);
     assert([children[5] accessibilitySelectedTextRange].length == 2);
+    assert([children[5] isAccessibilitySelectorAllowed:
+      @selector(accessibilityPerformIncrement)]);
 
     /* An unchanged frame reuses both element and children-array identity. */
     {

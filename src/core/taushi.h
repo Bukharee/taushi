@@ -303,6 +303,9 @@ typedef struct {
   ta_Id id;
   int kind;
   char value[TA_ACCESSIBILITY_VALUE_CAPACITY];
+  /* Increment/decrement requests coalesce; the widget applies this many
+  ** steps at once. Press and set-value leave it zero. */
+  int repeat_count;
 } ta_AccessibilityAction;
 
 
@@ -763,6 +766,14 @@ void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
 /* Returns 1 and copies the requested value when an action was waiting. */
 int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
   char *value, int capacity);
+/*
+** Increment/decrement requests coalesce per node. Consume returns the number
+** of pending steps (0 when none) so a widget can apply them in one frame.
+*/
+void ta_accessibility_request_increment(ta_Context *context, ta_Id id);
+int ta_accessibility_consume_increment(ta_Context *context, ta_Id id);
+void ta_accessibility_request_decrement(ta_Context *context, ta_Id id);
+int ta_accessibility_consume_decrement(ta_Context *context, ta_Id id);
 
 /* Emit a command into the current root's list. Custom controls use this,
 ** then fill in the command fields. Bounds (x/y/w/h) must be set. */

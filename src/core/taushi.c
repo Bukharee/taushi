@@ -2853,12 +2853,18 @@ int ta_slider_ex(ta_Context *context, ta_Real *value, ta_Real low, ta_Real high,
   ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
   if (!(options & TA_OPT_NOINTERACT)) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    int increments = ta_accessibility_consume_increment(context, id);
+    int decrements = ta_accessibility_consume_decrement(context, id);
     if (ta_accessibility_consume_press(context, id)) {
       ta_set_focus(context, id);
     }
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
       current_value = (ta_Real) strtod(requested, NULL);
+    }
+    if (increments != 0 || decrements != 0) {
+      ta_Real adjust_step = step ? step : (high - low) / 100;
+      current_value += (ta_Real) (increments - decrements) * adjust_step;
     }
   }
 
@@ -2934,12 +2940,18 @@ int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
   ta_update_control(context, id, base_rect, options | TA_OPT_FOCUSABLE);
   if (!(options & TA_OPT_NOINTERACT)) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    int increments = ta_accessibility_consume_increment(context, id);
+    int decrements = ta_accessibility_consume_decrement(context, id);
     if (ta_accessibility_consume_press(context, id)) {
       ta_set_focus(context, id);
     }
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
       *value = (ta_Real) strtod(requested, NULL);
+    }
+    if (increments != 0 || decrements != 0) {
+      ta_Real adjust_step = step ? step : 1;
+      *value += (ta_Real) (increments - decrements) * adjust_step;
     }
   }
 
@@ -2966,6 +2978,10 @@ int ta_number_ex(ta_Context *context, ta_Real *value, ta_Real step,
     if (node) {
       node->is_focused = context->focus == id;
       node->is_disabled = (options & TA_OPT_NOINTERACT) != 0;
+      node->has_numeric_value = 1;
+      node->numeric_value = *value;
+      node->numeric_minimum = 0.0;
+      node->numeric_maximum = 0.0;
     }
   }
   ta_draw_control_text(context, buffer, base_rect, TA_COLOR_TEXT, options);

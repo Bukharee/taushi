@@ -10,7 +10,9 @@
 
 enum {
   TA_ACCESSIBILITY_ACTION_PRESS = 1,
-  TA_ACCESSIBILITY_ACTION_SET_VALUE
+  TA_ACCESSIBILITY_ACTION_SET_VALUE,
+  TA_ACCESSIBILITY_ACTION_INCREMENT,
+  TA_ACCESSIBILITY_ACTION_DECREMENT
 };
 
 /*
@@ -222,6 +224,7 @@ void ta_accessibility_request_press(ta_Context *context, ta_Id id) {
   action->id = id;
   action->kind = TA_ACCESSIBILITY_ACTION_PRESS;
   action->value[0] = '\0';
+  action->repeat_count = 0;
 }
 
 
@@ -236,6 +239,64 @@ int ta_accessibility_consume_press(ta_Context *context, ta_Id id) {
     }
   }
   return 0;
+}
+
+
+static void request_repeating_action(ta_Context *context, ta_Id id, int kind) {
+  ta_AccessibilityAction *action;
+  if (!context) { return; }
+  action = find_action(context, id, kind);
+  if (action) {
+    action->repeat_count++;
+    return;
+  }
+  if (context->accessibility_action_count >= TA_ACCESSIBILITY_ACTION_CAPACITY) {
+    return;
+  }
+  action = &context->accessibility_actions[
+    context->accessibility_action_count++];
+  action->id = id;
+  action->kind = kind;
+  action->value[0] = '\0';
+  action->repeat_count = 1;
+}
+
+
+static int consume_repeating_action(ta_Context *context, ta_Id id, int kind) {
+  int index;
+  if (!context) { return 0; }
+  for (index = 0; index < context->accessibility_action_count; index++) {
+    ta_AccessibilityAction *action = &context->accessibility_actions[index];
+    if (action->id == id && action->kind == kind) {
+      int repeat_count = action->repeat_count > 0
+        ? action->repeat_count : 1;
+      remove_action(context, index);
+      return repeat_count;
+    }
+  }
+  return 0;
+}
+
+
+void ta_accessibility_request_increment(ta_Context *context, ta_Id id) {
+  request_repeating_action(context, id, TA_ACCESSIBILITY_ACTION_INCREMENT);
+}
+
+
+int ta_accessibility_consume_increment(ta_Context *context, ta_Id id) {
+  return consume_repeating_action(context, id,
+    TA_ACCESSIBILITY_ACTION_INCREMENT);
+}
+
+
+void ta_accessibility_request_decrement(ta_Context *context, ta_Id id) {
+  request_repeating_action(context, id, TA_ACCESSIBILITY_ACTION_DECREMENT);
+}
+
+
+int ta_accessibility_consume_decrement(ta_Context *context, ta_Id id) {
+  return consume_repeating_action(context, id,
+    TA_ACCESSIBILITY_ACTION_DECREMENT);
 }
 
 
@@ -254,6 +315,7 @@ void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
       context->accessibility_action_count++];
     action->id = id;
     action->kind = TA_ACCESSIBILITY_ACTION_SET_VALUE;
+    action->repeat_count = 0;
   }
   copy_text(action->value, (int) sizeof(action->value), value);
 }

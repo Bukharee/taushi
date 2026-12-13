@@ -349,6 +349,21 @@ static void test_actions(ta_Context *ctx) {
   assert(ta_accessibility_consume_set_value(ctx, 42, value,
     (int) sizeof(value)) == 0);
 
+  /* Repeated increment/decrement requests coalesce into one bounded action. */
+  ta_accessibility_request_increment(ctx, 42);
+  ta_accessibility_request_increment(ctx, 42);
+  ta_accessibility_request_increment(ctx, 42);
+  assert(ta_accessibility_consume_increment(ctx, 42) == 3);
+  assert(ta_accessibility_consume_increment(ctx, 42) == 0);
+  ta_accessibility_request_decrement(ctx, 42);
+  ta_accessibility_request_decrement(ctx, 42);
+  assert(ta_accessibility_consume_decrement(ctx, 42) == 2);
+  assert(ta_accessibility_consume_decrement(ctx, 42) == 0);
+  ta_accessibility_request_increment(ctx, 42);
+  ta_accessibility_request_decrement(ctx, 42);
+  assert(ta_accessibility_consume_decrement(ctx, 42) == 1);
+  assert(ta_accessibility_consume_increment(ctx, 42) == 1);
+
   /* Unconsumed actions do not survive the frame. */
   ta_accessibility_request_press(ctx, 99);
   assert(ctx->accessibility_action_count == 1);
@@ -506,22 +521,39 @@ static void test_core_actions(ta_Context *ctx) {
     &checkbox_result, &slider_result);
   assert(slider_result & TA_RES_CHANGE);
   assert(value == 75.0f);
+
+  /* Increment/decrement apply the same step as the keyboard path. */
+  ta_accessibility_request_increment(ctx, slider_node->id);
+  ta_accessibility_request_increment(ctx, slider_node->id);
+  ta_accessibility_request_decrement(ctx, slider_node->id);
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(slider_result & TA_RES_CHANGE);
+  assert(value == 76.0f);
+
+  ta_accessibility_request_set_value(ctx, slider_node->id, "40");
+  render_core_panel(ctx, buffer, &checked, &value, &button_result,
+    &checkbox_result, &slider_result);
+  assert(value == 40.0f);
   ta_set_focus(ctx, 0);
 }
 
 typedef struct {
   char text[32];
+  char number_text[32];
   int checked;
   int radio;
   int active;
   int open;
   int select_index;
   float value;
+  float number_value;
   int text_result;
   int button_result;
   int checkbox_result;
   int radio_result;
   int slider_result;
+  int number_result;
   int tab_changed;
   int section_changed;
   int select_changed;
@@ -555,6 +587,9 @@ static void render_component_panel(ta_Context *ctx, const ta_Ui *ui,
     ta_rect(10, 250, 200, 28), "Transform", &state->open, 601);
   state->select_changed = ta_ui_select(ctx, ui,
     ta_rect(10, 290, 200, 28), options, 3, &state->select_index, 701);
+  state->number_result = ta_ui_number_input(ctx, ui,
+    ta_rect(10, 330, 200, 28), &state->number_value, 0.0f, 100.0f, 1.0f, 0,
+    state->number_text, (int) sizeof(state->number_text), 801, 0);
   ta_end(ctx);
 }
 
@@ -571,6 +606,7 @@ static void test_component_actions(ta_Context *ctx, const ta_Ui *ui) {
   state.checked = 1;
   state.open = 1;
   state.value = 40.0f;
+  state.number_value = 50.0f;
   state.select_index = 1;
   render_component_panel(ctx, ui, &state);
   checkbox_node = find_label(ctx, "Muted");
@@ -602,6 +638,19 @@ static void test_component_actions(ta_Context *ctx, const ta_Ui *ui) {
   render_component_panel(ctx, ui, &state);
   assert(state.slider_result & TA_RES_CHANGE);
   assert(state.value == 100.0f);
+
+  ta_accessibility_request_decrement(ctx, slider_node->id);
+  ta_accessibility_request_decrement(ctx, slider_node->id);
+  render_component_panel(ctx, ui, &state);
+  assert(state.slider_result & TA_RES_CHANGE);
+  assert(state.value == 98.0f);
+
+  ta_accessibility_request_increment(ctx, 801);
+  ta_accessibility_request_increment(ctx, 801);
+  ta_accessibility_request_decrement(ctx, 801);
+  render_component_panel(ctx, ui, &state);
+  assert(state.number_result & TA_RES_CHANGE);
+  assert(state.number_value == 51.0f);
 
   ta_accessibility_request_press(ctx, tab_node->id);
   render_component_panel(ctx, ui, &state);

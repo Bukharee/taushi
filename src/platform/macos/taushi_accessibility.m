@@ -146,6 +146,7 @@ enum {
   int _last_text_caret;
   int _last_text_selection_start;
   int _last_text_selection_end;
+  int _has_numeric_value;
   NSRange _selected_text_range;
   NSString *_selected_text_string;
   BOOL _is_updating;
@@ -179,6 +180,7 @@ enum {
   _last_text_caret = 0;
   _last_text_selection_start = 0;
   _last_text_selection_end = 0;
+  _has_numeric_value = 0;
   _selected_text_range = NSMakeRange(NSNotFound, 0);
   _selected_text_string = nil;
   _is_updating = NO;
@@ -327,6 +329,7 @@ enum {
   _last_text_caret = node->text_caret;
   _last_text_selection_start = node->text_selection_start;
   _last_text_selection_end = node->text_selection_end;
+  _has_numeric_value = node->has_numeric_value;
   _has_cached_state = 1;
   _is_updating = NO;
   return changes;
@@ -336,6 +339,28 @@ enum {
   if (!self.context || self.node_id == 0) { return NO; }
   ta_accessibility_request_press(self.context, self.node_id);
   return YES;
+}
+
+- (BOOL)accessibilityPerformIncrement {
+  if (!self.context || self.node_id == 0) { return NO; }
+  ta_accessibility_request_increment(self.context, self.node_id);
+  return YES;
+}
+
+- (BOOL)accessibilityPerformDecrement {
+  if (!self.context || self.node_id == 0) { return NO; }
+  ta_accessibility_request_decrement(self.context, self.node_id);
+  return YES;
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+  if (selector == @selector(accessibilityPerformIncrement) ||
+      selector == @selector(accessibilityPerformDecrement)) {
+    return self.accessibilityRole == NSAccessibilitySliderRole ||
+      (self.accessibilityRole == NSAccessibilityTextFieldRole &&
+       _has_numeric_value);
+  }
+  return [super isAccessibilitySelectorAllowed:selector];
 }
 
 - (void)setAccessibilityValue:(id)value {
