@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#include <dispatch/dispatch.h>
 #include <stdio.h>
 #include <string.h>
 #include "taushi.h"
