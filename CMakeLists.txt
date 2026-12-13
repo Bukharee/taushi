@@ -61,6 +61,7 @@ add_library(taushi_core STATIC
   src/core/taushi.c
   src/core/taushi_accessibility.c
   src/core/taushi_flex.c
+  src/core/taushi_grid.c
   src/core/taushi_memory.c
   src/core/taushi_cache.c
   src/core/taushi_utf8.c)
@@ -265,6 +266,10 @@ if(TAUSHI_BUILD_TESTS)
   taushi_test(flex_test test/flex_test.c)
   target_link_libraries(flex_test PRIVATE taushi_core)
   add_test(NAME flex_test COMMAND flex_test)
+
+  taushi_test(grid_test test/grid_test.c)
+  target_link_libraries(grid_test PRIVATE taushi_core)
+  add_test(NAME grid_test COMMAND grid_test)
 
   taushi_test(input_test test/input_test.c)
   target_link_libraries(input_test PRIVATE taushi_core)

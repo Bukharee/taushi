@@ -844,6 +844,42 @@ void ta_flex_measure(ta_Rect bounds, const ta_FlexOptions *options,
 int ta_layout_flex(ta_Context *context, int items,
   const ta_FlexItem *flex_items, int height, const ta_FlexOptions *options);
 
+/*============================================================================
+** grid layout
+**
+** A grid is a fixed set of column and row tracks. A track is either a fixed
+** number of pixels (`fixed`) or a share of the space left over (`weight`);
+** `fixed` wins when both are set. Like the flex solver this is pure: it reads
+** the caller's arrays and writes one rect per item, and never allocates.
+**============================================================================*/
+
+typedef struct {
+  int fixed;
+  int weight;
+} ta_GridTrack;
+
+/* One cell. A span of zero or less is treated as one track. */
+typedef struct {
+  int column;
+  int row;
+  int column_span;
+  int row_span;
+} ta_GridPlacement;
+
+typedef struct {
+  int column_gap;
+  int row_gap;
+  int padding;
+} ta_GridOptions;
+
+/* Lay out `count` cells inside `bounds`. `rects` must hold `count` entries.
+** Returns nonzero on success. Placements outside the tracks are clamped into
+** them instead of reading past the arrays. */
+int ta_grid_layout(ta_Rect bounds, const ta_GridOptions *options,
+  const ta_GridTrack *columns, int column_count,
+  const ta_GridTrack *rows, int row_count,
+  const ta_GridPlacement *placements, int count, ta_Rect *rects);
+
 void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int color_index, int options);
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
 int ta_mouse_over(ta_Context *context, ta_Rect rect);
