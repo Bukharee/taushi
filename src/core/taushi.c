@@ -3358,10 +3358,10 @@ static int text_editor_delete_range_for_command(const ta_TextEditorState *state,
 }
 
 
-/* Paste is normalized to LF. A CRLF pair becomes one line break, and a lone CR
-** becomes one too, so text copied from Windows or old documents never leaves a
-** literal carriage return in the buffer. */
-static int text_editor_sanitize_paste(char *text, int length)
+/* Line endings are normalized to LF. A CRLF pair becomes one line break, and a
+** lone CR becomes one too, so text copied from Windows or old documents never
+** leaves a literal carriage return in the editor buffer. */
+static int text_editor_normalize_line_endings(char *text, int length)
 {
   int read_index = 0;
   int write_index = 0;
@@ -3485,7 +3485,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     int pressed = ta_accessibility_consume_press(context, id);
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
-      text_editor_sanitize_paste(requested, (int) strlen(requested));
+      text_editor_normalize_line_endings(requested, (int) strlen(requested));
       length = text_editor_copy_buffer(buffer, buffer_size, requested);
       memset(&state->history, 0, sizeof(state->history));
       state->cursor = length;
@@ -3610,7 +3610,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
           memcpy(input, context->input_text + event->text_offset,
             (size_t) input_length);
           input[input_length] = '\0';
-          input_length = text_editor_sanitize_paste(input, input_length);
+          input_length = text_editor_normalize_line_endings(input,
+            input_length);
           if (input_length <= 0) { break; }
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, input, 1)) {
@@ -3702,7 +3703,8 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
             pasted = (int) sizeof(context->clipboard_text) - 1;
           }
           context->clipboard_text[pasted] = '\0';
-          pasted = text_editor_sanitize_paste(context->clipboard_text, pasted);
+          pasted = text_editor_normalize_line_endings(context->clipboard_text,
+            pasted);
           if (pasted <= 0) { break; }
           if (text_editor_replace_selection(state, buffer, buffer_size,
               &length, context->clipboard_text, 0)) {

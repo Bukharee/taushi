@@ -190,7 +190,7 @@ typedef struct {
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
-** these commands; the text box applies them in arrival order. Do not encode
+** these commands; text controls apply them in arrival order. Do not encode
 ** "Option+Delete" as a Backspace bit plus a modifier guess.
 */
 typedef enum {
@@ -467,7 +467,7 @@ typedef struct {
   ta_TextBoxHistory history;
 } ta_TextEditorState;
 
-/* Short compatibility name for the caller-owned editor state. */
+/* Short alias for callers that prefer the plain editor name. */
 typedef ta_TextEditorState ta_TextEditor;
 
 #define TA_SPELLCHECK_RANGE_CAPACITY 32
