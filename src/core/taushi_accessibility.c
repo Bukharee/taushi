@@ -70,7 +70,65 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   node->numeric_value = 0.0;
   node->numeric_minimum = 0.0;
   node->numeric_maximum = 0.0;
+  node->parent = context->accessibility_parent;
   return node;
+}
+
+
+int ta_accessibility_node_index(const ta_Context *context, ta_Id id) {
+  int index;
+  if (!context) { return -1; }
+  for (index = 0; index < context->accessibility_node_count; index++) {
+    if (context->accessibility_nodes[index].id == id) { return index; }
+  }
+  return -1;
+}
+
+
+ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
+  ta_Id id, int role, ta_Rect bounds, const char *label)
+{
+  ta_AccessibilityNode *node;
+  int outer_parent;
+  int is_tracked = 0;
+  if (!context) { return NULL; }
+  outer_parent = context->accessibility_parent;
+  node = ta_accessibility_register(context, id, role, bounds, label, NULL);
+  if (context->accessibility_group_depth < TA_ACCESSIBILITY_GROUP_DEPTH) {
+    context->accessibility_parent_stack[context->accessibility_group_depth++] =
+      outer_parent;
+    is_tracked = 1;
+  } else {
+    /* Keep the scope balanced even when the stack is full. The children stay
+    ** under the deepest tracked parent, which is still reachable. */
+    context->accessibility_group_overflow++;
+    context->accessibility_truncated = 1;
+  }
+  if (node && is_tracked) {
+    context->accessibility_parent =
+      (int) (node - context->accessibility_nodes);
+  }
+  return node;
+}
+
+
+void ta_accessibility_close_group(ta_Context *context) {
+  if (!context) { return; }
+  if (context->accessibility_group_overflow > 0) {
+    context->accessibility_group_overflow--;
+    return;
+  }
+  if (context->accessibility_group_depth <= 0) {
+    /* Unbalanced close: nothing to restore and nothing to corrupt. */
+    return;
+  }
+  context->accessibility_parent =
+    context->accessibility_parent_stack[--context->accessibility_group_depth];
+}
+
+
+int ta_accessibility_group_depth(const ta_Context *context) {
+  return context ? context->accessibility_group_depth : 0;
 }
 
 

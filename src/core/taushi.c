@@ -245,6 +245,9 @@ void ta_begin(ta_Context *context) {
   context->focus_order_count = 0;
   context->accessibility_node_count = 0;
   context->accessibility_truncated = 0;
+  context->accessibility_parent = -1;
+  context->accessibility_group_depth = 0;
+  context->accessibility_group_overflow = 0;
   context->scroll_target = NULL;
   context->textbox_caret_rect = ta_rect(0, 0, 0, 0);
   context->hover_root = context->next_hover_root;
@@ -343,6 +346,12 @@ void ta_end(ta_Context *context) {
   context->edit_event_count = 0;
   context->input_text[0] = '\0';
   context->accessibility_action_count = 0;
+  /* An unclosed container scope means the published tree is malformed. Keep
+  ** the frame, but report it instead of aborting or guessing a parent. */
+  if (context->accessibility_group_depth != 0 ||
+      context->accessibility_group_overflow != 0) {
+    context->accessibility_truncated = 1;
+  }
 
   /* A popup whose owner was not drawn this frame cannot stay modal. */
   if (context->ui_popup_owner && context->ui_popup_frame != context->frame) {

@@ -82,6 +82,174 @@ static void test_registry(ta_Context *ctx) {
   ta_end(ctx);
 }
 
+static void test_hierarchy(ta_Context *ctx) {
+  ta_AccessibilityNode *group;
+  ta_AccessibilityNode *node;
+  int group_index;
+  int nested_index;
+  int index;
+
+  ta_begin(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 0);
+
+  group = ta_accessibility_open_group(ctx, 100,
+    TA_ACCESSIBILITY_ROLE_NONE, ta_rect(0, 0, 200, 100), "Group");
+  assert(group);
+  assert(ta_accessibility_group_depth(ctx) == 1);
+  assert(group->parent == -1);
+  group_index = ta_accessibility_node_index(ctx, 100);
+  assert(group_index == 0);
+
+  node = ta_accessibility_register(ctx, 101, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(10, 10, 80, 24), "First", NULL);
+  assert(node);
+  assert(node->parent == group_index);
+  assert(ta_accessibility_node_index(ctx, 101) == 1);
+
+  assert(ta_accessibility_open_group(ctx, 102,
+    TA_ACCESSIBILITY_ROLE_NONE, ta_rect(10, 40, 80, 24), "Nested"));
+  nested_index = ta_accessibility_node_index(ctx, 102);
+  assert(nested_index == 2);
+  node = ta_accessibility_register(ctx, 103,
+    TA_ACCESSIBILITY_ROLE_CHECKBOX, ta_rect(10, 40, 80, 24), "Inner",
+    NULL);
+  assert(node && node->parent == nested_index);
+  ta_accessibility_close_group(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 1);
+
+  node = ta_accessibility_register(ctx, 104, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(10, 70, 80, 24), "Last", NULL);
+  assert(node && node->parent == group_index);
+  ta_accessibility_close_group(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 0);
+
+  node = ta_accessibility_register(ctx, 105, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, 120, 80, 24), "Root", NULL);
+  assert(node && node->parent == -1);
+
+  /* Children appear in registry order, which is the order they were drawn. */
+  {
+    int child_count = 0;
+    const ta_Id expected[3] = { 101, 102, 104 };
+    for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+      node = &ctx->accessibility_nodes[index];
+      if (node->parent == group_index) {
+        assert(child_count < 3);
+        assert(node->id == expected[child_count]);
+        child_count++;
+      }
+    }
+    assert(child_count == 3);
+  }
+
+  /* Every parent link points at a live node in the same frame. */
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    node = &ctx->accessibility_nodes[index];
+    if (node->parent >= 0) {
+      assert(node->parent < ta_accessibility_node_count(ctx));
+      assert(node->parent != index);
+    }
+  }
+
+  /* An unbalanced close is ignored rather than rewinding a live parent. */
+  ta_accessibility_close_group(ctx);
+  node = ta_accessibility_register(ctx, 106, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, 150, 80, 24), "StillRoot", NULL);
+  assert(node && node->parent == -1);
+
+  assert(!ta_accessibility_is_truncated(ctx));
+  ta_end(ctx);
+}
+
+static void test_hierarchy_capacity(ta_Context *ctx) {
+  ta_AccessibilityNode *node;
+  int index;
+
+  ta_begin(ctx);
+  for (index = 0; index < TA_ACCESSIBILITY_NODE_CAPACITY - 1; index++) {
+    node = ta_accessibility_register(ctx, (ta_Id) index + 1,
+      TA_ACCESSIBILITY_ROLE_BUTTON, ta_rect(index, 0, 10, 10), "Filler",
+      NULL);
+    assert(node);
+    assert(node->parent == -1);
+  }
+
+  /* The group takes the last slot; its child cannot be stored. The scope
+  ** still closes cleanly and the group stays a well-formed empty container. */
+  node = ta_accessibility_open_group(ctx, 9000, TA_ACCESSIBILITY_ROLE_NONE,
+    ta_rect(0, 0, 100, 30), "Full");
+  assert(node);
+  assert(node->parent == -1);
+  assert(ta_accessibility_node_index(ctx, 9000) ==
+    TA_ACCESSIBILITY_NODE_CAPACITY - 1);
+  assert(ta_accessibility_register(ctx, 9001, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, 0, 10, 10), "Overflow", NULL) == NULL);
+  assert(ta_accessibility_node_count(ctx) == TA_ACCESSIBILITY_NODE_CAPACITY);
+  ta_accessibility_close_group(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 0);
+
+  /* A group that cannot be stored at all still balances its scope. */
+  assert(ta_accessibility_open_group(ctx, 9002, TA_ACCESSIBILITY_ROLE_NONE,
+    ta_rect(0, 0, 100, 30), "NoSlot") == NULL);
+  assert(ta_accessibility_register(ctx, 9003, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, 0, 10, 10), "NoChild", NULL) == NULL);
+  ta_accessibility_close_group(ctx);
+  assert(ta_accessibility_group_depth(ctx) == 0);
+  assert(ta_accessibility_is_truncated(ctx));
+
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    node = &ctx->accessibility_nodes[index];
+    assert(node->parent >= -1);
+    if (node->parent >= 0) {
+      assert(node->parent < ta_accessibility_node_count(ctx));
+      assert(node->parent != index);
+    }
+  }
+  ta_end(ctx);
+}
+
+static void test_hierarchy_depth(ta_Context *ctx) {
+  ta_AccessibilityNode *node;
+  int depth;
+  int index;
+  int expected_parent;
+
+  ta_begin(ctx);
+  for (depth = 0; depth < TA_ACCESSIBILITY_GROUP_DEPTH + 3; depth++) {
+    node = ta_accessibility_open_group(ctx, (ta_Id) (1000 + depth),
+      TA_ACCESSIBILITY_ROLE_NONE, ta_rect(0, depth, 100, 20), "Depth");
+    assert(node);
+  }
+  /* Only the tracked depth is reported; further opens are balanced closers. */
+  assert(ta_accessibility_group_depth(ctx) == TA_ACCESSIBILITY_GROUP_DEPTH);
+  assert(ta_accessibility_is_truncated(ctx));
+  expected_parent = TA_ACCESSIBILITY_GROUP_DEPTH - 1;
+
+  node = ta_accessibility_register(ctx, 2000, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, depth, 20, 20), "DeepChild", NULL);
+  assert(node);
+  assert(node->parent == expected_parent);
+
+  for (depth = 0; depth < TA_ACCESSIBILITY_GROUP_DEPTH + 3; depth++) {
+    ta_accessibility_close_group(ctx);
+  }
+  assert(ta_accessibility_group_depth(ctx) == 0);
+
+  /* The base scope was restored: the next registration is a root again. */
+  node = ta_accessibility_register(ctx, 2001, TA_ACCESSIBILITY_ROLE_BUTTON,
+    ta_rect(0, 0, 20, 20), "BackToRoot", NULL);
+  assert(node && node->parent == -1);
+
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    node = &ctx->accessibility_nodes[index];
+    if (node->parent >= 0) {
+      assert(node->parent < ta_accessibility_node_count(ctx));
+      assert(node->parent != index);
+    }
+  }
+  ta_end(ctx);
+}
+
 static void test_capacity(ta_Context *ctx) {
   int index;
   ta_begin(ctx);
@@ -504,6 +672,9 @@ int main(void) {
   ta_ui_init(&ui, &theme, fonts, draw_icon, NULL);
 
   test_registry(ctx);
+  test_hierarchy(ctx);
+  test_hierarchy_capacity(ctx);
+  test_hierarchy_depth(ctx);
   test_capacity(ctx);
   test_actions(ctx);
   test_core_widgets(ctx);
@@ -511,7 +682,7 @@ int main(void) {
   test_component_widgets(ctx, &ui);
   test_component_actions(ctx, &ui);
 
-  printf("accessibility ok: registry, capacity, actions, core and"
+  printf("accessibility ok: registry, hierarchy, capacity, actions, core and"
     " component widgets\n");
   return 0;
 }

@@ -163,6 +163,9 @@ enum {
 #define TA_ACCESSIBILITY_LABEL_CAPACITY 128
 #define TA_ACCESSIBILITY_VALUE_CAPACITY 128
 #define TA_ACCESSIBILITY_ACTION_CAPACITY 8
+/* Open container nodes tracked per frame. Deeper nesting is reported as
+** truncated instead of overflowing the fixed stack. */
+#define TA_ACCESSIBILITY_GROUP_DEPTH 16
 #define TA_TAB_MOTION_CAPACITY 8
 #define TA_SLIDER_MOTION_CAPACITY 16
 
@@ -274,6 +277,10 @@ typedef struct {
   double numeric_value;
   double numeric_minimum;
   double numeric_maximum;
+  /* Registry index of the containing node, or -1 for a root. Indices are
+  ** stable within a frame because registration only appends to the fixed
+  ** pool and re-registering an id updates its slot in place. */
+  int parent;
 } ta_AccessibilityNode;
 
 /* A host action waiting for the next frame to consume. */
@@ -530,6 +537,13 @@ struct ta_Context {
   int accessibility_truncated;
   ta_AccessibilityAction accessibility_actions[TA_ACCESSIBILITY_ACTION_CAPACITY];
   int accessibility_action_count;
+  /* Current parent index and the stack that restores it when a container
+  ** closes. `group_overflow` counts opens that could not be tracked; their
+  ** matching closes unwind the counter without touching the parent. */
+  int accessibility_parent;
+  int accessibility_parent_stack[TA_ACCESSIBILITY_GROUP_DEPTH];
+  int accessibility_group_depth;
+  int accessibility_group_overflow;
 
   /* input state */
   ta_Vec2 mouse_pos;
@@ -700,9 +714,21 @@ int ta_textbox_spellcheck_ranges(const ta_Context *context,
 ** draw; the registry is reset in `ta_begin` and remains readable after
 ** `ta_end` until the next frame. Registration is fixed-capacity and never
 ** allocates. A repeated id updates the existing node in place.
+**
+** Nodes form a tree. Registration attaches the node to the innermost open
+** group, or to the root when no group is open. `ta_accessibility_open_group`
+** registers a container and makes it the parent of subsequent registrations
+** until the matching close. Closing an unopened group is ignored, and a group
+** whose registration failed still pushes a balanced scope, so children stay
+** attached to the previous parent instead of becoming unreachable.
 */
 ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   int role, ta_Rect bounds, const char *label, const char *value);
+ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
+  ta_Id id, int role, ta_Rect bounds, const char *label);
+void ta_accessibility_close_group(ta_Context *context);
+int ta_accessibility_group_depth(const ta_Context *context);
+int ta_accessibility_node_index(const ta_Context *context, ta_Id id);
 int ta_accessibility_node_count(const ta_Context *context);
 const ta_AccessibilityNode* ta_accessibility_node_at(const ta_Context *context,
   int index);
