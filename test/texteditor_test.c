@@ -35,6 +35,24 @@ static int draw_frame(char *buffer, int capacity, int options) {
   return result;
 }
 
+static int input_frame(char *buffer, int capacity, const char *input,
+  int key, ta_EditCommand command)
+{
+  int result = 0;
+  ta_begin(ctx);
+  if (input) { ta_input_text(ctx, input); }
+  if (key) { ta_input_keydown(ctx, key); }
+  if (command) { ta_input_edit(ctx, command); }
+  if (key) { ta_input_keyup(ctx, key); }
+  if (ta_begin_window(ctx, "test", ta_rect(0, 0, 200, 160))) {
+    result = ta_text_editor_ex(ctx, buffer, capacity, &editor, EDITOR_ID,
+      EDITOR_RECT, 0);
+    ta_end_window(ctx);
+  }
+  ta_end(ctx);
+  return result;
+}
+
 static void reset_editor(char *buffer, int capacity, const char *text) {
   ta_set_focus(ctx, 0);
   draw_frame(buffer, capacity, 0);
@@ -130,6 +148,52 @@ int main(void) {
   node = ta_accessibility_find_node(ctx, EDITOR_ID);
   assert(node);
   assert(node->is_disabled);
+
+  /* Typing inserts at the caret and Enter inserts a real line break. */
+  reset_editor(buffer, sizeof(buffer), "");
+  assert(editor.cursor == 0);
+  input_frame(buffer, sizeof(buffer), "hello", 0, 0);
+  assert(strcmp(buffer, "hello") == 0);
+  assert(editor.cursor == 5);
+  assert(editor.anchor == 5);
+  assert(editor.line_count == 1);
+  input_frame(buffer, sizeof(buffer), NULL, TA_KEY_RETURN, 0);
+  assert(strcmp(buffer, "hello\n") == 0);
+  assert(editor.cursor == 6);
+  assert(editor.line_count == 2);
+  input_frame(buffer, sizeof(buffer), "world", 0, 0);
+  assert(strcmp(buffer, "hello\nworld") == 0);
+  assert(editor.cursor == 11);
+  assert(editor.line_count == 2);
+  assert(editor.lines[1].start == 6);
+  assert(editor.lines[1].end == 11);
+
+  /* A newline in the middle splits the line without moving the other bytes. */
+  editor.cursor = 2;
+  editor.anchor = 2;
+  input_frame(buffer, sizeof(buffer), NULL, 0, TA_EDIT_INSERT_NEWLINE);
+  assert(strcmp(buffer, "he\nllo\nworld") == 0);
+  assert(editor.cursor == 3);
+  assert(editor.line_count == 3);
+
+  /* Typing over a selection replaces it as one edit. */
+  editor.anchor = 0;
+  editor.cursor = 2;
+  input_frame(buffer, sizeof(buffer), "X", 0, 0);
+  assert(strcmp(buffer, "X\nllo\nworld") == 0);
+  assert(editor.cursor == 1);
+  assert(editor.anchor == 1);
+  assert(editor.history.entry_count > 0);
+
+  /* Return submits only when the caller asks for TA_EDIT_SUBMIT. */
+  reset_editor(buffer, sizeof(buffer), "kept");
+  {
+    int result = input_frame(buffer, sizeof(buffer), NULL, 0,
+      TA_EDIT_SUBMIT);
+    assert((result & TA_RES_SUBMIT) != 0);
+    assert(ctx->focus == 0);
+    assert(strcmp(buffer, "kept") == 0);
+  }
 
   /* The editor owns no arena memory and performs no general allocation. */
   assert(ta_arena_pos(&arena) == arena_position);

@@ -2127,10 +2127,10 @@ static int textbox_history_matches(const ta_TextBoxHistory *history,
 }
 
 
-static int textbox_history_apply(ta_Context *context, char *buffer,
-  int buffer_size, uint32_t *length, int forward)
+static int textbox_history_apply_range(ta_TextBoxHistory *history,
+  char *buffer, int buffer_size, uint32_t *length, uint32_t *cursor,
+  uint32_t *anchor, int forward)
 {
-  ta_TextBoxHistory *history = &context->textbox.history;
   ta_TextBoxHistoryEntry *entry;
   uint32_t delete_length;
   uint32_t insert_length;
@@ -2171,16 +2171,12 @@ static int textbox_history_apply(ta_Context *context, char *buffer,
     }
   }
   if (forward) {
-    context->textbox.cursor = textbox_boundary(buffer, *length,
-      entry->cursor_after);
-    context->textbox.anchor = textbox_boundary(buffer, *length,
-      entry->anchor_after);
+    *cursor = textbox_boundary(buffer, *length, entry->cursor_after);
+    *anchor = textbox_boundary(buffer, *length, entry->anchor_after);
     history->entry_index++;
   } else {
-    context->textbox.cursor = textbox_boundary(buffer, *length,
-      entry->cursor_before);
-    context->textbox.anchor = textbox_boundary(buffer, *length,
-      entry->anchor_before);
+    *cursor = textbox_boundary(buffer, *length, entry->cursor_before);
+    *anchor = textbox_boundary(buffer, *length, entry->anchor_before);
     history->entry_index--;
   }
   return 1;
@@ -2190,14 +2186,18 @@ static int textbox_history_apply(ta_Context *context, char *buffer,
 static int textbox_history_undo(ta_Context *context, char *buffer,
   int buffer_size, uint32_t *length)
 {
-  return textbox_history_apply(context, buffer, buffer_size, length, 0);
+  return textbox_history_apply_range(&context->textbox.history, buffer,
+    buffer_size, length, &context->textbox.cursor, &context->textbox.anchor,
+    0);
 }
 
 
 static int textbox_history_redo(ta_Context *context, char *buffer,
   int buffer_size, uint32_t *length)
 {
-  return textbox_history_apply(context, buffer, buffer_size, length, 1);
+  return textbox_history_apply_range(&context->textbox.history, buffer,
+    buffer_size, length, &context->textbox.cursor, &context->textbox.anchor,
+    1);
 }
 
 
@@ -2252,27 +2252,36 @@ static int textbox_insert_at_selection(ta_Context *context, char *buffer,
 }
 
 
-/* Delete a byte range and record it as one undo step. */
-static int textbox_delete_range(ta_Context *context, char *buffer,
-  uint32_t *length, uint32_t start, uint32_t end)
+/* Delete a byte range and record it as one undo step in any edit history. */
+static int textbox_history_delete_range(ta_TextBoxHistory *history,
+  char *buffer, uint32_t *length, uint32_t *cursor, uint32_t *anchor,
+  uint32_t start, uint32_t end)
 {
   ta_TextBoxHistoryTransaction transaction;
-  uint32_t cursor_before = context->textbox.cursor;
-  uint32_t anchor_before = context->textbox.anchor;
+  uint32_t cursor_before = *cursor;
+  uint32_t anchor_before = *anchor;
   if (start > end) {
     uint32_t temporary = start;
     start = end;
     end = temporary;
   }
   if (start >= end) { return 0; }
-  textbox_history_begin(&context->textbox.history, buffer, start, end - start,
-    *length, cursor_before, anchor_before, &transaction);
+  textbox_history_begin(history, buffer, start, end - start, *length,
+    cursor_before, anchor_before, &transaction);
   textbox_delete(buffer, length, start, end);
-  context->textbox.cursor = start;
-  context->textbox.anchor = start;
-  textbox_history_finish(&context->textbox.history, buffer, *length,
-    context->textbox.cursor, context->textbox.anchor, &transaction);
+  *cursor = start;
+  *anchor = start;
+  textbox_history_finish(history, buffer, *length, *cursor, *anchor,
+    &transaction);
   return 1;
+}
+
+
+static int textbox_delete_range(ta_Context *context, char *buffer,
+  uint32_t *length, uint32_t start, uint32_t end)
+{
+  return textbox_history_delete_range(&context->textbox.history, buffer,
+    length, &context->textbox.cursor, &context->textbox.anchor, start, end);
 }
 
 
@@ -3017,6 +3026,56 @@ static void text_editor_reveal_caret(ta_TextEditorState *state,
 }
 
 
+/* Replace the selection (or insert at the caret) and record the replacement as
+** one undo step. Input bytes that do not fit are dropped at a code-point
+** boundary; the caller's buffer is never overrun. */
+static int text_editor_replace_selection(ta_TextEditorState *state,
+  char *buffer, int buffer_size, uint32_t *length, const char *input,
+  int coalesce)
+{
+  ta_TextBoxHistoryTransaction transaction;
+  uint32_t selection_start;
+  uint32_t selection_end;
+  uint32_t cursor_before = state->cursor;
+  uint32_t anchor_before = state->anchor;
+  uint32_t old_length = *length;
+  uint32_t position;
+  uint32_t inserted;
+  int has_selection = text_editor_selection(state, &selection_start,
+    &selection_end);
+  int changed = 0;
+
+  if (has_selection) {
+    textbox_history_begin(&state->history, buffer, selection_start,
+      selection_end - selection_start, old_length, cursor_before,
+      anchor_before, &transaction);
+    textbox_delete(buffer, length, selection_start, selection_end);
+    state->cursor = selection_start;
+    state->anchor = selection_start;
+    position = selection_start;
+    changed = 1;
+  } else {
+    position = state->cursor;
+    transaction.is_valid = 0;
+  }
+  inserted = textbox_insert(buffer, buffer_size, length, position, input);
+  if (inserted > 0) {
+    state->cursor = position + inserted;
+    state->anchor = state->cursor;
+    changed = 1;
+  }
+  if (has_selection) {
+    textbox_history_finish(&state->history, buffer, *length, state->cursor,
+      state->anchor, &transaction);
+  } else if (inserted > 0) {
+    textbox_history_record_insert(&state->history, buffer, position, inserted,
+      cursor_before, anchor_before, state->cursor, state->anchor, coalesce);
+  }
+  if (changed) { state->has_goal_column = 0; }
+  return changed;
+}
+
+
 static void text_editor_draw_selection(ta_Context *context, const char *buffer,
   const ta_TextEditorState *state, int origin_x, int origin_y,
   int line_height, int scroll_y, uint32_t selection_start,
@@ -3122,6 +3181,59 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
     if (pressed) { ta_set_focus(context, id); }
   }
   focused = (context->focus == id);
+
+  if (focused && interactive) {
+    int event_index;
+    for (event_index = 0;
+        event_index < context->edit_event_count && focused; event_index++) {
+      ta_EditEvent *event = &context->edit_events[event_index];
+      switch (event->command) {
+        case TA_EDIT_INSERT_TEXT: {
+          char input[TA_INPUT_TEXT_CAPACITY];
+          int input_length = event->text_length;
+          if (input_length <= 0) { break; }
+          if (input_length > (int) sizeof(input) - 1) {
+            input_length = (int) sizeof(input) - 1;
+          }
+          if (event->text_offset < 0 ||
+              event->text_offset >
+                (int) sizeof(context->input_text) - input_length) {
+            break;
+          }
+          memcpy(input, context->input_text + event->text_offset,
+            (size_t) input_length);
+          input[input_length] = '\0';
+          if (text_editor_replace_selection(state, buffer, buffer_size,
+              &length, input, 1)) {
+            result |= TA_RES_CHANGE;
+          }
+          break;
+        }
+        case TA_EDIT_INSERT_NEWLINE:
+          if (text_editor_replace_selection(state, buffer, buffer_size,
+              &length, "\n", 0)) {
+            result |= TA_RES_CHANGE;
+          }
+          break;
+        case TA_EDIT_SUBMIT:
+          ta_set_focus(context, 0);
+          result |= TA_RES_SUBMIT;
+          focused = 0;
+          break;
+        case TA_EDIT_CANCEL:
+          ta_set_focus(context, 0);
+          focused = 0;
+          break;
+        case TA_EDIT_TAB:
+          /* Focus movement is applied at ta_end, after the frame registers
+          ** its Tab order. */
+          focused = 0;
+          break;
+        default:
+          break;
+      }
+    }
+  }
 
   state->cursor = textbox_boundary(buffer, length, state->cursor);
   state->anchor = textbox_boundary(buffer, length, state->anchor);
