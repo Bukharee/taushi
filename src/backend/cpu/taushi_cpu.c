@@ -1128,8 +1128,23 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
       tile_index / cpu_backend->cache.cols, &tile_rect);
     if (ta_cache_get_tile_commands(&cpu_backend->cache, tile_index,
         &tile_commands) && !tile_commands.overflow) {
+      uint32_t entry_index;
+      for (entry_index = 0; entry_index < tile_commands.count;
+          entry_index++) {
+        uint32_t command_index = tile_commands.command_indices[entry_index];
+        if (command_index < frame->command_count &&
+            is_draw_command(&frame->commands[command_index])) {
+          stats->draw_calls++;
+        }
+      }
       replay_commands(cpu_backend, frame, tile_rect, &tile_commands);
     } else {
+      for (command_index = 0; command_index < frame->command_count;
+          command_index++) {
+        if (is_draw_command(&frame->commands[command_index])) {
+          stats->draw_calls++;
+        }
+      }
       replay(cpu_backend, frame, tile_rect);
     }
   }
@@ -1137,7 +1152,6 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
     if (is_draw_command(&frame->commands[command_index])) {
-      stats->draw_calls++;
       stats->draw_commands++;
     } else {
       stats->state_commands++;
