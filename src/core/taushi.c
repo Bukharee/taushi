@@ -1030,6 +1030,7 @@ static ta_GpuCommand *begin_composition(ta_Context *context,
     scope->command_index = command_index;
     scope->kind = type;
     scope->bounds = ta_rect(0, 0, 0, 0);
+    scope->container = context->root;
   }
   return command;
 }
@@ -1049,6 +1050,12 @@ static void end_composition(ta_Context *context, ta_GpuCommandType begin_type,
   }
   scope = context->composition_stack.items[
     --context->composition_stack.idx];
+  if (scope.container != context->root) {
+    /* A scope cannot cross a root boundary: flattening reorders roots, so the
+    ** children would paint outside the group. Drop the frame instead. */
+    context->failed = 1;
+    return;
+  }
   if (scope.command_index >= 0 &&
       scope.command_index < context->command_count) {
     begin_command = &context->commands[scope.command_index];

@@ -205,6 +205,18 @@ static void test_balance_failures(void) {
   ta_end_alpha(context);
   assert(ta_failed(context));
   ta_end(context);
+
+  /* A scope must open and close inside one root. */
+  ta_begin(context);
+  if (ta_begin_window(context, "Cross root", ta_rect(10, 10, 80, 60))) {
+    ta_begin_alpha(context, 0.5f);
+    ta_draw_rect(context, ta_rect(20, 20, 20, 20),
+      ta_color(255, 0, 0, 255));
+    ta_end_window(context);
+  }
+  ta_end_alpha(context);
+  assert(ta_failed(context));
+  ta_end(context);
   printf("ok: unbalanced composition scopes fail the frame\n");
 }
 

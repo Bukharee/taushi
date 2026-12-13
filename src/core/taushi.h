@@ -382,6 +382,7 @@ typedef struct {
   int command_index;        /* begin command, or -1 when the frame overflowed */
   int kind;                 /* TA_GPU_ALPHA_BEGIN or TA_GPU_SHAPES_BEGIN */
   ta_Rect bounds;
+  ta_Container *container;  /* must match when the scope closes */
 } ta_CompositionScope;
 
 /*
