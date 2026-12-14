@@ -7,3 +7,7 @@ doc/
 .DS_Store
 build*/
 *.ppm
+
+# local research artifacts: never commit
+research/
+build/research/
