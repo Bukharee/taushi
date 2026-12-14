@@ -91,7 +91,8 @@ demo skip the whole painter when nothing changes. The SDL demo toggles a
 tile-density/dirty heatmap with F1.
 
 `./build/taushi-paint-bench` compares idle, locally changed and forced repaint
-frames through the reference backend. On macOS, build the Metal backend and use
+frames through the reference backend. `./build/taushi-tile-bench` runs the same
+scene at 16, 32 and 64 pixel tiles. On macOS, build the Metal backend and use
 `sudo bench/power_bench.sh` to sample GPU power while
 `./build/taushi-metal-paint-bench` runs the same phases.
 
@@ -226,13 +227,25 @@ the component kit for its inspector gallery and control surfaces.
   list-overflow fallback and an ordered dirty-tile work list. The reference
   backend paints from those lists instead of rescanning the frame per tile.
   `ta_cache_update_binned()` reports bin, list-overflow and per-tile occupancy
-  diagnostics, and the SDL demo overlays them with F1.
+  diagnostics, and the SDL demo overlays them with F1. Coarse-cell binning
+  gathers each cell's candidates once and distributes them with a four-lane
+  overlap test on GCC/Clang, with a scalar fallback. `bench/tile_bench` measures
+  16/32/64 pixel tiles for the current scene.
+- Optional PackBits-style compression for the fixed 64-byte command stream
+  (`ta_command_stream_compress`/`decompress`), with fixed output budgets and
+  truncated-input rejection. The in-memory frame format is unchanged.
+- Skyline rectangle packing for glyph pages (`ta_skyline_atlas_pack`, opt-in
+  via `ta_glyph_cache_set_packer`) and a fixed-budget effects atlas registry
+  for waveform, scope and thumbnail RGBA regions, revisions and dirty upload
+  rectangles.
 - CPU reference backend implementing the same `ta_Backend` contract as the
   Metal backend. It composites nested alpha barriers once per group, combines
   shape-group distance fields before fill/outline/glow, rasterizes generated
-  lines and triangles, and starts each tile at the last opaque command which
-  covers it. Transforms are rejected explicitly until the reference path
-  implements them.
+  lines and triangles, starts each tile at the last opaque command which
+  covers it, and applies affine transforms per command. Shapes, textures and
+  glyphs use the inverse transform per pixel; lines and triangles transform
+  their vertices forward. The tile cache stores each command's effective
+  transform alongside its clip so cached replay matches a full scan.
 - Handmade-Hero-style memory model: fixed arena/temporary-memory API, explicit
   lifetimes, no per-frame general-purpose allocation; the Metal backend uses
   persistent 3-slot frame buffers and backend scratch.
@@ -269,6 +282,8 @@ the component kit for its inspector gallery and control surfaces.
   targets back and compares them, including texture updates and resize.
 - GPU painter command/backend ABI with a headless builder test and frame
   validation tests.
+- Codec roundtrip/truncation tests, skyline non-overlap tests, and effects
+  atlas region/dirty/revision/capacity tests.
 
 ## Roadmap
 
