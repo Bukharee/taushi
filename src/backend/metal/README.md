@@ -25,8 +25,10 @@ host.
   ascending command order, exact-overlaps against the tile, appends to the
   fixed-capacity ordered list, combines the fingerprints, compares with the
   previous frame's hash, and atomically appends changed tiles to the GPU work
-  list. `taushi_finalize` copies the work count into indirect dispatch
-  arguments.
+  list. A second kernel hashes each command's glyph/vertex payloads and
+  texture revision with one thread per command, so rich text does not serialize
+  the one-thread stack replay. `taushi_finalize` copies the work count into
+  indirect dispatch arguments.
 - **Indirect compute paint.** One indirect threadgroup per 16x16 **device**
   pixel block. Following Vello's fine rasterizer shape, a 64-thread group
   (4x16) processes four consecutive pixels per thread, so command decode and
@@ -35,7 +37,8 @@ host.
   when every lane is opaque, isolates nested alpha barriers in shader-local
   layers, flattens shape groups into one silhouette with fill/outline/glow, and
   handles transforms, textures with per-texture nearest/linear sampling, glyph
-  runs, lines and triangles.
+  runs, lines and triangles. Untransformed glyph quads are snapped to the
+  device pixel grid exactly like the raster path, so Retina text stays crisp.
 - **Overflow without lost pixels.** A tile whose ordered list is full sets its
   overflow bit; the painter scans the full command stream in reverse using the
   preprocessed bounds, clips and transforms. There is no raster fallback for
@@ -112,6 +115,13 @@ Tile size, paint path and a single phase are selectable:
 ./build/taushi-metal-paint-bench --tile=32 --raster
 ./build/taushi-metal-paint-bench --only-phase=forced --frames=3000
 ```
+
+The AppKit demo accepts `--raster` for visual A/B and prints per-frame paint
+stats to stderr when `TAUSHI_DEMO_STATS=1` is set. On the current 1280x800
+editor mock at scale 2 it reports 473 commands, 4000 logical tiles and 18772
+per-tile draw entries; after the parallel payload-hash split, warmed frames
+submit in about 4-7 ms and the first frame (pipeline warm-up) in about
+18-22 ms.
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
 the Metal default. The binning pass dominates the frame cost; the paint
