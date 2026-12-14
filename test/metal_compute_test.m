@@ -63,13 +63,16 @@ static ta_GpuCommand *add_command(ta_GpuCommandType type) {
   return command;
 }
 
-static void add_rect(int x, int y, int width, int height, ta_Color color) {
+static ta_GpuCommand *add_rect(int x, int y, int width, int height,
+  ta_Color color)
+{
   ta_GpuCommand *command = add_command(TA_GPU_RECT);
   command->x = (float) x;
   command->y = (float) y;
   command->w = (float) width;
   command->h = (float) height;
   command->color = color;
+  return command;
 }
 
 static void add_texture(int x, int y, int width, int height,
@@ -145,7 +148,8 @@ static void add_triangle(void) {
 static void build_plain(TestBackend *target, int phase) {
   int offset = phase * 2;
   reset_frame();
-  add_rect(0, 0, WIDTH, HEIGHT, ta_color(28, 32, 40, 255));
+  add_rect(0, 0, WIDTH, HEIGHT,
+    ta_color(28, 32, 40, 255))->flags |= TA_GPU_FLAG_OPAQUE;
   add_rect(18 + offset, 18, 72, 40, ta_color(200, 70, 50, 255));
   add_rect(110, 24 + offset, 60, 40, ta_color(60, 170, 120, 220));
   add_texture(40, 80 + offset, 64, 64, target->image,
@@ -163,7 +167,8 @@ static void build_plain(TestBackend *target, int phase) {
 static void build_composed(TestBackend *target, int phase) {
   (void) target;
   reset_frame();
-  add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 24, 30, 255));
+  add_rect(0, 0, WIDTH, HEIGHT,
+    ta_color(20, 24, 30, 255))->flags |= TA_GPU_FLAG_OPAQUE;
   {
     ta_GpuCommand *alpha = add_command(TA_GPU_ALPHA_BEGIN);
     alpha->x = 0; alpha->y = 0; alpha->w = WIDTH; alpha->h = HEIGHT;

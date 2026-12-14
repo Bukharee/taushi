@@ -50,12 +50,13 @@ typedef struct {
   uint32_t dirty_x, dirty_y, dirty_cols, dirty_rows;
   uint32_t commands_per_tile, coarse_shift;
   uint32_t coarse_cols, coarse_rows, coarse_words;
+  uint32_t allow_solid;
   uint32_t reserved0, reserved1, reserved2;
 } TaComputeParams;
 
 /* Must match `struct TileHeader` in taushi_metal_shaders.h. */
 typedef struct {
-  uint32_t count, overflow, draws, reserved;
+  uint32_t count, overflow, draws, solid;
 } TaTileHeader;
 
 /* Must match `struct PaintCommand` in taushi_metal_shaders.h. The float4
@@ -76,7 +77,8 @@ enum {
   TA_METAL_FLAG_NOCACHE = 1u << 2,
   TA_METAL_FLAG_TRANSFORMED = 1u << 3,
   TA_METAL_FLAG_INVERTIBLE = 1u << 4,
-  TA_METAL_FLAG_TEXTURED = 1u << 5
+  TA_METAL_FLAG_TEXTURED = 1u << 5,
+  TA_METAL_FLAG_INSIDE_GROUP = 1u << 6
 };
 
 static uint32_t metal_float_bits(float value) {
@@ -1339,6 +1341,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
   int transform_depth = 0;
   int padding_stack[32];
   int padding_depth = 0;
+  int composition_depth = 0;
   int dirty_any = 0;
   uint32_t index;
 
@@ -1385,6 +1388,10 @@ static int metal_command_supported(ta_GpuCommandType type) {
     }
     if (command->type == TA_GPU_SHAPES_END && padding_depth > 0) {
       padding_depth--;
+    }
+    if ((command->type == TA_GPU_ALPHA_END ||
+        command->type == TA_GPU_SHAPES_END) && composition_depth > 0) {
+      composition_depth--;
     }
     if (command->type == TA_GPU_CLIP_SET) {
       clip = metal_rect_intersect(command_rect, screen);
@@ -1482,6 +1489,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
           command->type == TA_GPU_GLYPHS) {
         flags |= TA_METAL_FLAG_TEXTURED;
       }
+      if (composition_depth > 0) { flags |= TA_METAL_FLAG_INSIDE_GROUP; }
       paint_command->flags = flags;
       hash_value = metal_hash_command(command, visible, clip, transform0,
         transform1, flags, frame);
@@ -1523,6 +1531,10 @@ static int metal_command_supported(ta_GpuCommandType type) {
       }
       if (command->type == TA_GPU_SHAPES_BEGIN && padding_depth < 32) {
         padding_stack[padding_depth++] = metal_style_padding(command);
+      }
+      if ((command->type == TA_GPU_ALPHA_BEGIN ||
+          command->type == TA_GPU_SHAPES_BEGIN) && composition_depth < 32) {
+        composition_depth++;
       }
     }
 
@@ -1753,6 +1765,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
       scale_bits.f = _scale < 1.0f ? 1.0f : _scale;
       compute_params.reserved0 = scale_bits.u;
     }
+    compute_params.allow_solid = 1u;
     compute_params.reserved1 = _paintBlocksPerSide;
     compute_params.reserved2 = _paintBlocksPerTile;
 
@@ -1842,6 +1855,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [ce setBuffer:_tileIndices[slot] offset:0 atIndex:5];
     [ce setBuffer:_dirtyTiles[slot] offset:0 atIndex:6];
     [ce setBuffer:_dirtyCount[slot] offset:0 atIndex:7];
+    [ce setBuffer:_paintCommands[slot] offset:0 atIndex:8];
     [ce dispatchThreads:MTLSizeMake(dirty_tile_count, 1, 1)
       threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];

@@ -28,7 +28,10 @@ host.
   `taushi_bin` runs only over the dirty tile rectangle, walks the coarse bitset
   in ascending command order, exact-overlaps against the tile, appends to the
   fixed-capacity ordered list, writes the tile header and atomically appends
-  the tile to the GPU work list. `taushi_finalize` copies the work count into
+  the tile to the GPU work list. When the topmost command touching a tile is an
+  opaque, untransformed, square-corner rectangle outside every composition
+  group and covers the whole tile, the header carries its colour and the paint
+  kernel fills the tile without decoding a command list. `taushi_finalize` copies the work count into
   indirect dispatch arguments.
 - **Indirect compute paint.** One indirect threadgroup per 16x16 **device**
   pixel block. Following Vello's fine rasterizer shape, a 64-thread group
@@ -78,8 +81,8 @@ that path is still synchronous.
 | path | phase | frame time | painted tiles | GPU bin | GPU paint |
 |---|---|---:|---:|---:|---:|
 | compute | idle (digest hit) | 0.04-0.06 ms | 0 | - | - |
-| compute | local change | 0.35-0.47 ms | 12 | ~0.02 ms | ~0.02 ms |
-| compute | forced repaint | 0.62-0.66 ms | 1900 | ~0.02 ms | ~0.27-0.30 ms |
+| compute | local change | 0.32-0.35 ms | 12 | ~0.02 ms | ~0.02 ms |
+| compute | forced repaint | 0.56-0.57 ms | 1900 | ~0.02 ms | ~0.22 ms |
 | raster fallback | local change | 0.98 ms | 12 | 0.63 ms CPU | 0.29 ms CPU |
 | raster fallback | forced repaint | 1.14 ms | 1900 | 0.63 ms CPU | 0.47 ms CPU |
 
@@ -87,9 +90,11 @@ The raster rows are from the earlier run; that path is unchanged and those
 numbers are CPU encode time. An idle run creates **no command buffer and no
 dispatch**: the digest skip returns first.
 
-The forced compute repaint is ~0.62-0.66 ms with one fence wait, or ~0.36 ms of
-CPU time when submitted asynchronously; a local change drops to ~0.12-0.16 ms
-of async CPU time. The demo (473 commands, 4000 logical tiles, 18772 per-tile
+The forced compute repaint is ~0.56-0.57 ms with one fence wait, or ~0.28-0.30
+ms of CPU time when submitted asynchronously; a local change drops to
+~0.11 ms of async CPU time. 723 of the 1900 forced tiles are single-colour
+fills detected by bin, so the paint kernel can write them without decoding a
+command list. The demo (473 commands, 4000 logical tiles, 18772 per-tile
 entries) reports ~0.4-0.7 ms of submit time and ~2.2-3.2 ms painting at
 1280x800 device resolution after warm-up; frames whose derived state is
 unchanged return without a command buffer after ~0.17 ms of CPU derivation.
@@ -109,10 +114,10 @@ Tile size, paint path and a single phase are selectable:
 ```
 
 `--async` submits all frames without per-frame flushes and flushes once per
-phase; it reports CPU time per frame (0.36 ms forced, 0.12-0.16 ms local on
+phase; it reports CPU time per frame (0.28-0.30 ms forced, 0.11 ms local on
 this machine) and the last completed frame's GPU counters. Without `--async`
 the bench uses `synchronous_submit`, so the frame time includes one fence wait
-(0.62-0.66 ms forced).
+(0.56-0.57 ms forced).
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
 the Metal default. CPU derivation and the fixed submit/fence cost dominate a
