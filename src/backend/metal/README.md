@@ -27,12 +27,15 @@ host.
   previous frame's hash, and atomically appends changed tiles to the GPU work
   list. `taushi_finalize` copies the work count into indirect dispatch
   arguments.
-- **Indirect compute paint.** One threadgroup per dirty tile; each thread owns
-  one logical pixel. The painter walks the tile list front-to-back in reverse,
-  keeps a premultiplied accumulator, stops when it is opaque, isolates nested
-  alpha barriers in shader-local layers, flattens shape groups into one
-  silhouette with fill/outline/glow, and handles transforms, textures with
-  per-texture nearest/linear sampling, glyph runs, lines and triangles.
+- **Indirect compute paint.** One indirect threadgroup per 16x16 **device**
+  pixel block. Following Vello's fine rasterizer shape, a 64-thread group
+  (4x16) processes four consecutive pixels per thread, so command decode and
+  branching are amortized four ways. The painter walks the tile list
+  front-to-back in reverse, keeps a premultiplied four-lane accumulator, stops
+  when every lane is opaque, isolates nested alpha barriers in shader-local
+  layers, flattens shape groups into one silhouette with fill/outline/glow, and
+  handles transforms, textures with per-texture nearest/linear sampling, glyph
+  runs, lines and triangles.
 - **Overflow without lost pixels.** A tile whose ordered list is full sets its
   overflow bit; the painter scans the full command stream in reverse using the
   preprocessed bounds, clips and transforms. There is no raster fallback for
@@ -41,10 +44,12 @@ host.
   accepted by the compute path. A simple paint kernel without the composition
   state is selected when a frame has no groups; the complex kernel handles
   groups and nested barriers.
-- **Threadgroup adaptation.** The paint threadgroup shape is derived from the
-  compiled pipeline's `maxTotalThreadsPerThreadgroup`; the pipeline can require
-  fewer than `tile_size²` threads. A tile may therefore be painted by more than
-  one indirect threadgroup, each owning a row block.
+- **Logical damage, device paint.** The cache still bins in logical points, but
+  painting runs at device resolution. Each dirty logical tile is split into
+  16x16 device blocks (four blocks for a 32-pixel tile at scale 2) and the
+  indirect work list is multiplied by the block count. A 1-pixel/thread
+  composition kernel uses the same blocks with a 16x16 threadgroup. This keeps
+  Retina text and curves crisp without painting logical pixels.
 - **Raster fallback.** The old scissored render path remains for compute setup
   failure, tiles larger than 32 pixels, and frames which reference more than 32
   texture slots. The raster path rejects composition groups and transforms
@@ -60,23 +65,31 @@ host.
 ## Measured status
 
 MacBook Pro (M1 Pro, 16 GB), macOS 26, 800x600 logical at backing scale 2,
-161 commands, tile size 32, `--only-phase` runs of 3000 frames. GPU power is
-from `sudo bench/power_bench.sh` with `powermetrics --samplers gpu_power`.
+161 commands, default tile size 16, 3000-frame `--only-phase` runs. "Normal"
+is the bench without an external sampler; "power" is the same phase under
+`powermetrics --samplers gpu_power`. GPU power is the median of 14-20 samples.
 
-| path | phase | frame time | painted tiles | GPU power |
+| path | phase | normal frame | power frame | GPU power |
 |---|---|---:|---:|---:|
-| compute | idle (`ALLOW_SKIP`, digest hit) | 0.05 ms | 0 | no GPU samples |
-| compute | local change | 2.30 ms | 6 | ~360 mW steady |
-| compute | forced repaint | 2.55 ms | 475 | ~910 mW mean |
-| raster fallback | local change | 2.66 ms | 6 | ~370 mW steady |
-| raster fallback | forced repaint | 3.04 ms | 475 | ~870 mW mean |
+| compute | idle (`ALLOW_SKIP`, digest hit) | 0.05 ms | - | no GPU samples |
+| compute | local change | 0.91 ms | 2.46 ms | ~364 mW |
+| compute | forced repaint | 1.13 ms | 3.17 ms | ~691 mW |
+| raster fallback | local change | 0.98 ms | 2.78 ms | ~305 mW |
+| raster fallback | forced repaint | 1.15 ms | 3.13 ms | ~772 mW |
 
 An idle run produced no GPU power samples at all: the digest skip returns
-before any command buffer or dispatch is created. Paired power numbers are
-means of 13-17 powermetrics samples; the raster forced run included one 2.0 W
-outlier, so its median is lower (~800 mW).
+before any command buffer or dispatch is created. Power sampling on a laptop is
+noisy (one raster-local trial was contaminated by a background burst); the
+table uses medians and the frame times are the more stable signal. The
+compute path is at parity with the raster path for a forced repaint and faster
+for a local change, while rendering text and curves at device resolution.
 
-Tile size 16 vs 32 and the compute/raster choice are selectable in the bench:
+The Retina equivalence test renders the same plain frame through both painters
+with window-backed views at backing scale 2: only 52 of 256,000 device pixels
+differ, all on the line caps where the compute painter follows the CPU
+reference's analytic coverage and the raster path rasterizes a quad.
+
+Tile size, paint path and a single phase are selectable:
 
 ```sh
 ./build/taushi-metal-paint-bench --tile=16
@@ -84,11 +97,9 @@ Tile size 16 vs 32 and the compute/raster choice are selectable in the bench:
 ./build/taushi-metal-paint-bench --only-phase=forced --frames=3000
 ```
 
-The bill of materials is dominated by the binning pass (~1.0-1.6 ms including
-its wait) rather than the paint dispatch (~0.5-1.0 ms). On this scene the
-compute path is roughly at parity with the retained raster path; it is the
-architectural target because it owns composition, transforms and the GPU work
-list.
+Tile 16 measured slightly better than 32 in both paths on this scene; it is
+the Metal default. The binning pass dominates the frame cost; the paint
+dispatch is ~0.46 ms of the ~1.13 ms forced repaint.
 
 ## Waits and lifetime
 
@@ -116,8 +127,9 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
 - Frame ring buffers are sized from `ta_MetalConfig`. Pass matching capacities
   when the context uses a non-default budget; `NULL` uses the core defaults.
 - `ta_MetalConfig.commands_per_tile` (default 64) and `coarse_shift` (default
-  3, i.e. 8x8 tiles) size the persistent binning storage. `use_compute_paint`
-  defaults to on; set `TA_METAL_COMPUTE_PAINT_OFF` to force the raster path.
+  3, i.e. 8x8 tiles) size the persistent binning storage. `tile_size` defaults
+  to 16; `use_compute_paint` defaults to on. Set `TA_METAL_COMPUTE_PAINT_OFF`
+  to force the raster path.
 - `CAMetalLayer.contentsScale` follows the window backing scale. The tile grid
   stays in logical points while the target is device-sized; the compute painter
   writes a `scale x scale` block per logical pixel.

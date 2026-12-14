@@ -105,11 +105,11 @@ The Metal backend currently:
 3. Bins commands into ordered per-tile lists with a compute kernel, compares
    each tile fingerprint with the previous frame's and appends changed tiles to
    an atomic GPU work list.
-4. Copies the work count into indirect dispatch arguments and paints one
-   threadgroup per dirty tile with a compute shader. The painter accumulates
-   front-to-back, isolates alpha barriers and flattens shape groups in
-   shader-local state, and scans the full command stream for tiles whose list
-   overflowed.
+4. Copies the work count into indirect dispatch arguments and paints 16x16
+   device-pixel blocks with a 4x16 threadgroup (four pixels per thread). The
+   painter accumulates front-to-back, isolates alpha barriers and flattens
+   shape groups in shader-local state, and scans the full command stream for
+   tiles whose list overflowed.
 5. Uses the older scissored render path only when compute setup fails, the tile
    is larger than 32 pixels, or more than 32 texture slots are referenced.
 

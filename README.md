@@ -257,15 +257,17 @@ the component kit for its inspector gallery and control surfaces.
   persistent 3-slot frame buffers and backend scratch.
 - Metal backend: persistent BGRA8 target, **GPU coarse-cell/fine-tile binning
   with ordered command lists and an atomic dirty-tile work list**, indirect
-  compute paint over one threadgroup per dirty tile, shader-local alpha
-  barriers, combined shape-group fill/outline/glow, affine transforms
-  (inverse per pixel for shapes/textures/glyphs, forward vertices for
-  lines/triangles), textured rects/glyphs, generated lines/triangles, clips,
-  whole-frame digest skip, paint status and timing diagnostics, and
-  CAMetalLayer presentation. A simple paint kernel without composition state
-  is used when a frame has no groups; the full kernel handles nested barriers
-  and shape groups. The paint threadgroup shape adapts to the compiled
-  pipeline's thread limit. The raster path remains as a fallback for tiles
+  compute paint over 16x16 device blocks with a Vello-style 4x16 threadgroup
+  and four pixels per thread. The painter has shader-local premultiplied
+  accumulators, alpha barriers, combined shape-group fill/outline/glow,
+  affine transforms (inverse per pixel for shapes/textures/glyphs, forward
+  vertices for lines/triangles), textured rects/glyphs, generated
+  lines/triangles, clips, whole-frame digest skip, paint status and timing
+  diagnostics, and CAMetalLayer presentation. Damage is binned in logical
+  points while painting runs at device resolution, so Retina text stays crisp
+  without painting logical pixels. A simple paint kernel without composition
+  state is used when a frame has no groups; the full kernel handles nested
+  barriers and shape groups. The raster path remains as a fallback for tiles
   larger than 32 pixels, more than 32 texture slots, or compute setup failure,
   and rejects groups/transforms explicitly. A target readback API backs
   cached-vs-forced and compute-vs-raster image tests. Unsupported commands,
@@ -273,12 +275,14 @@ the component kit for its inspector gallery and control surfaces.
   instead of silently leaving stale pixels. A malformed core frame sets
   `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
 - Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
-  commands, tile 32, 3000-frame steady-state runs): a forced compute repaint
-  takes 2.55 ms/frame and samples at ~910 mW mean GPU power; the retained raster
-  path takes 3.04 ms/frame at ~870 mW. A local change takes 2.30 ms/frame at
-  ~360 mW (compute) or 2.66 ms/frame at ~370 mW (raster). An idle digest-skipped
-  frame takes 0.05 ms and produced no GPU power samples at all. See
-  `src/backend/metal/README.md` for the paired table and caveats.
+  commands, tile 16, 3000-frame steady-state runs): a forced compute repaint
+  takes 1.13 ms/frame normally and 3.17 ms/frame under powermetrics (~690 mW
+  median); the retained raster path takes 1.15 ms and 3.13 ms (~770 mW). A
+  local change takes 0.91 ms (compute) or 0.98 ms (raster), and ~360 mW under
+  sampling. An idle digest-skipped frame takes 0.05 ms and produced no GPU
+  power samples at all. The Retina equivalence test differs on 52 of 256,000
+  device pixels, all line caps. See `src/backend/metal/README.md` for the
+  paired table and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - Windows D3D12 presentation backend scaffold: the reference painter owns the
