@@ -47,9 +47,10 @@ typedef struct {
 typedef struct {
   uint32_t command_count, glyph_count, vertex_count, texture_count;
   uint32_t tile_size, cols, rows, width, height;
-  uint32_t valid, force, commands_per_tile, coarse_shift;
+  uint32_t dirty_x, dirty_y, dirty_cols, dirty_rows;
+  uint32_t commands_per_tile, coarse_shift;
   uint32_t coarse_cols, coarse_rows, coarse_words;
-  uint32_t reserved0, reserved1, reserved2, reserved3;
+  uint32_t reserved0, reserved1, reserved2;
 } TaComputeParams;
 
 /* Must match `struct TileHeader` in taushi_metal_shaders.h. */
@@ -57,13 +58,261 @@ typedef struct {
   uint32_t count, overflow, draws, reserved;
 } TaTileHeader;
 
-/* Must match `struct PaintCommand` in taushi_metal_shaders.h. */
+/* Must match `struct PaintCommand` in taushi_metal_shaders.h. The float4
+** members come first so the Metal struct needs no interior alignment padding. */
 typedef struct {
-  uint32_t type, flags, color, texture, data0, data1;
   float rect[4];
   float params[4];
+  uint32_t type, flags, color, texture, data0, data1;
   uint32_t reserved0, reserved1;
 } TaPaintCommand;
+
+typedef struct { int32_t x, y, z, w; } TaInt4;
+typedef struct { float x, y, z, w; } TaFloat4;
+
+enum {
+  TA_METAL_FLAG_OPAQUE = 1u << 0,
+  TA_METAL_FLAG_DYNAMIC = 1u << 1,
+  TA_METAL_FLAG_NOCACHE = 1u << 2,
+  TA_METAL_FLAG_TRANSFORMED = 1u << 3,
+  TA_METAL_FLAG_INVERTIBLE = 1u << 4,
+  TA_METAL_FLAG_TEXTURED = 1u << 5
+};
+
+static uint32_t metal_float_bits(float value) {
+  uint32_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+static float metal_bits_float(uint32_t bits) {
+  float value;
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+static uint32_t metal_hash_value(uint32_t hash_value, uint32_t value) {
+  return (hash_value ^ value) * 16777619u;
+}
+
+static uint32_t metal_hash_float(uint32_t hash_value, float value) {
+  return metal_hash_value(hash_value, metal_float_bits(value));
+}
+
+static TaInt4 metal_rect_of(const ta_GpuCommand *command) {
+  int left = (int) command->x;
+  int top = (int) command->y;
+  TaInt4 rect = { left, top, left + (int) command->w, top + (int) command->h };
+  return rect;
+}
+
+static TaInt4 metal_rect_intersect(TaInt4 first, TaInt4 second) {
+  int min_x = first.x > second.x ? first.x : second.x;
+  int min_y = first.y > second.y ? first.y : second.y;
+  int max_x = first.z < second.z ? first.z : second.z;
+  int max_y = first.w < second.w ? first.w : second.w;
+  if (max_x < min_x) { max_x = min_x; }
+  if (max_y < min_y) { max_y = min_y; }
+  {
+    TaInt4 rect = { min_x, min_y, max_x, max_y };
+    return rect;
+  }
+}
+
+static int metal_rect_overlaps(TaInt4 first, TaInt4 second) {
+  return first.x < second.z && first.z > second.x &&
+    first.y < second.w && first.w > second.y;
+}
+
+static void metal_dirty_union(TaInt4 *dirty, int *any, TaInt4 rect) {
+  if (rect.z <= rect.x || rect.w <= rect.y) { return; }
+  if (!*any) {
+    *dirty = rect;
+    *any = 1;
+  } else {
+    if (rect.x < dirty->x) { dirty->x = rect.x; }
+    if (rect.y < dirty->y) { dirty->y = rect.y; }
+    if (rect.z > dirty->z) { dirty->z = rect.z; }
+    if (rect.w > dirty->w) { dirty->w = rect.w; }
+  }
+}
+
+static TaFloat4 metal_transform_apply(TaFloat4 first, TaFloat4 second,
+    float x, float y) {
+  TaFloat4 point;
+  point.x = first.x * x + first.z * y + second.x;
+  point.y = first.y * x + first.w * y + second.y;
+  point.z = 0.0f;
+  point.w = 0.0f;
+  return point;
+}
+
+static void metal_transform_compose(TaFloat4 *current0, TaFloat4 *current1,
+    TaFloat4 next0, TaFloat4 next1) {
+  TaFloat4 result0;
+  TaFloat4 result1;
+  result0.x = current0->x * next0.x + current0->z * next0.y;
+  result0.y = current0->y * next0.x + current0->w * next0.y;
+  result0.z = current0->x * next0.z + current0->z * next0.w;
+  result0.w = current0->y * next0.z + current0->w * next0.w;
+  result1.x = current0->x * next1.x + current0->z * next1.y + current1->x;
+  result1.y = current0->y * next1.x + current0->w * next1.y + current1->y;
+  result1.z = 0.0f;
+  result1.w = 0.0f;
+  *current0 = result0;
+  *current1 = result1;
+}
+
+static TaInt4 metal_transform_bounds(TaInt4 rect, TaFloat4 first,
+    TaFloat4 second, uint32_t width, uint32_t height, int invertible) {
+  TaInt4 empty = { 0, 0, 0, 0 };
+  TaFloat4 p0;
+  TaFloat4 p1;
+  TaFloat4 p2;
+  TaFloat4 p3;
+  float min_x, min_y, max_x, max_y;
+  if (!invertible) { return empty; }
+  p0 = metal_transform_apply(first, second, (float) rect.x, (float) rect.y);
+  p1 = metal_transform_apply(first, second, (float) rect.z, (float) rect.y);
+  p2 = metal_transform_apply(first, second, (float) rect.x, (float) rect.w);
+  p3 = metal_transform_apply(first, second, (float) rect.z, (float) rect.w);
+  min_x = fminf(fminf(p0.x, p1.x), fminf(p2.x, p3.x));
+  min_y = fminf(fminf(p0.y, p1.y), fminf(p2.y, p3.y));
+  max_x = fmaxf(fmaxf(p0.x, p1.x), fmaxf(p2.x, p3.x));
+  max_y = fmaxf(fmaxf(p0.y, p1.y), fmaxf(p2.y, p3.y));
+  {
+    int left = (int) fminf(fmaxf(floorf(min_x), 0.0f), (float) width);
+    int top = (int) fminf(fmaxf(floorf(min_y), 0.0f), (float) height);
+    int right = (int) fminf(fmaxf(ceilf(max_x), 0.0f), (float) width);
+    int bottom = (int) fminf(fmaxf(ceilf(max_y), 0.0f), (float) height);
+    TaInt4 result;
+    if (right < left) { right = left; }
+    if (bottom < top) { bottom = top; }
+    result.x = left; result.y = top; result.z = right; result.w = bottom;
+    return result;
+  }
+}
+
+static TaInt4 metal_expand_bounds(TaInt4 rect, int padding, uint32_t width,
+    uint32_t height) {
+  TaInt4 empty = { 0, 0, 0, 0 };
+  int left, top, right, bottom;
+  TaInt4 result;
+  if (padding <= 0 || rect.z <= rect.x || rect.w <= rect.y) { return rect; }
+  left = rect.x - padding > 0 ? rect.x - padding : 0;
+  top = rect.y - padding > 0 ? rect.y - padding : 0;
+  right = rect.z + padding < (int) width ? rect.z + padding : (int) width;
+  bottom = rect.w + padding < (int) height ? rect.w + padding : (int) height;
+  if (right <= left || bottom <= top) { return empty; }
+  result.x = left; result.y = top; result.z = right; result.w = bottom;
+  return result;
+}
+
+static int metal_is_shape(uint32_t type) {
+  return type >= TA_GPU_RECT && type <= TA_GPU_DIAMOND;
+}
+
+static int metal_is_composition_boundary(uint32_t type) {
+  return type == TA_GPU_SHAPES_BEGIN || type == TA_GPU_SHAPES_END ||
+    type == TA_GPU_ALPHA_BEGIN || type == TA_GPU_ALPHA_END;
+}
+
+static int metal_style_padding(const ta_GpuCommand *command) {
+  float radius = command->p0 > command->p1 ? command->p0 : command->p1;
+  if (!(radius > 0.0f)) { return 0; }
+  if (radius > 100000.0f) { radius = 100000.0f; }
+  return (int) (radius + 0.999f) + 1;
+}
+
+static uint32_t metal_hash_command(const ta_GpuCommand *command,
+    TaInt4 visible, TaInt4 clip, TaFloat4 forward0, TaFloat4 forward1,
+    uint32_t flags, const ta_Frame *frame) {
+  uint32_t hash_value = 2166136261u;
+  uint32_t color_bits;
+  memcpy(&color_bits, &command->color, sizeof(color_bits));
+  hash_value = metal_hash_value(hash_value, command->type);
+  hash_value = metal_hash_value(hash_value, command->flags);
+  hash_value = metal_hash_float(hash_value, command->x);
+  hash_value = metal_hash_float(hash_value, command->y);
+  hash_value = metal_hash_float(hash_value, command->w);
+  hash_value = metal_hash_float(hash_value, command->h);
+  hash_value = metal_hash_value(hash_value, color_bits);
+  hash_value = metal_hash_value(hash_value, command->texture);
+  hash_value = metal_hash_float(hash_value, command->p0);
+  hash_value = metal_hash_float(hash_value, command->p1);
+  hash_value = metal_hash_float(hash_value, command->p2);
+  hash_value = metal_hash_float(hash_value, command->p3);
+  hash_value = metal_hash_value(hash_value, command->data0);
+  hash_value = metal_hash_value(hash_value, command->data1);
+  hash_value = metal_hash_float(hash_value, (float) visible.x);
+  hash_value = metal_hash_float(hash_value, (float) visible.y);
+  hash_value = metal_hash_float(hash_value, (float) (visible.z - visible.x));
+  hash_value = metal_hash_float(hash_value, (float) (visible.w - visible.y));
+  hash_value = metal_hash_float(hash_value, (float) clip.x);
+  hash_value = metal_hash_float(hash_value, (float) clip.y);
+  hash_value = metal_hash_float(hash_value, (float) (clip.z - clip.x));
+  hash_value = metal_hash_float(hash_value, (float) (clip.w - clip.y));
+  hash_value = metal_hash_float(hash_value, forward0.x);
+  hash_value = metal_hash_float(hash_value, forward0.y);
+  hash_value = metal_hash_float(hash_value, forward0.z);
+  hash_value = metal_hash_float(hash_value, forward0.w);
+  hash_value = metal_hash_float(hash_value, forward1.x);
+  hash_value = metal_hash_float(hash_value, forward1.y);
+  hash_value = metal_hash_value(hash_value, flags);
+  if (command->type == TA_GPU_TEXTURE || command->type == TA_GPU_GLYPHS) {
+    uint32_t index;
+    for (index = 0; index < frame->texture_count; index++) {
+      if (frame->textures[index].id == command->texture) {
+        hash_value = metal_hash_value(hash_value,
+          (uint32_t) frame->textures[index].revision);
+        hash_value = metal_hash_value(hash_value,
+          (uint32_t) (frame->textures[index].revision >> 32));
+        break;
+      }
+    }
+  }
+  return hash_value;
+}
+
+static uint32_t metal_hash_payload(uint32_t hash_value,
+    const ta_GpuCommand *command, const ta_Frame *frame) {
+  if (command->type == TA_GPU_GLYPHS) {
+    uint32_t first = command->data0;
+    uint32_t count = command->data1;
+    if (first <= frame->glyph_count && count <= frame->glyph_count - first) {
+      uint32_t index;
+      for (index = 0; index < count; index++) {
+        const ta_Glyph *glyph = &frame->glyphs[first + index];
+        hash_value = metal_hash_float(hash_value, glyph->x);
+        hash_value = metal_hash_float(hash_value, glyph->y);
+        hash_value = metal_hash_float(hash_value, glyph->w);
+        hash_value = metal_hash_float(hash_value, glyph->h);
+        hash_value = metal_hash_float(hash_value, glyph->u0);
+        hash_value = metal_hash_float(hash_value, glyph->v0);
+        hash_value = metal_hash_float(hash_value, glyph->u1);
+        hash_value = metal_hash_float(hash_value, glyph->v1);
+      }
+    }
+  }
+  if (command->type == TA_GPU_LINES || command->type == TA_GPU_TRIANGLES) {
+    uint32_t first = command->data0;
+    uint32_t count = command->data1;
+    if (first <= frame->vertex_count && count <= frame->vertex_count - first) {
+      uint32_t index;
+      for (index = 0; index < count; index++) {
+        const ta_Vertex *vertex = &frame->vertices[first + index];
+        uint32_t color_bits;
+        memcpy(&color_bits, &vertex->color, sizeof(color_bits));
+        hash_value = metal_hash_float(hash_value, vertex->x);
+        hash_value = metal_hash_float(hash_value, vertex->y);
+        hash_value = metal_hash_float(hash_value, vertex->u);
+        hash_value = metal_hash_float(hash_value, vertex->v);
+        hash_value = metal_hash_value(hash_value, color_bits);
+      }
+    }
+  }
+  return hash_value;
+}
 
 static int min_int(int a, int b) { return a < b ? a : b; }
 static int max_int(int a, int b) { return a > b ? a : b; }
@@ -240,9 +489,7 @@ typedef struct {
 @property (nonatomic, strong) id<MTLRenderPipelineState> uiPipeline;
 @property (nonatomic, strong) id<MTLRenderPipelineState> clearPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> cachePipeline;
-@property (nonatomic, strong) id<MTLComputePipelineState> preprocessPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> binPipeline;
-@property (nonatomic, strong) id<MTLComputePipelineState> hashPayloadsPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> finalizePipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> paintPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> paintSimplePipeline;
@@ -319,13 +566,11 @@ typedef struct {
   id<MTLBuffer> _commandHashes[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _commandBounds[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _commandClips[TA_METAL_FRAME_SLOTS];
-  id<MTLBuffer> _commandFlags[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _commandTransforms[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _paintCommands[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _coarseBits[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _tileHeaders[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _tileIndices[TA_METAL_FRAME_SLOTS];
-  id<MTLBuffer> _tileDirty[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _dirtyTiles[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _dirtyCount[TA_METAL_FRAME_SLOTS];
   id<MTLBuffer> _indirectArguments[TA_METAL_FRAME_SLOTS];
@@ -341,6 +586,8 @@ typedef struct {
   int _deviceError;
   int _synchronousSubmit;
   uint64_t _signalValue;
+  uint32_t _slotCommandCount[TA_METAL_FRAME_SLOTS];
+  int _lastFrameUsedBin;
   BOOL _computeReady;
   NSUInteger _computeTiles;
   uint32_t _computeCoarseCols;
@@ -478,14 +725,6 @@ typedef struct {
     newComputePipelineStateWithFunction:
       [library newFunctionWithName:@"cache_kernel"] error:&error];
   if (!_cachePipeline) { NSLog(@"taushi metal cache pipeline: %@", error); return nil; }
-  _preprocessPipeline = compute_library ? [_device
-    newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_preprocess"] error:&error]
-    : nil;
-  _hashPayloadsPipeline = compute_library ? [_device
-    newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_hash_payloads"]
-      error:&error] : nil;
   _binPipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
       [compute_library newFunctionWithName:@"taushi_bin"] error:&error] : nil;
@@ -502,8 +741,7 @@ typedef struct {
       [compute_library newFunctionWithName:@"taushi_paint_simple"]
       error:&error] : nil;
   if (!_cachePipeline &&
-      (!_preprocessPipeline || !_hashPayloadsPipeline || !_binPipeline ||
-       !_finalizePipeline)) {
+      (!_binPipeline || !_finalizePipeline)) {
     NSLog(@"taushi metal: no usable cache pipeline: %@", error);
     return nil;
   }
@@ -648,9 +886,6 @@ typedef struct {
     _commandClips[slot] = [_device newBufferWithLength:
       (NSUInteger) _maxCommands * 4u * sizeof(int32_t)
       options:MTLResourceStorageModeShared];
-    _commandFlags[slot] = [_device newBufferWithLength:
-      (NSUInteger) _maxCommands * sizeof(uint32_t)
-      options:MTLResourceStorageModeShared];
     _commandTransforms[slot] = [_device newBufferWithLength:
       (NSUInteger) _maxCommands * 4u * sizeof(float) * 4u
       options:MTLResourceStorageModeShared];
@@ -663,8 +898,6 @@ typedef struct {
       tiles * sizeof(TaTileHeader) options:MTLResourceStorageModeShared];
     _tileIndices[slot] = [_device newBufferWithLength:(NSUInteger) list_entries *
       sizeof(uint32_t) options:MTLResourceStorageModeShared];
-    _tileDirty[slot] = [_device newBufferWithLength:tiles * sizeof(uint32_t)
-      options:MTLResourceStorageModeShared];
     _dirtyTiles[slot] = [_device newBufferWithLength:tiles * sizeof(uint32_t)
       options:MTLResourceStorageModeShared];
     _dirtyCount[slot] = [_device newBufferWithLength:sizeof(uint32_t)
@@ -680,10 +913,10 @@ typedef struct {
   }
   for (NSUInteger slot = 0; slot < TA_METAL_FRAME_SLOTS; slot++) {
     if (!_commandHashes[slot] || !_commandBounds[slot] ||
-        !_commandClips[slot] || !_commandFlags[slot] ||
+        !_commandClips[slot] ||
         !_commandTransforms[slot] || !_paintCommands[slot] ||
         !_coarseBits[slot] || !_tileHeaders[slot] ||
-        !_tileIndices[slot] || !_tileDirty[slot] || !_dirtyTiles[slot] ||
+        !_tileIndices[slot] || !_dirtyTiles[slot] ||
         !_dirtyCount[slot] || !_indirectArguments[slot]) {
       return NO;
     }
@@ -998,7 +1231,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
   completed->tiles_skipped = completed->tiles_total;
   if (pending->uses_bin) {
     TaTileHeader *headers = (TaTileHeader*) _tileHeaders[slot].contents;
-    uint32_t *dirty_flags = (uint32_t*) _tileDirty[slot].contents;
+    uint32_t *dirty_tiles = (uint32_t*) _dirtyTiles[slot].contents;
     uint32_t commands_binned = 0;
     uint32_t max_per_tile = 0;
     uint32_t overflows = 0;
@@ -1008,19 +1241,19 @@ static int metal_command_supported(ta_GpuCommandType type) {
     if (dirty_count > pending->tile_total) {
       dirty_count = pending->tile_total;
     }
-    for (index = 0; index < pending->tile_total; index++) {
-      if (headers[index].overflow) {
+    for (index = 0; index < dirty_count; index++) {
+      uint32_t tile_index = dirty_tiles[index];
+      if (tile_index >= pending->tile_total) { continue; }
+      if (headers[tile_index].overflow) {
         commands_binned += pending->command_count;
         overflows++;
       } else {
-        commands_binned += headers[index].count;
-        if (headers[index].count > max_per_tile) {
-          max_per_tile = headers[index].count;
+        commands_binned += headers[tile_index].count;
+        if (headers[tile_index].count > max_per_tile) {
+          max_per_tile = headers[tile_index].count;
         }
       }
-      if (dirty_flags[index]) {
-        draws_encoded += headers[index].draws;
-      }
+      draws_encoded += headers[tile_index].draws;
     }
     completed->commands_binned = commands_binned;
     completed->max_commands_per_tile = max_per_tile;
@@ -1074,6 +1307,259 @@ static int metal_command_supported(ta_GpuCommandType type) {
 }
 
 
+/* Replays the display list on the CPU. The derived arrays are small enough
+** that a serial pass costs microseconds, while a single GPU thread replaying
+** the same stacks costs hundreds of microseconds. The dirty rectangle is the
+** union of every changed command's old and new bounds, so the GPU only bins
+** the tiles that can contain changed pixels. */
+- (void)deriveComputeState:(const ta_Frame*)frame slot:(uint32_t)slot
+    previousValid:(BOOL)previous_valid previousSlot:(uint32_t)previous_slot
+    dirty:(TaInt4*)dirty {
+  TaPaintCommand *paint_commands =
+    (TaPaintCommand*) _paintCommands[slot].contents;
+  uint32_t *hashes = (uint32_t*) _commandHashes[slot].contents;
+  TaInt4 *bounds = (TaInt4*) _commandBounds[slot].contents;
+  TaInt4 *clips = (TaInt4*) _commandClips[slot].contents;
+  float *transforms = (float*) _commandTransforms[slot].contents;
+  uint32_t *coarse_bits = (uint32_t*) _coarseBits[slot].contents;
+  const uint32_t *previous_hashes = previous_valid
+    ? (const uint32_t*) _commandHashes[previous_slot].contents : NULL;
+  const TaInt4 *previous_bounds = previous_valid
+    ? (const TaInt4*) _commandBounds[previous_slot].contents : NULL;
+  uint32_t previous_count = 0;
+  uint32_t coarse_cells;
+  TaInt4 screen = { 0, 0, _width, _height };
+  TaInt4 clip = screen;
+  TaInt4 clip_stack[32];
+  int clip_depth = 0;
+  TaFloat4 transform0 = { 1.0f, 0.0f, 0.0f, 1.0f };
+  TaFloat4 transform1 = { 0.0f, 0.0f, 0.0f, 0.0f };
+  TaFloat4 transform_stack0[32];
+  TaFloat4 transform_stack1[32];
+  int transform_depth = 0;
+  int padding_stack[32];
+  int padding_depth = 0;
+  int dirty_any = 0;
+  uint32_t index;
+
+  dirty->x = 0; dirty->y = 0; dirty->z = 0; dirty->w = 0;
+  if (previous_valid) {
+    previous_count = _slotCommandCount[previous_slot];
+    if (previous_count > _maxCommands) { previous_count = _maxCommands; }
+  }
+  coarse_cells = _computeCoarseCols * _computeCoarseRows * _computeCoarseWords;
+  memset(coarse_bits, 0, (size_t) coarse_cells * sizeof(uint32_t));
+
+  for (index = 0; index < frame->command_count; index++) {
+    const ta_GpuCommand *command = &frame->commands[index];
+    TaPaintCommand *paint_command = &paint_commands[index];
+    TaInt4 command_rect = metal_rect_of(command);
+    TaInt4 visible;
+    uint32_t flags = 0;
+    uint32_t hash_value;
+
+    paint_command->type = command->type;
+    paint_command->flags = 0;
+    memcpy(&paint_command->color, &command->color, sizeof(uint32_t));
+    paint_command->texture = command->texture;
+    paint_command->data0 = command->data0;
+    paint_command->data1 = command->data1;
+    paint_command->rect[0] = command->x;
+    paint_command->rect[1] = command->y;
+    paint_command->rect[2] = command->w;
+    paint_command->rect[3] = command->h;
+    paint_command->params[0] = command->p0;
+    paint_command->params[1] = command->p1;
+    paint_command->params[2] = command->p2;
+    paint_command->params[3] = command->p3;
+    paint_command->reserved0 = 0;
+    paint_command->reserved1 = 0;
+
+    if (command->flags & TA_GPU_FLAG_OPAQUE) {
+      flags |= TA_METAL_FLAG_OPAQUE;
+    }
+    if (command->flags & TA_GPU_FLAG_DYNAMIC) {
+      flags |= TA_METAL_FLAG_DYNAMIC;
+    } else if (command->flags & TA_GPU_FLAG_NOCACHE) {
+      flags |= TA_METAL_FLAG_NOCACHE;
+    }
+    if (command->type == TA_GPU_SHAPES_END && padding_depth > 0) {
+      padding_depth--;
+    }
+    if (command->type == TA_GPU_CLIP_SET) {
+      clip = metal_rect_intersect(command_rect, screen);
+      clip_depth = 0;
+      hashes[index] = 0;
+      bounds[index].x = 0; bounds[index].y = 0;
+      bounds[index].z = 0; bounds[index].w = 0;
+      clips[index] = clip;
+      continue;
+    }
+    if (command->type == TA_GPU_CLIP_PUSH) {
+      if (clip_depth < 32) { clip_stack[clip_depth++] = clip; }
+      clip = metal_rect_intersect(clip,
+        metal_rect_intersect(command_rect, screen));
+      hashes[index] = 0;
+      bounds[index].x = 0; bounds[index].y = 0;
+      bounds[index].z = 0; bounds[index].w = 0;
+      clips[index] = clip;
+      continue;
+    }
+    if (command->type == TA_GPU_CLIP_POP) {
+      if (clip_depth > 0) { clip = clip_stack[--clip_depth]; }
+      hashes[index] = 0;
+      bounds[index].x = 0; bounds[index].y = 0;
+      bounds[index].z = 0; bounds[index].w = 0;
+      clips[index] = clip;
+      continue;
+    }
+    if (command->type == TA_GPU_TRANSFORM_PUSH) {
+      TaFloat4 next0 = { command->p0, command->p1, command->p2, command->p3 };
+      TaFloat4 next1 = { metal_bits_float(command->data0),
+        metal_bits_float(command->data1), 0.0f, 0.0f };
+      if (transform_depth < 32) {
+        transform_stack0[transform_depth] = transform0;
+        transform_stack1[transform_depth] = transform1;
+        transform_depth++;
+      }
+      metal_transform_compose(&transform0, &transform1, next0, next1);
+      hashes[index] = 0;
+      bounds[index].x = 0; bounds[index].y = 0;
+      bounds[index].z = 0; bounds[index].w = 0;
+      clips[index] = clip;
+      continue;
+    }
+    if (command->type == TA_GPU_TRANSFORM_POP) {
+      if (transform_depth > 0) {
+        transform_depth--;
+        transform0 = transform_stack0[transform_depth];
+        transform1 = transform_stack1[transform_depth];
+      }
+      hashes[index] = 0;
+      bounds[index].x = 0; bounds[index].y = 0;
+      bounds[index].z = 0; bounds[index].w = 0;
+      clips[index] = clip;
+      continue;
+    }
+
+    {
+      int invertible = fabsf(transform0.x * transform0.w -
+        transform0.y * transform0.z) > 1.0e-9f;
+      float determinant = invertible
+        ? transform0.x * transform0.w - transform0.y * transform0.z : 1.0f;
+      TaFloat4 inverse0;
+      TaFloat4 inverse1;
+      TaInt4 transformed;
+      inverse0.x = invertible ? transform0.w / determinant : 1.0f;
+      inverse0.y = invertible ? -transform0.y / determinant : 0.0f;
+      inverse0.z = invertible ? -transform0.z / determinant : 0.0f;
+      inverse0.w = invertible ? transform0.x / determinant : 1.0f;
+      inverse1.x = invertible
+        ? -(inverse0.x * transform1.x + inverse0.z * transform1.y) : 0.0f;
+      inverse1.y = invertible
+        ? -(inverse0.y * transform1.x + inverse0.w * transform1.y) : 0.0f;
+      inverse1.z = 0.0f;
+      inverse1.w = 0.0f;
+      transformed = metal_transform_bounds(command_rect, transform0,
+        transform1, (uint32_t) _width, (uint32_t) _height, invertible);
+      if (metal_is_composition_boundary(command->type)) {
+        visible = metal_rect_intersect(transformed, screen);
+      } else {
+        visible = metal_rect_intersect(transformed, clip);
+      }
+      if (padding_depth > 0 && metal_is_shape(command->type)) {
+        visible = metal_expand_bounds(visible,
+          padding_stack[padding_depth - 1], (uint32_t) _width,
+          (uint32_t) _height);
+      }
+      if (transform0.x != 1.0f || transform0.y != 0.0f ||
+          transform0.z != 0.0f || transform0.w != 1.0f ||
+          transform1.x != 0.0f || transform1.y != 0.0f) {
+        flags |= TA_METAL_FLAG_TRANSFORMED;
+      }
+      if (invertible) { flags |= TA_METAL_FLAG_INVERTIBLE; }
+      if (command->type == TA_GPU_TEXTURE ||
+          command->type == TA_GPU_GLYPHS) {
+        flags |= TA_METAL_FLAG_TEXTURED;
+      }
+      paint_command->flags = flags;
+      hash_value = metal_hash_command(command, visible, clip, transform0,
+        transform1, flags, frame);
+      hash_value = metal_hash_payload(hash_value, command, frame);
+      hashes[index] = hash_value;
+      bounds[index] = visible;
+      clips[index] = clip;
+      transforms[index * 16 + 0] = transform0.x;
+      transforms[index * 16 + 1] = transform0.y;
+      transforms[index * 16 + 2] = transform0.z;
+      transforms[index * 16 + 3] = transform0.w;
+      transforms[index * 16 + 4] = transform1.x;
+      transforms[index * 16 + 5] = transform1.y;
+      transforms[index * 16 + 6] = transform1.z;
+      transforms[index * 16 + 7] = transform1.w;
+      transforms[index * 16 + 8] = inverse0.x;
+      transforms[index * 16 + 9] = inverse0.y;
+      transforms[index * 16 + 10] = inverse0.z;
+      transforms[index * 16 + 11] = inverse0.w;
+      transforms[index * 16 + 12] = inverse1.x;
+      transforms[index * 16 + 13] = inverse1.y;
+      transforms[index * 16 + 14] = inverse1.z;
+      transforms[index * 16 + 15] = inverse1.w;
+      if (metal_rect_overlaps(visible, screen)) {
+        int first_x = (visible.x / _tileSize) >> _coarseShift;
+        int first_y = (visible.y / _tileSize) >> _coarseShift;
+        int last_x = ((visible.z - 1) / _tileSize) >> _coarseShift;
+        int last_y = ((visible.w - 1) / _tileSize) >> _coarseShift;
+        int cell_y;
+        for (cell_y = first_y; cell_y <= last_y; cell_y++) {
+          int cell_x;
+          for (cell_x = first_x; cell_x <= last_x; cell_x++) {
+            uint32_t cell = (uint32_t) cell_y * _computeCoarseCols +
+              (uint32_t) cell_x;
+            coarse_bits[cell * _computeCoarseWords + (index >> 5)] |=
+              1u << (index & 31u);
+          }
+        }
+      }
+      if (command->type == TA_GPU_SHAPES_BEGIN && padding_depth < 32) {
+        padding_stack[padding_depth++] = metal_style_padding(command);
+      }
+    }
+
+    if (previous_valid) {
+      if (index >= previous_count) {
+        metal_dirty_union(dirty, &dirty_any, visible);
+      } else {
+        int changed = hashes[index] != previous_hashes[index] ||
+          bounds[index].x != previous_bounds[index].x ||
+          bounds[index].y != previous_bounds[index].y ||
+          bounds[index].z != previous_bounds[index].z ||
+          bounds[index].w != previous_bounds[index].w;
+        if (changed) {
+          metal_dirty_union(dirty, &dirty_any, visible);
+          metal_dirty_union(dirty, &dirty_any, previous_bounds[index]);
+        }
+        if (flags & (TA_METAL_FLAG_DYNAMIC | TA_METAL_FLAG_NOCACHE)) {
+          metal_dirty_union(dirty, &dirty_any, visible);
+        }
+      }
+    }
+  }
+
+  if (!previous_valid) {
+    *dirty = screen;
+    dirty_any = 1;
+  } else {
+    for (index = frame->command_count; index < previous_count; index++) {
+      metal_dirty_union(dirty, &dirty_any, previous_bounds[index]);
+    }
+  }
+  if (!dirty_any) {
+    dirty->x = 0; dirty->y = 0; dirty->z = 0; dirty->w = 0;
+  }
+}
+
+
 - (int)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats {
   TaCacheParams params;
   TaComputeParams compute_params;
@@ -1095,6 +1581,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
   uint32_t vert_count = 0;
   uint32_t draw_count = 0;
   uint32_t slot;
+  uint32_t prev_slot = 0;
   ta_Rect clip = rect_make(0, 0, _width, _height);
   ta_Rect stack[32];
   int depth = 0;
@@ -1106,8 +1593,15 @@ static int metal_command_supported(ta_GpuCommandType type) {
   BOOL use_bin;
   BOOL compute_paint;
   BOOL simple_paint = NO;
+  BOOL merged_from_bin;
   id<MTLComputePipelineState> paint_pipeline = nil;
   uint32_t tile_total;
+  TaInt4 dirty;
+  uint32_t dirty_left = 0;
+  uint32_t dirty_top = 0;
+  uint32_t dirty_width = 0;
+  uint32_t dirty_height = 0;
+  uint32_t dirty_tile_count = 0;
 
   memset(stats, 0, sizeof(*stats));
   stats->status = TA_PAINT_STATUS_SKIPPED;
@@ -1128,13 +1622,11 @@ static int metal_command_supported(ta_GpuCommandType type) {
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
   use_bin = _computeReady && _computeTiles == (NSUInteger) tile_total &&
-    _preprocessPipeline && _hashPayloadsPipeline && _binPipeline &&
-    _finalizePipeline &&
+    _binPipeline && _finalizePipeline &&
     _commandHashes[0] && _commandBounds[0] && _commandClips[0] &&
-    _commandFlags[0] && _commandTransforms[0] && _paintCommands[0] &&
+    _commandTransforms[0] && _paintCommands[0] &&
     _coarseBits[0] && _tileHeaders[0] && _tileIndices[0] &&
-    _tileDirty[0] && _dirtyTiles[0] && _dirtyCount[0] &&
-    _indirectArguments[0];
+    _dirtyTiles[0] && _dirtyCount[0] && _indirectArguments[0];
   if (!use_bin && (!_cachePipeline || !_dirtyBuf)) {
     stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
     return TA_PAINT_STATUS_ERROR_DEVICE;
@@ -1164,6 +1656,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
     paint_pipeline = simple_paint ? _paintSimplePipeline : _paintPipeline;
   }
   if (!compute_paint) {
+    use_bin = NO;
     for (i = 0; i < frame->command_count; i++) {
       if (!metal_command_supported(frame->commands[i].type)) {
         _cacheValid = NO;
@@ -1196,6 +1689,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     _lastFrameDigest = digest;
     _hasFrameDigest = YES;
   }
+  merged_from_bin = _lastFrameUsedBin != 0;
+  _lastFrameUsedBin = 0;
 
   {
     uint64_t frame_index = _frameIndex;
@@ -1207,6 +1702,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     prev_buf = _hashes[(frame_index + TA_METAL_FRAME_SLOTS - 1) %
       TA_METAL_FRAME_SLOTS];
     cur_buf = _hashes[slot];
+    prev_slot = (uint32_t) ((frame_index + TA_METAL_FRAME_SLOTS - 1) %
+      TA_METAL_FRAME_SLOTS);
   }
   cmd_buf = _cmdBufs[slot];
   glyph_buf = _glyphBufs[slot];
@@ -1233,53 +1730,98 @@ static int metal_command_supported(ta_GpuCommandType type) {
     frame->vertex_count * (uint32_t) sizeof(ta_Vertex) +
     frame->texture_count * (uint32_t) sizeof(ta_TextureRevision);
 
-  params.cmd_count = frame->command_count;
-  params.glyph_count = frame->glyph_count;
-  params.vert_count = frame->vertex_count;
-  params.tex_count = frame->texture_count;
-  params.tile_size = (uint32_t) _tileSize;
-  params.cols = (uint32_t) _cols;
-  params.rows = (uint32_t) _rows;
-  params.width = (uint32_t) _width;
-  params.height = (uint32_t) _height;
-  params.valid = (_cacheValid &&
-    !(frame->flags & TA_FRAME_FORCE_PAINT)) ? 1u : 0u;
-
-  memset(&compute_params, 0, sizeof(compute_params));
-  compute_params.command_count = frame->command_count;
-  compute_params.glyph_count = frame->glyph_count;
-  compute_params.vertex_count = frame->vertex_count;
-  compute_params.texture_count = frame->texture_count;
-  compute_params.tile_size = (uint32_t) _tileSize;
-  compute_params.cols = (uint32_t) _cols;
-  compute_params.rows = (uint32_t) _rows;
-  compute_params.width = (uint32_t) _width;
-  compute_params.height = (uint32_t) _height;
-  compute_params.valid = params.valid;
-  compute_params.force = (frame->flags & TA_FRAME_FORCE_PAINT) ? 1u : 0u;
-  compute_params.commands_per_tile = _commandsPerTile;
-  compute_params.coarse_shift = _coarseShift;
-  compute_params.coarse_cols = _computeCoarseCols;
-  compute_params.coarse_rows = _computeCoarseRows;
-  compute_params.coarse_words = _computeCoarseWords;
   {
-    union { float f; uint32_t u; } scale_bits;
-    scale_bits.f = _scale < 1.0f ? 1.0f : _scale;
-    compute_params.reserved0 = scale_bits.u;
-  }
-  compute_params.reserved1 = _paintBlocksPerSide;
-  compute_params.reserved2 = _paintBlocksPerTile;
+    BOOL previous_valid = merged_from_bin && _cacheValid &&
+      !(frame->flags & TA_FRAME_FORCE_PAINT);
+    memset(&compute_params, 0, sizeof(compute_params));
+    compute_params.command_count = frame->command_count;
+    compute_params.glyph_count = frame->glyph_count;
+    compute_params.vertex_count = frame->vertex_count;
+    compute_params.texture_count = frame->texture_count;
+    compute_params.tile_size = (uint32_t) _tileSize;
+    compute_params.cols = (uint32_t) _cols;
+    compute_params.rows = (uint32_t) _rows;
+    compute_params.width = (uint32_t) _width;
+    compute_params.height = (uint32_t) _height;
+    compute_params.commands_per_tile = _commandsPerTile;
+    compute_params.coarse_shift = _coarseShift;
+    compute_params.coarse_cols = _computeCoarseCols;
+    compute_params.coarse_rows = _computeCoarseRows;
+    compute_params.coarse_words = _computeCoarseWords;
+    {
+      union { float f; uint32_t u; } scale_bits;
+      scale_bits.f = _scale < 1.0f ? 1.0f : _scale;
+      compute_params.reserved0 = scale_bits.u;
+    }
+    compute_params.reserved1 = _paintBlocksPerSide;
+    compute_params.reserved2 = _paintBlocksPerTile;
 
-  phase_start = metal_now_ms();
+    params.cmd_count = frame->command_count;
+    params.glyph_count = frame->glyph_count;
+    params.vert_count = frame->vertex_count;
+    params.tex_count = frame->texture_count;
+    params.tile_size = (uint32_t) _tileSize;
+    params.cols = (uint32_t) _cols;
+    params.rows = (uint32_t) _rows;
+    params.width = (uint32_t) _width;
+    params.height = (uint32_t) _height;
+    params.valid = (_cacheValid &&
+      !(frame->flags & TA_FRAME_FORCE_PAINT)) ? 1u : 0u;
+
+    phase_start = metal_now_ms();
+    if (use_bin) {
+      [self deriveComputeState:frame slot:slot previousValid:previous_valid
+        previousSlot:prev_slot dirty:&dirty];
+      stats->hash_time_ms = metal_now_ms() - phase_start;
+      if (dirty.z > dirty.x && dirty.w > dirty.y) {
+        dirty_left = (uint32_t) (dirty.x / _tileSize);
+        dirty_top = (uint32_t) (dirty.y / _tileSize);
+        dirty_width = (uint32_t) ((dirty.z - 1) / _tileSize) -
+          dirty_left + 1u;
+        dirty_height = (uint32_t) ((dirty.w - 1) / _tileSize) -
+          dirty_top + 1u;
+        if (dirty_left >= (uint32_t) _cols) {
+          dirty_left = (uint32_t) _cols - 1u;
+        }
+        if (dirty_top >= (uint32_t) _rows) {
+          dirty_top = (uint32_t) _rows - 1u;
+        }
+        if (dirty_left + dirty_width > (uint32_t) _cols) {
+          dirty_width = (uint32_t) _cols - dirty_left;
+        }
+        if (dirty_top + dirty_height > (uint32_t) _rows) {
+          dirty_height = (uint32_t) _rows - dirty_top;
+        }
+      }
+      dirty_tile_count = dirty_width * dirty_height;
+      if (dirty_tile_count == 0) {
+        _cacheValid = YES;
+        _slotCommandCount[slot] = frame->command_count;
+        _lastFrameUsedBin = 1;
+        if (!(frame->flags & TA_FRAME_ALLOW_SKIP)) { _hasFrameDigest = NO; }
+        stats->tiles_painted = 0;
+        stats->tiles_skipped = stats->tiles_total;
+        stats->frame_id = frame->frame_id;
+        stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
+        stats->submit_time_ms = metal_now_ms() - submit_start;
+        stats->status = TA_PAINT_STATUS_SKIPPED;
+        if (!_hasLastStats || frame->frame_id >= _lastStats.frame_id) {
+          _lastStats = *stats;
+          _hasLastStats = 1;
+        }
+        return TA_PAINT_STATUS_SKIPPED;
+      }
+      compute_params.dirty_x = dirty_left;
+      compute_params.dirty_y = dirty_top;
+      compute_params.dirty_cols = dirty_width;
+      compute_params.dirty_rows = dirty_height;
+      *(uint32_t*) _dirtyCount[slot].contents = 0;
+    }
+  }
+
   cb = [_queue commandBuffer];
   if (use_bin) {
-    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-    [blit fillBuffer:_coarseBits[slot] range:NSMakeRange(0, _coarseBits[slot].length)
-      value:0];
-    [blit fillBuffer:_dirtyCount[slot] range:NSMakeRange(0, _dirtyCount[slot].length)
-      value:0];
-    [blit endEncoding];
-    if (compute_paint && _timestamps[slot]) {
+    if (_timestamps[slot]) {
       MTLComputePassDescriptor *cache_pass =
         [MTLComputePassDescriptor computePassDescriptor];
       MTLComputePassSampleBufferAttachmentDescriptor *attachment =
@@ -1291,48 +1833,16 @@ static int metal_command_supported(ta_GpuCommandType type) {
     } else {
       ce = [cb computeCommandEncoder];
     }
-    [ce setComputePipelineState:_preprocessPipeline];
-    [ce setBuffer:cmd_buf offset:0 atIndex:0];
-    [ce setBuffer:glyph_buf offset:0 atIndex:1];
-    [ce setBuffer:vert_buf offset:0 atIndex:2];
-    [ce setBuffer:tex_buf offset:0 atIndex:3];
-    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:4];
-    [ce setBuffer:_commandHashes[slot] offset:0 atIndex:5];
-    [ce setBuffer:_commandBounds[slot] offset:0 atIndex:6];
-    [ce setBuffer:_commandClips[slot] offset:0 atIndex:7];
-    [ce setBuffer:_commandFlags[slot] offset:0 atIndex:8];
-    [ce setBuffer:_commandTransforms[slot] offset:0 atIndex:9];
-    [ce setBuffer:_coarseBits[slot] offset:0 atIndex:10];
-    [ce setBuffer:_paintCommands[slot] offset:0 atIndex:11];
-    [ce dispatchThreads:MTLSizeMake(1, 1, 1)
-      threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
-    [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
-    [ce setComputePipelineState:_hashPayloadsPipeline];
-    [ce setBuffer:cmd_buf offset:0 atIndex:0];
-    [ce setBuffer:glyph_buf offset:0 atIndex:1];
-    [ce setBuffer:vert_buf offset:0 atIndex:2];
-    [ce setBuffer:tex_buf offset:0 atIndex:3];
-    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:4];
-    [ce setBuffer:_commandHashes[slot] offset:0 atIndex:5];
-    [ce dispatchThreads:MTLSizeMake(frame->command_count, 1, 1)
-      threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-    [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
     [ce setComputePipelineState:_binPipeline];
     [ce setBuffer:cmd_buf offset:0 atIndex:0];
     [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:1];
-    [ce setBuffer:_commandHashes[slot] offset:0 atIndex:2];
-    [ce setBuffer:_commandBounds[slot] offset:0 atIndex:3];
-    [ce setBuffer:_commandClips[slot] offset:0 atIndex:4];
-    [ce setBuffer:_commandFlags[slot] offset:0 atIndex:5];
-    [ce setBuffer:_coarseBits[slot] offset:0 atIndex:6];
-    [ce setBuffer:prev_buf offset:0 atIndex:7];
-    [ce setBuffer:cur_buf offset:0 atIndex:8];
-    [ce setBuffer:_tileHeaders[slot] offset:0 atIndex:9];
-    [ce setBuffer:_tileIndices[slot] offset:0 atIndex:10];
-    [ce setBuffer:_tileDirty[slot] offset:0 atIndex:11];
-    [ce setBuffer:_dirtyTiles[slot] offset:0 atIndex:12];
-    [ce setBuffer:_dirtyCount[slot] offset:0 atIndex:13];
-    [ce dispatchThreads:MTLSizeMake(tile_total, 1, 1)
+    [ce setBuffer:_commandBounds[slot] offset:0 atIndex:2];
+    [ce setBuffer:_coarseBits[slot] offset:0 atIndex:3];
+    [ce setBuffer:_tileHeaders[slot] offset:0 atIndex:4];
+    [ce setBuffer:_tileIndices[slot] offset:0 atIndex:5];
+    [ce setBuffer:_dirtyTiles[slot] offset:0 atIndex:6];
+    [ce setBuffer:_dirtyCount[slot] offset:0 atIndex:7];
+    [ce dispatchThreads:MTLSizeMake(dirty_tile_count, 1, 1)
       threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
     [ce setComputePipelineState:_finalizePipeline];
@@ -1371,23 +1881,20 @@ static int metal_command_supported(ta_GpuCommandType type) {
       [ce setBuffer:cmd_buf offset:0 atIndex:0];
       [ce setBuffer:glyph_buf offset:0 atIndex:1];
       [ce setBuffer:vert_buf offset:0 atIndex:2];
-      [ce setBuffer:tex_buf offset:0 atIndex:3];
       [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:4];
       [ce setBuffer:_commandBounds[slot] offset:0 atIndex:5];
       [ce setBuffer:_commandClips[slot] offset:0 atIndex:6];
-      [ce setBuffer:_commandFlags[slot] offset:0 atIndex:7];
       [ce setBuffer:_commandTransforms[slot] offset:0 atIndex:8];
       [ce setBuffer:_tileHeaders[slot] offset:0 atIndex:9];
       [ce setBuffer:_tileIndices[slot] offset:0 atIndex:10];
       [ce setBuffer:_dirtyTiles[slot] offset:0 atIndex:11];
       [ce setBuffer:_textureFlags offset:0 atIndex:12];
-      [ce setBuffer:_paintCommands[slot] offset:0 atIndex:14];
+      [ce setBuffer:_paintCommands[slot] offset:0 atIndex:13];
       [ce setTextures:texture_table
         withRange:NSMakeRange(0, TA_METAL_COMPUTE_TEXTURE_SLOTS)];
       [ce setTexture:_target atIndex:TA_METAL_COMPUTE_TEXTURE_SLOTS];
       [ce setSamplerState:_sampler atIndex:0];
       [ce setSamplerState:_linearSampler atIndex:1];
-      stats->hash_time_ms = metal_now_ms() - phase_start;
       paint_start = metal_now_ms();
       [ce dispatchThreadgroupsWithIndirectBuffer:_indirectArguments[slot]
         indirectBufferOffset:0
@@ -1433,6 +1940,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     pending->uses_bin = 1;
     _pendingCommandBuffers[slot] = cb;
     pending->pending = 1;
+    _slotCommandCount[slot] = frame->command_count;
+    _lastFrameUsedBin = 1;
 #ifndef NDEBUG
     assert(ta_memory_frame_allocs() == 0);
 #endif
@@ -1470,15 +1979,9 @@ static int metal_command_supported(ta_GpuCommandType type) {
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
 
-  if (use_bin) {
-    dirty_count = *(uint32_t*) _dirtyCount[slot].contents;
-    if (dirty_count > tile_total) { dirty_count = tile_total; }
-    dirty_flags = (uint32_t*) _tileDirty[slot].contents;
-  } else {
-    dirty_flags = (uint32_t*) _dirtyBuf.contents;
-    for (i = 0; i < tile_total; i++) {
-      if (dirty_flags[i]) { dirty_count++; }
-    }
+  dirty_flags = (uint32_t*) _dirtyBuf.contents;
+  for (i = 0; i < tile_total; i++) {
+    if (dirty_flags[i]) { dirty_count++; }
   }
   stats->tiles_painted = dirty_count;
   stats->tiles_skipped = stats->tiles_total - dirty_count;
@@ -1890,6 +2393,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
   stats->painted = 1;
   stats->status = TA_PAINT_STATUS_PAINTED;
   stats->submit_time_ms = metal_now_ms() - submit_start;
+  _slotCommandCount[slot] = frame->command_count;
+  _lastFrameUsedBin = (int) use_bin;
   return TA_PAINT_STATUS_PAINTED;
 }
 

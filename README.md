@@ -256,8 +256,8 @@ the component kit for its inspector gallery and control surfaces.
 - Handmade-Hero-style memory model: fixed arena/temporary-memory API, explicit
   lifetimes, no per-frame general-purpose allocation; the Metal backend uses
   persistent 3-slot frame buffers and backend scratch.
-- Metal backend: persistent BGRA8 target, **GPU coarse-cell/fine-tile binning
-  with ordered command lists and an atomic dirty-tile work list**, indirect
+- Metal backend: persistent BGRA8 target, **CPU command derivation with GPU
+  coarse-cell/fine-tile binning over only the dirty tile rectangle**, indirect
   compute paint over 16x16 device blocks with a Vello-style 4x16 threadgroup
   and four pixels per thread. The painter has shader-local premultiplied
   accumulators, alpha barriers, combined shape-group fill/outline/glow,
@@ -273,23 +273,22 @@ the component kit for its inspector gallery and control surfaces.
   where the device supports them. A simple paint kernel without composition
   state is used when a frame has no groups; the full kernel handles nested
   barriers and shape groups. The raster path remains as a fallback for tiles
-  larger than 32 pixels, more than 32 texture slots, or compute setup failure,
+  larger than 32 pixels, more than 64 texture slots, or compute setup failure,
   and rejects groups/transforms explicitly. A target readback API backs
   cached-vs-forced and compute-vs-raster image tests. Unsupported commands,
   invalid streams and budget overflow return an explicit negative status
   instead of silently leaving stale pixels. A malformed core frame sets
   `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
 - Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
-  commands, tile 16): a forced compute repaint takes 0.99-1.14 ms with one
-  fence wait (GPU bin ~0.49 ms, paint ~0.34 ms) and the retained raster path
-  ~1.14 ms. A clean local change takes 0.69-0.82 ms. An idle digest-skipped
-  frame takes 0.05 ms and produces no GPU dispatches. The async compute submit
-  returns in ~0.25 ms of CPU encode time, and a full async phase encodes in
-  ~0.58 ms/frame forced or ~0.40 ms/frame local; `ta_metal_flush()` waits for
-  the completed frame. GPU power sampling on this laptop was noisy; the forced
-  ranges were ~690-860 mW. The Retina equivalence test differs on 52 of
-  256,000 device pixels, all line caps. See `src/backend/metal/README.md` for
-  the table and caveats.
+  commands, tile 16): a forced compute repaint takes 0.62-0.66 ms with one
+  fence wait (GPU bin ~0.02 ms, paint ~0.27-0.30 ms) and the retained raster
+  path ~1.14 ms. A clean local change takes 0.35-0.47 ms. An idle digest-skipped
+  frame takes 0.04-0.06 ms and produces no GPU dispatches. The async compute
+  submit returns in ~0.36 ms of CPU time forced or ~0.12-0.16 ms local; the
+  command state is derived on the CPU and the GPU only bins and paints the
+  changed tiles. `ta_metal_flush()` waits for the completed frame. The Retina
+  equivalence test differs on 52 of 256,000 device pixels, all line caps. See
+  `src/backend/metal/README.md` for the table and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - Windows D3D12 presentation backend scaffold: the reference painter owns the

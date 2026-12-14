@@ -8,7 +8,7 @@ persistent Metal buffers.
 ```
 taushi_metal.h          C-callable API and ta_MetalConfig
 taushi_metal.m          ObjC backend, pipelines, texture slots, raster fallback
-taushi_metal_shaders.h  embedded MSL: preprocess, bin, finalize, paint
+taushi_metal_shaders.h  embedded MSL: bin, finalize, paint
 ```
 
 The backend is the only part that includes Metal headers. The C editor and
@@ -18,16 +18,17 @@ host.
 ## Implemented
 
 - Persistent `BGRA8` render target sized in device pixels.
-- **GPU tile binning.** `taushi_preprocess` replays the clip and transform
-  stacks on one thread and derives each command's transformed visible bounds,
-  effective clip, fingerprint, payload flags and coarse-cell membership.
-  `taushi_bin` runs one thread per fine tile, walks the coarse bitset in
-  ascending command order, exact-overlaps against the tile, appends to the
-  fixed-capacity ordered list, combines the fingerprints, compares with the
-  previous frame's hash, and atomically appends changed tiles to the GPU work
-  list. A second kernel hashes each command's glyph/vertex payloads and
-  texture revision with one thread per command, so rich text does not serialize
-  the one-thread stack replay. `taushi_finalize` copies the work count into
+- **CPU derivation, GPU binning.** The backend replays the clip and transform
+  stacks on the CPU and derives each command's transformed visible bounds,
+  effective clip, fingerprint and coarse-cell membership into persistent
+  shared buffers. The CPU also unions every changed command's old and new
+  bounds into one pixel rectangle, then converts it to a dirty tile rectangle.
+  Hashing glyph/vertex payloads and texture revisions happens in the same pass,
+  so the GPU never runs a serial stack replay or a whole-frame hash pass.
+  `taushi_bin` runs only over the dirty tile rectangle, walks the coarse bitset
+  in ascending command order, exact-overlaps against the tile, appends to the
+  fixed-capacity ordered list, writes the tile header and atomically appends
+  the tile to the GPU work list. `taushi_finalize` copies the work count into
   indirect dispatch arguments.
 - **Indirect compute paint.** One indirect threadgroup per 16x16 **device**
   pixel block. Following Vello's fine rasterizer shape, a 64-thread group
@@ -54,7 +55,7 @@ host.
   composition kernel uses the same blocks with a 16x16 threadgroup. This keeps
   Retina text and curves crisp without painting logical pixels.
 - **Raster fallback.** The old scissored render path remains for compute setup
-  failure, tiles larger than 32 pixels, and frames which reference more than 32
+  failure, tiles larger than 32 pixels, and frames which reference more than 64
   texture slots. The raster path rejects composition groups and transforms
   explicitly; the compute path accepts them.
 - Whole-frame digest skip: an idle frame returns before creating a command
@@ -68,29 +69,30 @@ host.
 ## Measured status
 
 MacBook Pro (M1 Pro, 16 GB), macOS 26, 800x600 logical at backing scale 2,
-161 commands, default tile size 16, 60-frame benchmark phases. "Normal" is the
+161 commands, default tile size 16, 200-frame benchmark phases. "Normal" is the
 bench with `synchronous_submit = 1` (one fence wait) so per-frame stats are
-immediate. GPU hash/paint columns are pass durations from the counter sample
+immediate. GPU bin/paint columns are pass durations from the counter sample
 buffer where supported; raster fallback numbers are CPU encode times because
 that path is still synchronous.
 
-| path | phase | frame time | painted tiles | GPU hash | GPU paint | GPU power range |
-|---|---|---:|---:|---:|---:|---:|
-| compute | idle (digest hit) | 0.05-0.06 ms | 0 | - | - | no GPU samples |
-| compute | local change | 0.69-0.82 ms | 12 | ~0.47 ms | ~0.02 ms | ~360-1020 mW* |
-| compute | forced repaint | 0.99-1.14 ms | 1900 | ~0.49 ms | ~0.34 ms | ~690-860 mW |
-| raster fallback | local change | 0.98 ms | 12 | 0.63 ms CPU | 0.29 ms CPU | ~300-800 mW* |
-| raster fallback | forced repaint | 1.14 ms | 1900 | 0.63 ms CPU | 0.47 ms CPU | ~730-770 mW |
+| path | phase | frame time | painted tiles | GPU bin | GPU paint |
+|---|---|---:|---:|---:|---:|
+| compute | idle (digest hit) | 0.04-0.06 ms | 0 | - | - |
+| compute | local change | 0.35-0.47 ms | 12 | ~0.02 ms | ~0.02 ms |
+| compute | forced repaint | 0.62-0.66 ms | 1900 | ~0.02 ms | ~0.27-0.30 ms |
+| raster fallback | local change | 0.98 ms | 12 | 0.63 ms CPU | 0.29 ms CPU |
+| raster fallback | forced repaint | 1.14 ms | 1900 | 0.63 ms CPU | 0.47 ms CPU |
 
-\* Power sampling on this laptop was visibly contaminated by background GPU
-activity in some local-change trials; frame times and GPU pass timestamps are
-the reliable signals. An idle run produced **no GPU power samples at all**:
-the digest skip returns before any command buffer or dispatch is created.
+The raster rows are from the earlier run; that path is unchanged and those
+numbers are CPU encode time. An idle run creates **no command buffer and no
+dispatch**: the digest skip returns first.
 
-The forced compute repaint is ~1.0-1.1 ms with one fence wait, or ~0.25 ms of
-CPU encode time when submitted asynchronously. The demo (473 commands, 4000
-logical tiles, 18772 per-tile entries) reports ~1.5-2.4 ms binning and
-~1.3-1.9 ms painting at 1280x800 device resolution after warm-up.
+The forced compute repaint is ~0.62-0.66 ms with one fence wait, or ~0.36 ms of
+CPU time when submitted asynchronously; a local change drops to ~0.12-0.16 ms
+of async CPU time. The demo (473 commands, 4000 logical tiles, 18772 per-tile
+entries) reports ~0.4-0.7 ms of submit time and ~2.2-3.2 ms painting at
+1280x800 device resolution after warm-up; frames whose derived state is
+unchanged return without a command buffer after ~0.17 ms of CPU derivation.
 
 The Retina equivalence test renders the same plain frame through both painters
 with window-backed views at backing scale 2: only 52 of 256,000 device pixels
@@ -107,14 +109,14 @@ Tile size, paint path and a single phase are selectable:
 ```
 
 `--async` submits all frames without per-frame flushes and flushes once per
-phase; it reports CPU encode time per frame (0.58 ms forced, 0.40 ms local on
+phase; it reports CPU time per frame (0.36 ms forced, 0.12-0.16 ms local on
 this machine) and the last completed frame's GPU counters. Without `--async`
 the bench uses `synchronous_submit`, so the frame time includes one fence wait
-(0.99-1.14 ms forced).
+(0.62-0.66 ms forced).
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
-the Metal default. The binning pass dominates a local change; the paint pass
-dominates a forced repaint.
+the Metal default. CPU derivation and the fixed submit/fence cost dominate a
+local change; the paint pass dominates a forced repaint.
 
 **Threadgroup shape.** The simple kernel uses `4x16x1` (64 threads, four
 pixels per thread, Vello's fine-rasterizer shape). The composition kernel uses
@@ -126,13 +128,15 @@ one-pixel `32x32` shape measured 1.5-1.8 ms forced on the same scene; the
 ## Submission and retirement
 
 The compute path is asynchronous by default. `submit` uploads into a frame
-slot, encodes the reset/preprocess/payload-hash/bin/finalize/paint dispatches
+slot, derives the command state on the CPU, then encodes bin/finalize/paint
 into **one command buffer**, signals a `MTLSharedEvent`, and returns without
 `waitUntilCompleted`. Three frame slots own separate bin/paint buffers; a slot
-is reused only after its previous shared-event value has been signaled. Hash
-buffers roll over the same three slots, so frame N hashes against frame N-1
-without a swap race. The target is shared but the queue serializes paint and
-present work.
+is reused only after its previous shared-event value has been signaled. The
+derived command hashes and bounds also roll over those slots, so frame N is
+compared against frame N-1 without a swap race. The dirty tile rectangle is
+known before encoding, so bin is dispatched only over the changed tiles and
+the shader does not read a previous-frame tile hash. The target is shared but
+the queue serializes paint and present work.
 
 Because the GPU counters are not read synchronously, the `ta_PaintStats`
 returned by an async `submit` contain encode-time fields and
@@ -150,9 +154,10 @@ wait, not a command-buffer wait). The raster fallback remains synchronous
 because it needs the dirty-tile list to encode render runs.
 
 GPU phase timestamps use `MTLCounterSampleBuffer` pass attachments on the two
-compute passes: cache pass start/end (sample 0/1) and paint pass start/end
+compute passes: bin/finalize start/end (sample 0/1) and paint start/end
 (sample 2/3). This M1 Pro supports stage-boundary sampling, so `hash_time_ms`
-and `paint_time_ms` are real GPU pass durations. Devices which report no
+and `paint_time_ms` are real GPU pass durations when timestamps are available;
+`hash_time_ms` falls back to the CPU derivation time otherwise. Devices which report no
 stage-boundary sampling fall back to CPU encode durations; `wait_time_ms`
 always carries the fence/Timeline wait. No numbers in this document are
 fabricated from unsupported counters.
