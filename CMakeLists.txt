@@ -435,6 +435,10 @@ if(TAUSHI_BUILD_DEMOS)
   target_link_libraries(taushi-paint-bench PRIVATE taushi_cpu)
   taushi_warnings(taushi-paint-bench)
 
+  add_executable(taushi-tile-bench bench/tile_bench.c)
+  target_link_libraries(taushi-tile-bench PRIVATE taushi_cpu)
+  taushi_warnings(taushi-tile-bench)
+
   if(APPLE AND TARGET taushi_metal)
     add_executable(taushi-metal-paint-bench bench/metal_paint_bench.m)
     target_compile_options(taushi-metal-paint-bench PRIVATE
