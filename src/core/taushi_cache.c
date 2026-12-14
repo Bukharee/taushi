@@ -176,6 +176,11 @@ static ta_Affine command_affine(const ta_GpuCommand *command) {
 
 static ta_Rect transform_rect_bounds(ta_Affine transform, ta_Rect rect) {
   float points_x[4], points_y[4];
+  if (transform.a == 1.0f && transform.b == 0.0f &&
+      transform.c == 0.0f && transform.d == 1.0f &&
+      transform.e == 0.0f && transform.f == 0.0f) {
+    return rect;
+  }
   float min_x, min_y, max_x, max_y;
   int index;
   points_x[0] = (float) rect.x;
