@@ -9,6 +9,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "taushi.h"
@@ -142,11 +143,32 @@ static void run_phase(const char *name, uint32_t flags, int change_moving) {
     wait_ms / FRAMES, skipped_frames, FRAMES);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   @autoreleasepool {
     ta_MetalConfig config;
+    int tile_size = TILE_SIZE;
+    uint32_t commands_per_tile = 64;
+    uint32_t use_compute_paint = 1;
+    int argument;
     NSWindow *window;
     NSView *view;
+    for (argument = 1; argument < argc; argument++) {
+      if (strncmp(argv[argument], "--tile=", 7) == 0) {
+        tile_size = atoi(argv[argument] + 7);
+      } else if (strcmp(argv[argument], "--raster") == 0) {
+        use_compute_paint = TA_METAL_COMPUTE_PAINT_OFF;
+      } else if (strncmp(argv[argument], "--commands-per-tile=", 20) == 0) {
+        commands_per_tile = (uint32_t) atoi(argv[argument] + 20);
+      } else {
+        fprintf(stderr, "usage: %s [--tile=N] [--raster] "
+          "[--commands-per-tile=N]\n", argv[0]);
+        return 2;
+      }
+    }
+    if (tile_size < 1 || tile_size > 32) {
+      fprintf(stderr, "bench: tile size must be 1..32 for the compute path\n");
+      return 2;
+    }
     [NSApplication sharedApplication];
     window = [[NSWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, WIDTH, HEIGHT)
@@ -159,7 +181,9 @@ int main(void) {
     config.glyph_capacity = 16;
     config.vertex_capacity = 16;
     config.texture_capacity = 4;
-    config.tile_size = TILE_SIZE;
+    config.tile_size = tile_size;
+    config.commands_per_tile = commands_per_tile;
+    config.use_compute_paint = use_compute_paint;
     metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, &config);
     if (!metal) {
       fprintf(stderr, "Metal backend creation failed\n");
@@ -167,8 +191,9 @@ int main(void) {
     }
     backend = ta_metal_backend(metal);
     build_scene();
-    printf("taushi Metal bench: %dx%d, %d commands\n", WIDTH, HEIGHT,
-      frame.command_count);
+    printf("taushi Metal bench: %dx%d, %d commands, tile %d, "
+      "compute %s\n", WIDTH, HEIGHT, frame.command_count, tile_size,
+      use_compute_paint == TA_METAL_COMPUTE_PAINT_OFF ? "off" : "on");
     run_phase("warmup", TA_FRAME_FORCE_PAINT, 0);
     run_phase("idle", TA_FRAME_ALLOW_SKIP, 0);
     run_phase("local change", TA_FRAME_ALLOW_SKIP, 1);
