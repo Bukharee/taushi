@@ -39,7 +39,8 @@ src/core/            immediate-mode widgets, layout, input, display list,
                      UTF-8, damage cache
 src/painter/         GPU command ABI and backend interface
 src/backend/cpu/     reference software backend (same display list)
-src/backend/metal/   Metal backend (MVP: retained texture, CPU tile cache)
+src/backend/metal/   Metal backend (GPU binning, indirect compute paint,
+                     raster fallback)
 src/platform/macos/  production AppKit host plan
 src/text/            portable text engine, glyph cache and UI bridge
 src/text/coretext/   optional macOS Core Text backend
@@ -94,7 +95,10 @@ tile-density/dirty heatmap with F1.
 frames through the reference backend. `./build/taushi-tile-bench` runs the same
 scene at 16, 32 and 64 pixel tiles. On macOS, build the Metal backend and use
 `sudo bench/power_bench.sh` to sample GPU power while
-`./build/taushi-metal-paint-bench` runs the same phases.
+`./build/taushi-metal-paint-bench` runs the same phases. The Metal bench takes
+`--tile=N`, `--raster`, `--frames=N` and `--only-phase=warmup|idle|local|forced`
+so compute and raster trials can be sampled in a steady state; extra arguments
+after the output path are passed through by `power_bench.sh`.
 
 The native editor in `areator/apps/editor-native` is the current integration
 test. It consumes taushi from a sibling checkout (`-DTAUSHI_DIR=...`) and uses
@@ -230,7 +234,9 @@ the component kit for its inspector gallery and control surfaces.
   diagnostics, and the SDL demo overlays them with F1. Coarse-cell binning
   gathers each cell's candidates once and distributes them with a four-lane
   overlap test on GCC/Clang, with a scalar fallback. `bench/tile_bench` measures
-  16/32/64 pixel tiles for the current scene.
+  16/32/64 pixel tiles for the current scene. The Metal backend implements the
+  same coarse-cell/fine-tile/ordered-list model in compute and dispatches the
+  painter indirectly over the GPU work list.
 - Optional PackBits-style compression for the fixed 64-byte command stream
   (`ta_command_stream_compress`/`decompress`), with fixed output budgets and
   truncated-input rejection. The in-memory frame format is unchanged.
@@ -249,15 +255,30 @@ the component kit for its inspector gallery and control surfaces.
 - Handmade-Hero-style memory model: fixed arena/temporary-memory API, explicit
   lifetimes, no per-frame general-purpose allocation; the Metal backend uses
   persistent 3-slot frame buffers and backend scratch.
-- Metal backend: persistent BGRA8 target, **Metal compute tile hashing and
-  dirty-flag generation**, retained tiles, per-command scissor clipping,
-  textured rects/glyphs, generated lines/triangles, SDF
-  circles/rings/diamonds/rounded rects, whole-frame digest skip, paint status
-  and timing diagnostics, and CAMetalLayer presentation. A target readback API
-  backs a cached-vs-forced image test. Unsupported commands, invalid streams
-  and budget overflow now return an explicit negative status instead of
-  silently leaving stale pixels. A malformed core frame sets `ta_Frame.failed`
-  and `TA_FRAME_INVALID`, and both backends reject it.
+- Metal backend: persistent BGRA8 target, **GPU coarse-cell/fine-tile binning
+  with ordered command lists and an atomic dirty-tile work list**, indirect
+  compute paint over one threadgroup per dirty tile, shader-local alpha
+  barriers, combined shape-group fill/outline/glow, affine transforms
+  (inverse per pixel for shapes/textures/glyphs, forward vertices for
+  lines/triangles), textured rects/glyphs, generated lines/triangles, clips,
+  whole-frame digest skip, paint status and timing diagnostics, and
+  CAMetalLayer presentation. A simple paint kernel without composition state
+  is used when a frame has no groups; the full kernel handles nested barriers
+  and shape groups. The paint threadgroup shape adapts to the compiled
+  pipeline's thread limit. The raster path remains as a fallback for tiles
+  larger than 32 pixels, more than 32 texture slots, or compute setup failure,
+  and rejects groups/transforms explicitly. A target readback API backs
+  cached-vs-forced and compute-vs-raster image tests. Unsupported commands,
+  invalid streams and budget overflow return an explicit negative status
+  instead of silently leaving stale pixels. A malformed core frame sets
+  `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
+- Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
+  commands, tile 32, 3000-frame steady-state runs): a forced compute repaint
+  takes 2.55 ms/frame and samples at ~910 mW mean GPU power; the retained raster
+  path takes 3.04 ms/frame at ~870 mW. A local change takes 2.30 ms/frame at
+  ~360 mW (compute) or 2.66 ms/frame at ~370 mW (raster). An idle digest-skipped
+  frame takes 0.05 ms and produced no GPU power samples at all. See
+  `src/backend/metal/README.md` for the paired table and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - Windows D3D12 presentation backend scaffold: the reference painter owns the
@@ -281,9 +302,17 @@ the component kit for its inspector gallery and control surfaces.
   texture revisions and dynamic commands.
 - Differential fuzz test: 300 randomized frames by default, comparing cached
   and full rendering pixel-for-pixel.
-- Metal cached-vs-forced image test on macOS: renders the same scripted frames
-  through the retained cache and through `TA_FRAME_FORCE_PAINT`, reads both
-  targets back and compares them, including texture updates and resize.
+- Metal cached-vs-forced image test on macOS: renders plain frames, alpha
+  barriers, nested barriers, shape groups with outline/glow, transforms, lines,
+  triangles, texture revisions and tile-list overflow through the retained
+  cache and through `TA_FRAME_FORCE_PAINT`, then compares the readback. It also
+  covers digest reset, repeated NOCACHE frames, resize with the same and a
+  changed tile count, and explicit painted/skipped statuses.
+- Metal compute-vs-raster test on macOS: renders the same plain frames through
+  the compute painter and the raster fallback and compares the targets, then
+  compares compute cached/forced repaints for composition and transform frames.
+  It also checks that the raster fallback rejects groups/transforms and that a
+  tile larger than 32 pixels still paints through the fallback.
 - GPU painter command/backend ABI with a headless builder test and frame
   validation tests.
 - Codec roundtrip/truncation tests, skyline non-overlap tests, and effects
@@ -291,24 +320,22 @@ the component kit for its inspector gallery and control surfaces.
 
 ## Roadmap
 
-1. **Metal tile lists and indirect paint.** The portable cache now proves the
-   coarse-region/ordered-list model and paints from it. The Metal compute cache
-   still hashes every command against every tile and reads dirty flags back to
-   the CPU. Port the same binning to Metal compute, keep the dirty work list on
-   the GPU, and dispatch one paint interpreter over the changed tiles.
-2. **Composition features on Metal.** The core emits shape groups and alpha
-   barriers and the CPU reference implements them. The Metal raster path still
-   rejects both; the compute interpreter is the natural place to add combined
-   distance fields, shader-local alpha barriers and front-to-back early-out.
-3. **Production AppKit host.** IME through `NSTextInputClient`, richer text
+1. **Asynchronous Metal submit.** The GPU binning and indirect paint path is
+   in place; submit still waits after the binning pass and after the paint pass.
+   Replace both waits with a shared-event timeline and per-slot resource
+   retirement, then add GPU timestamp sampling for per-pass diagnostics.
+2. **Production AppKit host.** IME through `NSTextInputClient`, richer text
    shaping/fallback, table/outline accessibility and validated VoiceOver
    support, full keyboard handling, display-link pacing, resizing/Retina and
    native panels.
-4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
+3. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
    effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
-5. **Windows backend.** The D3D12 presentation scaffold exists behind the same
+4. **Windows backend.** The D3D12 presentation scaffold exists behind the same
    backend ABI; replace its CPU upload with the GPU tile painter and validate
    it on Windows hardware.
+5. **Wider Metal resource support.** More than 32 texture slots in the compute
+   painter, external `MTLTexture`/IOSurface import, and removal of the two
+   post-paint statistic readbacks.
 
 ## Caching and the painter
 
