@@ -78,23 +78,24 @@ immediate. GPU bin/paint columns are pass durations from the counter sample
 buffer where supported; raster fallback numbers are CPU encode times because
 that path is still synchronous.
 
-| path | phase | frame time | painted tiles | GPU bin | GPU paint |
+| path | phase | frame time | painted tiles | CPU derive | GPU pass |
 |---|---|---:|---:|---:|---:|
 | compute | idle (digest hit) | 0.04-0.06 ms | 0 | - | - |
-| compute | local change | 0.32-0.35 ms | 12 | ~0.02 ms | ~0.02 ms |
-| compute | forced repaint | 0.56-0.57 ms | 1900 | ~0.02 ms | ~0.22 ms |
-| raster fallback | local change | 0.98 ms | 12 | 0.63 ms CPU | 0.29 ms CPU |
-| raster fallback | forced repaint | 1.14 ms | 1900 | 0.63 ms CPU | 0.47 ms CPU |
+| compute | local change | 0.32-0.35 ms | 12 | ~0.05 ms | ~0.04 ms |
+| compute | forced repaint | 0.53-0.63 ms | 1900 | ~0.05 ms | ~0.24-0.26 ms |
+| raster fallback | local change | 0.98 ms | 12 | - | 0.63/0.29 ms CPU |
+| raster fallback | forced repaint | 1.14 ms | 1900 | - | 0.63/0.47 ms CPU |
 
 The raster rows are from the earlier run; that path is unchanged and those
 numbers are CPU encode time. An idle run creates **no command buffer and no
 dispatch**: the digest skip returns first.
 
-The forced compute repaint is ~0.56-0.57 ms with one fence wait, or ~0.28-0.30
-ms of CPU time when submitted asynchronously; a local change drops to
-~0.11 ms of async CPU time. 723 of the 1900 forced tiles are single-colour
-fills detected by bin, so the paint kernel can write them without decoding a
-command list. The demo (473 commands, 4000 logical tiles, 18772 per-tile
+The forced compute repaint is ~0.53-0.63 ms with one fence wait, or ~0.30 ms of
+CPU time when submitted asynchronously; a local change drops to ~0.12-0.13 ms
+of async CPU time. 723 of the 1900 forced tiles are single-colour fills
+detected by bin, so the paint kernel can write them without decoding a command
+list. Bin, finalize and paint share one compute pass; the measured pass covers
+all three. The demo (473 commands, 4000 logical tiles, 18772 per-tile
 entries) reports ~0.4-0.7 ms of submit time and ~2.2-3.2 ms painting at
 1280x800 device resolution after warm-up; frames whose derived state is
 unchanged return without a command buffer after ~0.17 ms of CPU derivation.
@@ -114,10 +115,10 @@ Tile size, paint path and a single phase are selectable:
 ```
 
 `--async` submits all frames without per-frame flushes and flushes once per
-phase; it reports CPU time per frame (0.28-0.30 ms forced, 0.11 ms local on
+phase; it reports CPU time per frame (0.30 ms forced, 0.12-0.13 ms local on
 this machine) and the last completed frame's GPU counters. Without `--async`
 the bench uses `synchronous_submit`, so the frame time includes one fence wait
-(0.56-0.57 ms forced).
+(0.53-0.63 ms forced).
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
 the Metal default. CPU derivation and the fixed submit/fence cost dominate a
@@ -134,8 +135,8 @@ one-pixel `32x32` shape measured 1.5-1.8 ms forced on the same scene; the
 
 The compute path is asynchronous by default. `submit` uploads into a frame
 slot, derives the command state on the CPU, then encodes bin/finalize/paint
-into **one command buffer**, signals a `MTLSharedEvent`, and returns without
-`waitUntilCompleted`. Three frame slots own separate bin/paint buffers; a slot
+into **one command buffer and one compute pass**, signals a `MTLSharedEvent`,
+and returns without `waitUntilCompleted`. Three frame slots own separate bin/paint buffers; a slot
 is reused only after its previous shared-event value has been signaled. The
 derived command hashes and bounds also roll over those slots, so frame N is
 compared against frame N-1 without a swap race. The dirty tile rectangle is
@@ -158,11 +159,10 @@ frame's fence inside `submit` and fills the stats immediately (still one fence
 wait, not a command-buffer wait). The raster fallback remains synchronous
 because it needs the dirty-tile list to encode render runs.
 
-GPU phase timestamps use `MTLCounterSampleBuffer` pass attachments on the two
-compute passes: bin/finalize start/end (sample 0/1) and paint start/end
-(sample 2/3). This M1 Pro supports stage-boundary sampling, so `hash_time_ms`
-and `paint_time_ms` are real GPU pass durations when timestamps are available;
-`hash_time_ms` falls back to the CPU derivation time otherwise. Devices which report no
+GPU timestamps use a two-sample `MTLCounterSampleBuffer` around the single
+compute pass. This M1 Pro supports stage-boundary sampling, so
+`paint_time_ms` is the real GPU duration of bin+finalize+paint and
+`hash_time_ms` is the CPU derivation time. Devices which report no
 stage-boundary sampling fall back to CPU encode durations; `wait_time_ms`
 always carries the fence/Timeline wait. No numbers in this document are
 fabricated from unsupported counters.

@@ -665,7 +665,7 @@ typedef struct {
       NSUInteger counter_slot;
       descriptor.counterSet = timestamp_set;
       descriptor.storageMode = MTLStorageModeShared;
-      descriptor.sampleCount = 4;
+      descriptor.sampleCount = 2;
       for (counter_slot = 0; counter_slot < TA_METAL_FRAME_SLOTS;
           counter_slot++) {
         _timestamps[counter_slot] = [_device
@@ -1211,17 +1211,13 @@ static int metal_command_supported(ta_GpuCommandType type) {
   completed->paint_time_ms = pending->paint_encode_ms;
   if (pending->uses_bin && _timestamps[slot]) {
     NSData *samples = [_timestamps[slot]
-      resolveCounterRange:NSMakeRange(0, 4)];
-    if (samples && samples.length >= 4 * sizeof(MTLCounterResultTimestamp)) {
+      resolveCounterRange:NSMakeRange(0, 2)];
+    if (samples && samples.length >= 2 * sizeof(MTLCounterResultTimestamp)) {
       const MTLCounterResultTimestamp *timestamps =
         (const MTLCounterResultTimestamp*) samples.bytes;
-      if (timestamps[3].timestamp > timestamps[2].timestamp &&
-          timestamps[1].timestamp > timestamps[0].timestamp) {
-        completed->hash_time_ms =
-          (double) (timestamps[1].timestamp - timestamps[0].timestamp) /
-            1.0e6;
+      if (timestamps[1].timestamp > timestamps[0].timestamp) {
         completed->paint_time_ms =
-          (double) (timestamps[3].timestamp - timestamps[2].timestamp) /
+          (double) (timestamps[1].timestamp - timestamps[0].timestamp) /
             1.0e6;
       }
     }
@@ -1866,23 +1862,10 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [ce dispatchThreads:MTLSizeMake(1, 1, 1)
       threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
     [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
-    [ce endEncoding];
     if (compute_paint) {
       __unsafe_unretained id<MTLTexture> texture_table[
         TA_METAL_COMPUTE_TEXTURE_SLOTS];
       NSUInteger texture_index;
-      if (_timestamps[slot]) {
-        MTLComputePassDescriptor *paint_pass =
-          [MTLComputePassDescriptor computePassDescriptor];
-        MTLComputePassSampleBufferAttachmentDescriptor *attachment =
-          paint_pass.sampleBufferAttachments[0];
-        attachment.sampleBuffer = _timestamps[slot];
-        attachment.startOfEncoderSampleIndex = 2;
-        attachment.endOfEncoderSampleIndex = 3;
-        ce = [cb computeCommandEncoderWithDescriptor:paint_pass];
-      } else {
-        ce = [cb computeCommandEncoder];
-      }
       for (texture_index = 0;
           texture_index < TA_METAL_COMPUTE_TEXTURE_SLOTS; texture_index++) {
         id slot_texture = texture_index < _textures.count
@@ -1915,8 +1898,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
         threadsPerThreadgroup:simple_paint
           ? MTLSizeMake(4, 16, 1) : MTLSizeMake(16, 16, 1)];
       stats->paint_time_ms = metal_now_ms() - paint_start;
-      [ce endEncoding];
     }
+    [ce endEncoding];
   } else {
     ce = [cb computeCommandEncoder];
     [ce setComputePipelineState:_cachePipeline];

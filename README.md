@@ -280,13 +280,12 @@ the component kit for its inspector gallery and control surfaces.
   instead of silently leaving stale pixels. A malformed core frame sets
   `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
 - Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
-  commands, tile 16): a forced compute repaint takes 0.56-0.57 ms with one
-  fence wait (GPU bin ~0.02 ms, paint ~0.22 ms) and the retained raster
-  path ~1.14 ms. A clean local change takes 0.32-0.35 ms. An idle digest-skipped
-  frame takes 0.04-0.06 ms and produces no GPU dispatches. The async compute
-  submit returns in ~0.28-0.30 ms of CPU time forced or ~0.11 ms local; the
-  command state is derived on the CPU and the GPU only bins and paints the
-  changed tiles. `ta_metal_flush()` waits for the completed frame. The Retina
+  commands, tile 16): a forced compute repaint takes 0.53-0.63 ms with one
+  fence wait and the retained raster path ~1.14 ms. A clean local change takes
+  0.32-0.35 ms. An idle digest-skipped frame takes 0.04-0.06 ms and produces no
+  GPU dispatches. The async compute submit returns in ~0.30 ms of CPU time
+  forced or ~0.12-0.13 ms local; the command state is derived on the CPU and
+  the GPU bins and paints the changed tiles in one compute pass. `ta_metal_flush()` waits for the completed frame. The Retina
   equivalence test differs on 52 of 256,000 device pixels, all line caps. See
   `src/backend/metal/README.md` for the table and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
