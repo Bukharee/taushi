@@ -276,13 +276,13 @@ the component kit for its inspector gallery and control surfaces.
   `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
 - Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
   commands, tile 16, 3000-frame steady-state runs): a forced compute repaint
-  takes 1.13 ms/frame normally and 3.17 ms/frame under powermetrics (~690 mW
-  median); the retained raster path takes 1.15 ms and 3.13 ms (~770 mW). A
-  local change takes 0.91 ms (compute) or 0.98 ms (raster), and ~360 mW under
-  sampling. An idle digest-skipped frame takes 0.05 ms and produced no GPU
-  power samples at all. The Retina equivalence test differs on 52 of 256,000
-  device pixels, all line caps. See `src/backend/metal/README.md` for the
-  paired table and caveats.
+  takes 1.13-1.18 ms/frame and the retained raster path 1.15-1.17 ms; under
+  powermetrics both take about 3.1 ms/frame. A clean local change takes
+  0.91-1.00 ms. GPU power sampling on this laptop was too noisy for a precise
+  delta (forced trials ranged ~690-860 mW); an idle digest-skipped frame takes
+  0.05 ms and produced no GPU power samples at all, which is the reliable
+  signal. The Retina equivalence test differs on 52 of 256,000 device pixels,
+  all line caps. See `src/backend/metal/README.md` for the ranges and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - Windows D3D12 presentation backend scaffold: the reference painter owns the

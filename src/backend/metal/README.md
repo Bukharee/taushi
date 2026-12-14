@@ -67,22 +67,25 @@ host.
 MacBook Pro (M1 Pro, 16 GB), macOS 26, 800x600 logical at backing scale 2,
 161 commands, default tile size 16, 3000-frame `--only-phase` runs. "Normal"
 is the bench without an external sampler; "power" is the same phase under
-`powermetrics --samplers gpu_power`. GPU power is the median of 14-20 samples.
+`powermetrics --samplers gpu_power`. Frame times are stable across runs; GPU
+power on this laptop varied with background activity, so the table reports the
+observed ranges rather than a single number.
 
-| path | phase | normal frame | power frame | GPU power |
+| path | phase | normal frame | power frame | GPU power range |
 |---|---|---:|---:|---:|
-| compute | idle (`ALLOW_SKIP`, digest hit) | 0.05 ms | - | no GPU samples |
-| compute | local change | 0.91 ms | 2.46 ms | ~364 mW |
-| compute | forced repaint | 1.13 ms | 3.17 ms | ~691 mW |
-| raster fallback | local change | 0.98 ms | 2.78 ms | ~305 mW |
-| raster fallback | forced repaint | 1.15 ms | 3.13 ms | ~772 mW |
+| compute | idle (`ALLOW_SKIP`, digest hit) | 0.05-0.08 ms | - | no GPU samples |
+| compute | local change | 0.91-1.00 ms | 2.46-2.62 ms | ~360-1020 mW* |
+| compute | forced repaint | 1.13-1.18 ms | 3.05-3.17 ms | ~690-860 mW |
+| raster fallback | local change | 0.98-1.01 ms | 2.78-2.90 ms | ~300-800 mW* |
+| raster fallback | forced repaint | 1.15-1.17 ms | 3.13-3.17 ms | ~730-770 mW |
 
-An idle run produced no GPU power samples at all: the digest skip returns
-before any command buffer or dispatch is created. Power sampling on a laptop is
-noisy (one raster-local trial was contaminated by a background burst); the
-table uses medians and the frame times are the more stable signal. The
-compute path is at parity with the raster path for a forced repaint and faster
-for a local change, while rendering text and curves at device resolution.
+\* The local-change power trials were visibly contaminated by background GPU
+activity in one run (a 2.4 W sample appeared); the frame times and the forced
+trials are the reliable signals. An idle run produced **no GPU power samples at
+all**: the digest skip returns before any command buffer or dispatch is
+created. The compute path is at parity with the raster path for a forced
+repaint and faster for a clean local change, while rendering text and curves at
+device resolution.
 
 The Retina equivalence test renders the same plain frame through both painters
 with window-backed views at backing scale 2: only 52 of 256,000 device pixels
@@ -99,7 +102,14 @@ Tile size, paint path and a single phase are selectable:
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
 the Metal default. The binning pass dominates the frame cost; the paint
-dispatch is ~0.46 ms of the ~1.13 ms forced repaint.
+dispatch is ~0.48 ms of the ~1.15 ms forced repaint.
+
+**Threadgroup shape.** The simple kernel uses `4x16x1` (64 threads, four
+pixels per thread, Vello's fine-rasterizer shape). The composition kernel uses
+`16x16x1` (256 threads, one pixel per thread). Both stay below their compiled
+`maxTotalThreadsPerThreadgroup` limits (512 and 896 on this GPU). The earlier
+one-pixel `32x32` shape measured 1.5-1.8 ms forced on the same scene; the
+`4x16` four-pixel shape measures ~1.15 ms, which is why it is the default.
 
 ## Waits and lifetime
 
