@@ -712,6 +712,11 @@ struct ta_Context {
 ta_Vec2 ta_vec2(int x, int y);
 ta_Rect ta_rect(int x, int y, int width, int height);
 ta_Color ta_color(int red, int green, int blue, int alpha);
+ta_Affine ta_affine_identity(void);
+ta_Affine ta_affine_multiply(ta_Affine first, ta_Affine second);
+/* Returns the inverse. Sets *is_invertible to 0 (and returns identity) when
+** the determinant is zero. */
+ta_Affine ta_affine_invert(ta_Affine transform, int *is_invertible);
 
 /* Create a context in caller-owned arena memory. A NULL config uses the
 ** default capacities below. Returns NULL if the arena cannot provide the

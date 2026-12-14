@@ -98,6 +98,47 @@ ta_Color ta_color(int red, int green, int blue, int alpha) {
 }
 
 
+ta_Affine ta_affine_identity(void) {
+  ta_Affine result = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+  return result;
+}
+
+
+ta_Affine ta_affine_multiply(ta_Affine first, ta_Affine second) {
+  ta_Affine result;
+  result.a = first.a * second.a + first.c * second.b;
+  result.b = first.b * second.a + first.d * second.b;
+  result.c = first.a * second.c + first.c * second.d;
+  result.d = first.b * second.c + first.d * second.d;
+  result.e = first.a * second.e + first.c * second.f + first.e;
+  result.f = first.b * second.e + first.d * second.f + first.f;
+  return result;
+}
+
+
+ta_Affine ta_affine_invert(ta_Affine transform, int *is_invertible) {
+  float determinant = transform.a * transform.d - transform.b * transform.c;
+  ta_Affine result;
+  if (determinant > -1.0e-8f && determinant < 1.0e-8f) {
+    if (is_invertible) { *is_invertible = 0; }
+    return ta_affine_identity();
+  }
+  if (is_invertible) { *is_invertible = 1; }
+  {
+    float inverse = 1.0f / determinant;
+    result.a = transform.d * inverse;
+    result.b = -transform.b * inverse;
+    result.c = -transform.c * inverse;
+    result.d = transform.a * inverse;
+    result.e = (transform.c * transform.f - transform.d * transform.e) *
+      inverse;
+    result.f = (transform.b * transform.e - transform.a * transform.f) *
+      inverse;
+  }
+  return result;
+}
+
+
 static ta_Rect expand_rect(ta_Rect rect, int amount) {
   return ta_rect(rect.x - amount, rect.y - amount,
     rect.w + amount * 2, rect.h + amount * 2);
