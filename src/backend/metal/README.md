@@ -111,6 +111,17 @@ pixels per thread, Vello's fine-rasterizer shape). The composition kernel uses
 one-pixel `32x32` shape measured 1.5-1.8 ms forced on the same scene; the
 `4x16` four-pixel shape measures ~1.15 ms, which is why it is the default.
 
+### Baseline gate
+
+Before the compute binning rewrite, the same 800x600 scene at tile 32 measured
+idle 0.06 ms, local change 0.85 ms and forced repaint 1.12 ms through the
+raster+cache path. The current compute path at tile 16 measures idle 0.05 ms,
+local change 0.91-1.00 ms and forced repaint 1.13-1.18 ms. Raw frame time is
+therefore at parity, not a large win; the delivered change is the GPU work
+list, composition/transform support and device-resolution text at that cost.
+The earlier path could not paint alpha/shape groups or transforms at all and
+replicated logical pixels on Retina.
+
 ## Waits and lifetime
 
 `submit` still performs two synchronous waits per painted frame: one after the
