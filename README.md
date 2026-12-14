@@ -338,8 +338,7 @@ the component kit for its inspector gallery and control surfaces.
    backend ABI; replace its CPU upload with the GPU tile painter and validate
    it on Windows hardware.
 5. **Wider Metal resource support.** More than 32 texture slots in the compute
-   painter, external `MTLTexture`/IOSurface import, and removal of the two
-   post-paint statistic readbacks.
+   painter and removal of the post-paint statistic readbacks.
 
 ## Caching and the painter
 

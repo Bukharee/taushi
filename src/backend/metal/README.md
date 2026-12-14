@@ -161,7 +161,6 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
   the synchronous waits.
 - More than 32 texture slots in the compute painter (the raster path handles
   larger slot tables).
-- External `MTLTexture`/IOSurface import for video frames.
 - Removing the two CPU-side readbacks used for statistics (dirty count and
   per-tile headers). They happen after the paint pass and do not affect
   encoding.
