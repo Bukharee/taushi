@@ -289,7 +289,7 @@ static Difference compare(const unsigned char *first,
 }
 
 static TestBackend create_backend_for_view(NSView *view, uint32_t use_compute,
-  int tile_size)
+  int tile_size, int synchronous)
 {
   TestBackend target;
   ta_MetalConfig config;
@@ -302,6 +302,7 @@ static TestBackend create_backend_for_view(NSView *view, uint32_t use_compute,
   config.tile_size = tile_size;
   config.commands_per_tile = 64;
   config.use_compute_paint = use_compute;
+  config.synchronous_submit = (uint32_t) synchronous;
   target.metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT,
     &config);
   assert(target.metal);
@@ -332,7 +333,7 @@ static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
   ** and the device target have the same resolution and the raster and
   ** compute painters can be compared pixel for pixel. */
   *out_view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
-  return create_backend_for_view(*out_view, use_compute, tile_size);
+  return create_backend_for_view(*out_view, use_compute, tile_size, 1);
 }
 
 /* A backend with more texture slots than the compute painter's 32-entry
@@ -356,6 +357,7 @@ static TestBackend create_many_texture_backend(NSView **out_view,
   config.tile_size = 16;
   config.commands_per_tile = 64;
   config.use_compute_paint = use_compute;
+  config.synchronous_submit = 1;
   target.metal = ta_metal_create((__bridge void*) *out_view, WIDTH, HEIGHT,
     &config);
   assert(target.metal);
@@ -470,6 +472,54 @@ int main(void) {
         fprintf(stderr, "compute cached/forced repaint differs\n");
         return 1;
       }
+    }
+    /* Asynchronous submit: no command-buffer wait happens during submit; the
+    ** shared event retires the slot, and ta_metal_flush()/last_stats() expose
+    ** the completed frame's counters. */
+    {
+      NSView *async_view;
+      TestBackend async_backend;
+      ta_PaintStats stats;
+      ta_PaintStats last;
+      uint64_t expected_frame;
+      async_view = [[NSView alloc]
+        initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
+      async_backend = create_backend_for_view(async_view, 1, 16, 0);
+      /* Six frames exercise the three-slot retirement and rolling hashes. */
+      {
+        int async_phase;
+        for (async_phase = 0; async_phase < 6; async_phase++) {
+          build_plain(&async_backend, async_phase);
+          assert(submit(&async_backend, 0, &stats) == 1);
+        }
+      }
+      expected_frame = frame.frame_id;
+      assert(ta_metal_flush(async_backend.metal) == 1);
+      assert(ta_metal_last_stats(async_backend.metal, &last) == 1);
+      assert(last.frame_id == expected_frame);
+      assert(last.status == TA_PAINT_STATUS_PAINTED);
+      assert(last.painted == 1);
+      assert(last.tiles_painted > 0);
+      assert(last.frame_allocs == 0);
+      read_target(&async_backend, compute_pixels, stride);
+      build_plain(&raster, 5);
+      assert(submit(&raster, 0, &stats) == 1);
+      read_target(&raster, raster_pixels, stride);
+      {
+        Difference difference = compare(compute_pixels, raster_pixels,
+          pixel_width, pixel_height, stride, (pixel_width * pixel_height) / 100,
+          "async compute/raster");
+        if (difference.mismatched > (pixel_width * pixel_height) / 100) {
+          fprintf(stderr, "async compute/raster differ beyond tolerance\n");
+          return 1;
+        }
+      }
+      build_plain(&async_backend, 1);
+      assert(submit(&async_backend, TA_FRAME_ALLOW_SKIP, &stats) >= 1);
+      build_plain(&async_backend, 1);
+      assert(submit(&async_backend, TA_FRAME_ALLOW_SKIP, &stats) == 0);
+      assert(ta_metal_flush(async_backend.metal) == 1);
+      ta_metal_destroy(async_backend.metal);
     }
     for (phase = 0; phase < 3; phase++) {
       ta_PaintStats stats;
@@ -628,9 +678,9 @@ int main(void) {
       unsigned char *scaled_raster_pixels;
       [compute_window setContentView:compute_scaled_view];
       [raster_window setContentView:raster_scaled_view];
-      scaled_compute = create_backend_for_view(compute_scaled_view, 1, 16);
+      scaled_compute = create_backend_for_view(compute_scaled_view, 1, 16, 1);
       scaled_raster = create_backend_for_view(raster_scaled_view,
-        TA_METAL_COMPUTE_PAINT_OFF, 16);
+        TA_METAL_COMPUTE_PAINT_OFF, 16, 1);
       device_scale = (float) compute_window.backingScaleFactor;
       if (device_scale < 1.0f) { device_scale = 1.0f; }
       scaled_width = (int) (WIDTH * device_scale);

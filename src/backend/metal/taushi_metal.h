@@ -33,6 +33,11 @@ typedef struct {
   ** raster fallback. A backend with compute support which meets an unsupported
   ** frame falls back to the raster path by itself. */
   uint32_t use_compute_paint;
+  /* 1 makes submit wait for the frame's fence and fill ta_PaintStats with the
+  ** completed frame's counters. 0 is the asynchronous default: submit returns
+  ** after encoding; call ta_metal_flush() then ta_metal_last_stats() for the
+  ** completed diagnostics. */
+  uint32_t synchronous_submit;
 } ta_MetalConfig;
 
 /* Explicit raster-path selection for ta_MetalConfig.use_compute_paint. */
@@ -47,6 +52,13 @@ void ta_metal_destroy(ta_MetalBackend *metal);
 ta_Backend *ta_metal_backend(ta_MetalBackend *metal);
 int ta_metal_resize(ta_MetalBackend *metal, int width, int height);
 int ta_metal_present(ta_MetalBackend *metal);
+
+/* Wait for all submitted Metal frames to finish and collect their statistics.
+** Returns 0 if a command buffer reported a device error. */
+int ta_metal_flush(ta_MetalBackend *metal);
+/* Copy the most recently completed frame's statistics. Returns 0 when no
+** frame has completed yet. */
+int ta_metal_last_stats(ta_MetalBackend *metal, ta_PaintStats *stats);
 
 /* Copy the retained target into caller memory as BGRA8 rows. This is a
 ** readback operation for tests, diagnostics and power benchmarks; it must not

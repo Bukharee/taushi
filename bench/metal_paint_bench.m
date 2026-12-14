@@ -196,6 +196,7 @@ int main(int argc, char **argv) {
     config.tile_size = tile_size;
     config.commands_per_tile = commands_per_tile;
     config.use_compute_paint = use_compute_paint;
+    config.synchronous_submit = 1;
     metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, &config);
     if (!metal) {
       fprintf(stderr, "Metal backend creation failed\n");

@@ -324,13 +324,16 @@ static void render_frame(void) {
       report_stats = getenv("TAUSHI_DEMO_STATS") != NULL;
     }
     if (report_stats) {
-    fprintf(stderr, "paint %d status %d tiles %u/%u cmds %u binned %u "
-      "max %u over %u hash %.2f paint %.2f wait %.2f submit %.2f draws %u\n",
-      painted, stats.status, stats.tiles_painted, stats.tiles_total,
-      stats.commands_total, stats.commands_binned,
-      stats.max_commands_per_tile, stats.tile_list_overflows,
-      stats.hash_time_ms, stats.paint_time_ms, stats.wait_time_ms,
-      stats.submit_time_ms, stats.draw_calls);
+      ta_PaintStats completed;
+      ta_metal_flush(metal);
+      if (ta_metal_last_stats(metal, &completed)) { stats = completed; }
+      fprintf(stderr, "paint %d status %d tiles %u/%u cmds %u binned %u "
+        "max %u over %u hash %.2f paint %.2f wait %.2f submit %.2f draws %u\n",
+        painted, stats.status, stats.tiles_painted, stats.tiles_total,
+        stats.commands_total, stats.commands_binned,
+        stats.max_commands_per_tile, stats.tile_list_overflows,
+        stats.hash_time_ms, stats.paint_time_ms, stats.wait_time_ms,
+        stats.submit_time_ms, stats.draw_calls);
     }
   }
   if (painted < 0) {

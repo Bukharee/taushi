@@ -568,6 +568,7 @@ int main(void) {
     config.commands_per_tile = COMMANDS_PER_TILE;
     config.coarse_shift = 3;
     config.use_compute_paint = 1;
+    config.synchronous_submit = 1;
     metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, &config);
     assert(metal);
     backend = ta_metal_backend(metal);
