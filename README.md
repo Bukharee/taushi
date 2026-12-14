@@ -306,7 +306,9 @@ the component kit for its inspector gallery and control surfaces.
    native panels.
 4. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
    effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
-5. **Windows backend.** D3D12 painter behind the same backend ABI.
+5. **Windows backend.** The D3D12 presentation scaffold exists behind the same
+   backend ABI; replace its CPU upload with the GPU tile painter and validate
+   it on Windows hardware.
 
 ## Caching and the painter
 
