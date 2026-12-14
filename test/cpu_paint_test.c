@@ -15,7 +15,9 @@ static ta_CacheTile tiles[MAX_TILES];
 static ta_CpuBackend cpu;
 static ta_GpuCommand commands[64];
 static ta_Vertex vertices[64];
+static ta_Glyph glyph_storage[4];
 static ta_Frame frame;
+static ta_TextureId transform_texture;
 
 static unsigned pixel_at(int x, int y) {
   return pixels[y * WIDTH + x];
@@ -58,12 +60,38 @@ static void add_background(ta_Color color) {
   add_rect(0, 0, WIDTH, HEIGHT, color);
 }
 
-static void submit(void) {
+static void submit_with_flags(uint32_t flags) {
   ta_PaintStats stats;
   memset(&stats, 0, sizeof(stats));
-  frame.flags = TA_FRAME_FORCE_PAINT;
+  frame.flags = flags;
   assert(cpu.backend.vt->submit(&cpu.backend, &frame, &stats) >= 0);
-  assert(stats.painted);
+  if (flags & TA_FRAME_FORCE_PAINT) { assert(stats.painted); }
+}
+
+static void submit(void) {
+  submit_with_flags(TA_FRAME_FORCE_PAINT);
+}
+
+static ta_GpuCommand *add_transform(ta_Affine transform) {
+  ta_GpuCommand *command = add_command(TA_GPU_TRANSFORM_PUSH);
+  union { float f; uint32_t u; } e, f;
+  command->x = 0; command->y = 0;
+  command->w = WIDTH; command->h = HEIGHT;
+  command->p0 = transform.a;
+  command->p1 = transform.b;
+  command->p2 = transform.c;
+  command->p3 = transform.d;
+  e.f = transform.e;
+  f.f = transform.f;
+  command->data0 = e.u;
+  command->data1 = f.u;
+  return command;
+}
+
+static void add_transform_pop(void) {
+  ta_GpuCommand *command = add_command(TA_GPU_TRANSFORM_POP);
+  command->x = 0; command->y = 0;
+  command->w = WIDTH; command->h = HEIGHT;
 }
 
 static void test_alpha_barrier(void) {
@@ -220,6 +248,105 @@ static void test_shape_group_clip(void) {
   printf("ok: a shape group can expand its clip internally\n");
 }
 
+static void test_transforms(void) {
+  ta_Affine transform = ta_affine_identity();
+
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  transform.e = 10.0f;
+  transform.f = 20.0f;
+  add_transform(transform);
+  add_rect(0, 0, 20, 20, ta_color(255, 0, 0, 255));
+  add_transform_pop();
+  submit_with_flags(TA_FRAME_ALLOW_SKIP);
+  assert(red_at(15, 25) > 200);
+  assert(red_at(5, 5) == 0);
+
+  /* Moving the transform must repaint the old and new tiles. */
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  transform.e = 30.0f;
+  transform.f = 40.0f;
+  add_transform(transform);
+  add_rect(0, 0, 20, 20, ta_color(255, 0, 0, 255));
+  add_transform_pop();
+  submit_with_flags(TA_FRAME_ALLOW_SKIP);
+  assert(red_at(35, 45) > 200);
+  assert(red_at(15, 25) == 0);
+
+  /* A rotated rectangle is rasterized through the inverse transform. */
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  transform = ta_affine_identity();
+  transform.a = 0.0f; transform.b = 1.0f;
+  transform.c = -1.0f; transform.d = 0.0f;
+  transform.e = 50.0f; transform.f = 0.0f;
+  add_transform(transform);
+  add_rect(0, 0, 20, 10, ta_color(0, 255, 0, 255));
+  add_transform_pop();
+  submit();
+  assert(green_at(45, 5) > 200);
+
+  /* Textures and glyph runs use the inverse transform. */
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  transform = ta_affine_identity();
+  transform.e = 10.0f;
+  transform.f = 20.0f;
+  add_transform(transform);
+  {
+    ta_GpuCommand *texture = add_command(TA_GPU_TEXTURE);
+    texture->x = 0; texture->y = 0; texture->w = 20; texture->h = 20;
+    texture->texture = transform_texture;
+    texture->color = ta_color(255, 255, 255, 255);
+    texture->p0 = 0; texture->p1 = 0; texture->p2 = 1; texture->p3 = 1;
+  }
+  add_transform_pop();
+  submit();
+  assert(red_at(15, 25) > 200 && green_at(15, 25) > 200);
+
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  frame.glyphs = glyph_storage;
+  frame.glyph_count = 1;
+  glyph_storage[0] = (ta_Glyph) { 0, 0, 20, 20, 0, 0, 1, 1 };
+  add_transform(transform);
+  {
+    ta_GpuCommand *glyphs = add_command(TA_GPU_GLYPHS);
+    glyphs->x = 0; glyphs->y = 0; glyphs->w = 20; glyphs->h = 20;
+    glyphs->texture = transform_texture;
+    glyphs->color = ta_color(255, 255, 255, 255);
+    glyphs->data0 = 0;
+    glyphs->data1 = 1;
+  }
+  add_transform_pop();
+  submit();
+  assert(red_at(15, 25) > 200 && green_at(15, 25) > 200);
+
+  /* Generated geometry uses the forward transform. */
+  clear_frame();
+  add_background(ta_color(0, 0, 0, 255));
+  transform = ta_affine_identity();
+  transform.e = 10.0f;
+  transform.f = 10.0f;
+  add_transform(transform);
+  vertices[0] = (ta_Vertex) { 0, 0, 0, 0, { 255, 0, 0, 255 } };
+  vertices[1] = (ta_Vertex) { 20, 0, 0, 0, { 255, 0, 0, 255 } };
+  vertices[2] = (ta_Vertex) { 10, 20, 0, 0, { 255, 0, 0, 255 } };
+  {
+    ta_GpuCommand *triangle = add_command(TA_GPU_TRIANGLES);
+    triangle->x = 0; triangle->y = 0;
+    triangle->w = 20; triangle->h = 20;
+    triangle->data0 = 0;
+    triangle->data1 = 3;
+  }
+  add_transform_pop();
+  frame.vertex_count = 3;
+  submit();
+  assert(red_at(20, 20) > 200);
+  printf("ok: CPU transforms cover shapes, textures, glyphs and geometry\n");
+}
+
 int main(void) {
   ta_CpuBackendConfig config;
   ta_CpuBackend configured;
@@ -238,11 +365,23 @@ int main(void) {
 
   assert(ta_cpu_backend_init(&cpu, pixels, WIDTH, HEIGHT, TILE_SIZE,
     tiles, MAX_TILES));
+  {
+    static unsigned char transform_pixels[4] = { 255, 255, 255, 255 };
+    ta_TextureDesc description;
+    memset(&description, 0, sizeof(description));
+    description.width = 2;
+    description.height = 2;
+    description.format = TA_TEXTURE_R8;
+    description.native = transform_pixels;
+    assert(cpu.backend.vt->create_texture(&cpu.backend, &description,
+      &transform_texture));
+  }
   test_alpha_barrier();
   test_nested_alpha();
   test_shape_group();
   test_shape_group_clip();
   test_triangles_and_lines();
+  test_transforms();
   cpu.backend.vt->shutdown(&cpu.backend);
   printf("all CPU composition tests passed\n");
   return 0;

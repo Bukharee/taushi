@@ -43,6 +43,7 @@ struct ta_CacheBins {
   uint32_t *command_hashes;
   ta_Rect *command_visible;
   ta_Rect *command_clip;
+  ta_Affine *command_transforms;
   unsigned char *command_reason;
   uint64_t *coarse_bits;
   uint32_t *tile_commands;
@@ -154,6 +155,55 @@ static ta_Rect expand_visible_rect(const ta_Cache *cache, ta_Rect rect,
   if (max_x <= min_x || max_y <= min_y) { return ta_rect(0, 0, 0, 0); }
   return ta_rect((int) min_x, (int) min_y, (int) (max_x - min_x),
     (int) (max_y - min_y));
+}
+
+static ta_Affine command_affine(const ta_GpuCommand *command) {
+  union { float f; uint32_t u; } e, f;
+  ta_Affine transform;
+  transform.a = command->p0;
+  transform.b = command->p1;
+  transform.c = command->p2;
+  transform.d = command->p3;
+  e.u = command->data0;
+  f.u = command->data1;
+  transform.e = e.f;
+  transform.f = f.f;
+  return transform;
+}
+
+static ta_Rect transform_rect_bounds(ta_Affine transform, ta_Rect rect) {
+  float points_x[4], points_y[4];
+  float min_x, min_y, max_x, max_y;
+  int index;
+  points_x[0] = (float) rect.x;
+  points_y[0] = (float) rect.y;
+  points_x[1] = (float) (rect.x + rect.w);
+  points_y[1] = (float) rect.y;
+  points_x[2] = (float) rect.x;
+  points_y[2] = (float) (rect.y + rect.h);
+  points_x[3] = (float) (rect.x + rect.w);
+  points_y[3] = (float) (rect.y + rect.h);
+  min_x = max_x = transform.a * points_x[0] + transform.c * points_y[0] +
+    transform.e;
+  min_y = max_y = transform.b * points_x[0] + transform.d * points_y[0] +
+    transform.f;
+  for (index = 1; index < 4; index++) {
+    float x = transform.a * points_x[index] + transform.c * points_y[index] +
+      transform.e;
+    float y = transform.b * points_x[index] + transform.d * points_y[index] +
+      transform.f;
+    if (x < min_x) { min_x = x; }
+    if (x > max_x) { max_x = x; }
+    if (y < min_y) { min_y = y; }
+    if (y > max_y) { max_y = y; }
+  }
+  if (!(min_x > -2147483000.0f && max_x < 2147483000.0f &&
+        min_y > -2147483000.0f && max_y < 2147483000.0f)) {
+    return ta_rect(0, 0, 0, 0);
+  }
+  return ta_rect((int) floorf(min_x), (int) floorf(min_y),
+    (int) ceilf(max_x) - (int) floorf(min_x),
+    (int) ceilf(max_y) - (int) floorf(min_y));
 }
 
 static int is_composition_boundary(ta_GpuCommandType type) {
@@ -342,7 +392,8 @@ static void hash_texture_revision(unsigned *hash_value,
 ** invalidate the tile. Glyph/vertex payloads and texture revisions are
 ** dependencies too. */
 static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
-  const ta_Frame *frame, const CacheTextureLookup *texture_lookup)
+  ta_Affine transform, const ta_Frame *frame,
+  const CacheTextureLookup *texture_lookup)
 {
   unsigned hash_value = CACHE_HASH_INITIAL;
   ta_GpuCommand clipped_command = *command;
@@ -350,6 +401,7 @@ static unsigned hash_command(const ta_GpuCommand *command, ta_Rect visible_rect,
   ** texture UVs, SDF radii/centers and rounded-corner extents derive from the
   ** original rect. Hash it in addition to the effective clipped rect. */
   cache_hash(&hash_value, &command->x, sizeof(float) * 4);
+  cache_hash(&hash_value, &transform, sizeof(transform));
   clipped_command.x = (float) visible_rect.x;
   clipped_command.y = (float) visible_rect.y;
   clipped_command.w = (float) visible_rect.w;
@@ -490,8 +542,11 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
   int index, tile_count, tile_x, tile_y;
   ta_Rect clip = cache_unclipped_rect;
   ta_Rect clip_stack[32];
+  ta_Affine transform = ta_affine_identity();
+  ta_Affine transform_stack[16];
   int shape_padding_stack[32];
   int shape_padding_depth = 0;
+  int transform_depth = 0;
   int clip_depth = 0;
 
   if (!cache->tiles || cache->cols <= 0 || cache->rows <= 0 ||
@@ -563,14 +618,30 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
       if (clip_depth > 0) { clip = clip_stack[--clip_depth]; }
       continue;
     }
+    if (command->type == TA_GPU_TRANSFORM_PUSH) {
+      if (transform_depth < 16) {
+        transform_stack[transform_depth++] = transform;
+      }
+      transform = ta_affine_multiply(transform, command_affine(command));
+      continue;
+    }
+    if (command->type == TA_GPU_TRANSFORM_POP) {
+      if (transform_depth > 0) {
+        transform = transform_stack[--transform_depth];
+      }
+      continue;
+    }
 
-    if (is_composition_boundary(command->type)) {
-      /* A CLIP_SET inside the group can expand the clip, so the boundary
-      ** itself must be binned wherever the group can affect pixels. */
-      visible_rect = intersect_rects(command_rect(command),
-        screen_rect(cache));
-    } else {
-      visible_rect = intersect_rects(command_rect(command), clip);
+    {
+      ta_Rect command_bounds = transform_rect_bounds(transform,
+        command_rect(command));
+      if (is_composition_boundary(command->type)) {
+        /* A CLIP_SET inside the group can expand the clip, so the boundary
+        ** itself must be binned wherever the group can affect pixels. */
+        visible_rect = intersect_rects(command_bounds, screen_rect(cache));
+      } else {
+        visible_rect = intersect_rects(command_bounds, clip);
+      }
     }
     if (shape_padding_depth > 0 &&
         command->type >= TA_GPU_RECT && command->type <= TA_GPU_DIAMOND) {
@@ -578,7 +649,8 @@ static int cache_update_full(ta_Cache *cache, const ta_Frame *frame) {
         shape_padding_stack[shape_padding_depth - 1]);
     }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
-    hash_value = hash_command(command, visible_rect, frame, &texture_lookup);
+    hash_value = hash_command(command, visible_rect, transform, frame,
+      &texture_lookup);
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
       dirty_reason = TA_CACHE_DIRTY_DYNAMIC;
     } else if (command->flags & TA_GPU_FLAG_NOCACHE) {
@@ -731,6 +803,7 @@ size_t ta_cache_bins_memory_required(int width, int height, int tile_size,
   if (!add_size(&total, (size_t) max_commands, sizeof(uint32_t))) { return 0; }
   if (!add_size(&total, (size_t) max_commands, sizeof(ta_Rect))) { return 0; }
   if (!add_size(&total, (size_t) max_commands, sizeof(ta_Rect))) { return 0; }
+  if (!add_size(&total, (size_t) max_commands, sizeof(ta_Affine))) { return 0; }
   if (!add_size(&total, (size_t) max_commands, 1)) { return 0; }
   total = align_up_size(total, 16);
   if (!add_size(&total, coarse_cells, (size_t) coarse_words *
@@ -785,6 +858,8 @@ int ta_cache_enable_bins(ta_Cache *cache, void *memory, size_t memory_size,
   cursor += (size_t) max_commands * sizeof(ta_Rect);
   bins->command_clip = (ta_Rect*) cursor;
   cursor += (size_t) max_commands * sizeof(ta_Rect);
+  bins->command_transforms = (ta_Affine*) cursor;
+  cursor += (size_t) max_commands * sizeof(ta_Affine);
   bins->command_reason = (unsigned char*) cursor;
   cursor += (size_t) max_commands;
   cursor = (unsigned char*) memory +
@@ -829,6 +904,7 @@ int ta_cache_get_tile_commands(const ta_Cache *cache, int tile_index,
     (size_t) tile_index * (size_t) bins->commands_per_tile;
   commands->clips = bins->tile_clips +
     (size_t) tile_index * (size_t) bins->commands_per_tile;
+  commands->transforms = bins->command_transforms;
   commands->count = bins->tile_counts[tile_index];
   commands->overflow = bins->full_scan ||
     bins->tile_overflow[tile_index] != 0;
@@ -905,9 +981,12 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
   ta_CacheStats local_stats;
   ta_Rect clip;
   ta_Rect clip_stack[32];
+  ta_Affine transform;
+  ta_Affine transform_stack[16];
   int shape_padding_stack[32];
   CacheTextureLookup texture_lookup;
   int shape_padding_depth = 0;
+  int transform_depth = 0;
   int clip_depth = 0;
   int tile_count;
   int tile_index;
@@ -980,6 +1059,7 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
     sizeof(uint64_t));
   texture_lookup_build(&texture_lookup, frame);
   clip = cache_unclipped_rect;
+  transform = ta_affine_identity();
 
   for (command_index = 0; command_index < frame->command_count;
       command_index++) {
@@ -1005,15 +1085,27 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
       if (clip_depth > 0) { clip = clip_stack[--clip_depth]; }
       continue;
     }
-    if (command->type == TA_GPU_TRANSFORM_PUSH ||
-        command->type == TA_GPU_TRANSFORM_POP) {
+    if (command->type == TA_GPU_TRANSFORM_PUSH) {
+      if (transform_depth < 16) {
+        transform_stack[transform_depth++] = transform;
+      }
+      transform = ta_affine_multiply(transform, command_affine(command));
       continue;
     }
-    if (is_composition_boundary(command->type)) {
-      visible_rect = intersect_rects(command_rect(command),
-        screen_rect(cache));
-    } else {
-      visible_rect = intersect_rects(command_rect(command), clip);
+    if (command->type == TA_GPU_TRANSFORM_POP) {
+      if (transform_depth > 0) {
+        transform = transform_stack[--transform_depth];
+      }
+      continue;
+    }
+    {
+      ta_Rect command_bounds = transform_rect_bounds(transform,
+        command_rect(command));
+      if (is_composition_boundary(command->type)) {
+        visible_rect = intersect_rects(command_bounds, screen_rect(cache));
+      } else {
+        visible_rect = intersect_rects(command_bounds, clip);
+      }
     }
     if (shape_padding_depth > 0 &&
         command->type >= TA_GPU_RECT && command->type <= TA_GPU_DIAMOND) {
@@ -1022,9 +1114,10 @@ static int cache_update_binned(ta_Cache *cache, const ta_Frame *frame,
     }
     if (visible_rect.w <= 0 || visible_rect.h <= 0) { continue; }
     bins->command_hashes[command_index] = hash_command(command, visible_rect,
-      frame, &texture_lookup);
+      transform, frame, &texture_lookup);
     bins->command_visible[command_index] = visible_rect;
     bins->command_clip[command_index] = clip;
+    bins->command_transforms[command_index] = transform;
     if (command->flags & TA_GPU_FLAG_DYNAMIC) {
       reason = TA_CACHE_DIRTY_DYNAMIC;
     } else if (command->flags & TA_GPU_FLAG_NOCACHE) {

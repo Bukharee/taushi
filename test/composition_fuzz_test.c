@@ -110,6 +110,7 @@ static void build_frame(void) {
     int shape;
     int use_shapes = random_range(0, 2) == 0;
     int expand_clip = random_range(0, 3) == 0;
+    int style_padding = 0;
     ta_GpuCommand *begin;
     if (expand_clip) {
       ta_GpuCommand *clip = add_command(TA_GPU_CLIP_SET);
@@ -124,6 +125,7 @@ static void build_frame(void) {
         (uint32_t) random_range(0, 255);
       begin->p0 = (float) random_range(0, 5);
       begin->p1 = (float) random_range(0, 12);
+      style_padding = (int) (ta_max(begin->p0, begin->p1) + 0.999f) + 1;
     } else {
       begin = add_command(TA_GPU_ALPHA_BEGIN);
       begin->p0 = (float) random_range(0, 100) / 100.0f;
@@ -134,6 +136,12 @@ static void build_frame(void) {
     }
     for (shape = 0; shape < shape_count; shape++) {
       bounds = union_rect(bounds, add_random_shape());
+    }
+    if (style_padding > 0) {
+      bounds.x -= style_padding;
+      bounds.y -= style_padding;
+      bounds.w += style_padding * 2;
+      bounds.h += style_padding * 2;
     }
     begin->x = (float) bounds.x;
     begin->y = (float) bounds.y;

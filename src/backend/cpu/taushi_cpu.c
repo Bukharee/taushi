@@ -19,6 +19,7 @@ static double cpu_now_ms(void) {
 typedef struct {
   uint32_t command_index;
   ta_Rect clip;
+  ta_Affine inverse_transform;
 } CpuShapeChild;
 
 typedef struct {
@@ -27,6 +28,10 @@ typedef struct {
   ta_Rect clip_stack[32];
   int clip_depth;
   ta_Rect tile_rect;
+  ta_Affine transform;
+  ta_Affine transform_inverse;
+  ta_Affine transform_stack[16];
+  int transform_depth;
   unsigned *alpha_layer[TA_CPU_ALPHA_DEPTH];
   float alpha_opacity[TA_CPU_ALPHA_DEPTH];
   int alpha_depth;
@@ -52,6 +57,80 @@ static ta_Rect intersect(ta_Rect first_rect, ta_Rect second_rect) {
 static ta_Rect command_rect(const ta_GpuCommand *command) {
   return ta_rect((int) command->x, (int) command->y,
     (int) command->w, (int) command->h);
+}
+
+static int affine_is_identity(ta_Affine transform) {
+  return transform.a == 1.0f && transform.b == 0.0f &&
+    transform.c == 0.0f && transform.d == 1.0f &&
+    transform.e == 0.0f && transform.f == 0.0f;
+}
+
+static ta_Affine command_affine(const ta_GpuCommand *command) {
+  union { float f; uint32_t u; } e, f;
+  ta_Affine transform;
+  transform.a = command->p0;
+  transform.b = command->p1;
+  transform.c = command->p2;
+  transform.d = command->p3;
+  e.u = command->data0;
+  f.u = command->data1;
+  transform.e = e.f;
+  transform.f = f.f;
+  return transform;
+}
+
+static ta_Rect transformed_bounds(ta_Affine transform, ta_Rect rect,
+  ta_Rect clip)
+{
+  float xs[4], ys[4];
+  float min_x, min_y, max_x, max_y;
+  int index;
+  if (affine_is_identity(transform)) {
+    return intersect(rect, clip);
+  }
+  xs[0] = (float) rect.x; ys[0] = (float) rect.y;
+  xs[1] = (float) (rect.x + rect.w); ys[1] = (float) rect.y;
+  xs[2] = (float) rect.x; ys[2] = (float) (rect.y + rect.h);
+  xs[3] = (float) (rect.x + rect.w); ys[3] = (float) (rect.y + rect.h);
+  min_x = max_x = transform.a * xs[0] + transform.c * ys[0] + transform.e;
+  min_y = max_y = transform.b * xs[0] + transform.d * ys[0] + transform.f;
+  for (index = 1; index < 4; index++) {
+    float x = transform.a * xs[index] + transform.c * ys[index] + transform.e;
+    float y = transform.b * xs[index] + transform.d * ys[index] + transform.f;
+    if (x < min_x) { min_x = x; }
+    if (x > max_x) { max_x = x; }
+    if (y < min_y) { min_y = y; }
+    if (y > max_y) { max_y = y; }
+  }
+  if (!(min_x > -2147483000.0f && max_x < 2147483000.0f &&
+        min_y > -2147483000.0f && max_y < 2147483000.0f)) {
+    return ta_rect(0, 0, 0, 0);
+  }
+  return intersect(ta_rect((int) floorf(min_x), (int) floorf(min_y),
+    (int) ceilf(max_x) - (int) floorf(min_x),
+    (int) ceilf(max_y) - (int) floorf(min_y)), clip);
+}
+
+static void inverse_point(ta_Affine transform, float x, float y,
+  float *local_x, float *local_y)
+{
+  *local_x = transform.a * x + transform.c * y + transform.e;
+  *local_y = transform.b * x + transform.d * y + transform.f;
+}
+
+static void vertex_position(const CpuPaint *paint, const ta_Vertex *vertex,
+  float *x, float *y)
+{
+  *x = vertex->x;
+  *y = vertex->y;
+  if (!affine_is_identity(paint->transform)) {
+    float screen_x = paint->transform.a * vertex->x +
+      paint->transform.c * vertex->y + paint->transform.e;
+    float screen_y = paint->transform.b * vertex->x +
+      paint->transform.d * vertex->y + paint->transform.f;
+    *x = screen_x;
+    *y = screen_y;
+  }
 }
 
 static int clamp_byte(int value) {
@@ -246,30 +325,40 @@ static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
     int x, y;
     if (glyph_offset >= frame->glyph_count) { break; }
     glyph = &frame->glyphs[glyph_offset];
-    for (y = (int) glyph->y; y < (int) (glyph->y + glyph->h); y++) {
-      for (x = (int) glyph->x; x < (int) (glyph->x + glyph->w); x++) {
-        float texture_u, texture_v;
-        CpuTexel texel;
-        if (x < paint->clip_rect.x ||
-            x >= paint->clip_rect.x + paint->clip_rect.w ||
-            y < paint->clip_rect.y ||
-            y >= paint->clip_rect.y + paint->clip_rect.h) {
-          continue;
-        }
-        texture_u = glyph->u0 + (glyph->u1 - glyph->u0) *
-          (float) (x - (int) glyph->x + 0.5f) / glyph->w;
-        texture_v = glyph->v0 + (glyph->v1 - glyph->v0) *
-          (float) (y - (int) glyph->y + 0.5f) / glyph->h;
-        texel = sample_texture(texture, texture_u, texture_v, linear);
-        if (texture->format == TA_TEXTURE_R8) {
-          blend(paint->backend, x, y, command->color.r, command->color.g,
-            command->color.b, command->color.a * texel.red / 255);
-        } else if (texture->format == TA_TEXTURE_RGBA8 ||
-                   texture->format == TA_TEXTURE_BGRA8) {
-          blend(paint->backend, x, y, texel.red * command->color.r / 255,
-            texel.green * command->color.g / 255,
-            texel.blue * command->color.b / 255,
-            texel.alpha * command->color.a / 255);
+    {
+      ta_Rect glyph_rect = ta_rect((int) glyph->x, (int) glyph->y,
+        (int) glyph->w, (int) glyph->h);
+      ta_Rect bounds = transformed_bounds(paint->transform, glyph_rect,
+        paint->clip_rect);
+      for (y = bounds.y; y < bounds.y + bounds.h; y++) {
+        for (x = bounds.x; x < bounds.x + bounds.w; x++) {
+          float local_x = (float) x + 0.5f;
+          float local_y = (float) y + 0.5f;
+          float texture_u, texture_v;
+          CpuTexel texel;
+          if (!affine_is_identity(paint->transform)) {
+            inverse_point(paint->transform_inverse, (float) x + 0.5f,
+              (float) y + 0.5f, &local_x, &local_y);
+          }
+          if (local_x < glyph->x || local_x >= glyph->x + glyph->w ||
+              local_y < glyph->y || local_y >= glyph->y + glyph->h) {
+            continue;
+          }
+          texture_u = glyph->u0 + (glyph->u1 - glyph->u0) *
+            (local_x - glyph->x) / glyph->w;
+          texture_v = glyph->v0 + (glyph->v1 - glyph->v0) *
+            (local_y - glyph->y) / glyph->h;
+          texel = sample_texture(texture, texture_u, texture_v, linear);
+          if (texture->format == TA_TEXTURE_R8) {
+            blend(paint->backend, x, y, command->color.r, command->color.g,
+              command->color.b, command->color.a * texel.red / 255);
+          } else if (texture->format == TA_TEXTURE_RGBA8 ||
+                     texture->format == TA_TEXTURE_BGRA8) {
+            blend(paint->backend, x, y, texel.red * command->color.r / 255,
+              texel.green * command->color.g / 255,
+              texel.blue * command->color.b / 255,
+              texel.alpha * command->color.a / 255);
+          }
         }
       }
     }
@@ -280,21 +369,29 @@ static void draw_texture(CpuPaint *paint, const ta_GpuCommand *command) {
   ta_CpuTexture *texture = find_texture(paint->backend, command->texture);
   int linear;
   int x, y;
+  ta_Rect bounds;
   if (!texture || !texture->pixels) { return; }
   linear = (texture->flags & TA_TEXTURE_SMOOTH) != 0;
-  for (y = (int) command->y; y < (int) (command->y + command->h); y++) {
-    for (x = (int) command->x; x < (int) (command->x + command->w); x++) {
-      float texture_u = command->p0 + (command->p2 - command->p0) *
-        (float) (x - (int) command->x + 0.5f) / command->w;
-      float texture_v = command->p1 + (command->p3 - command->p1) *
-        (float) (y - (int) command->y + 0.5f) / command->h;
+  bounds = transformed_bounds(paint->transform, command_rect(command),
+    paint->clip_rect);
+  for (y = bounds.y; y < bounds.y + bounds.h; y++) {
+    for (x = bounds.x; x < bounds.x + bounds.w; x++) {
+      float local_x = (float) x + 0.5f;
+      float local_y = (float) y + 0.5f;
+      float texture_u, texture_v;
       CpuTexel texel;
-      if (x < paint->clip_rect.x ||
-          x >= paint->clip_rect.x + paint->clip_rect.w ||
-          y < paint->clip_rect.y ||
-          y >= paint->clip_rect.y + paint->clip_rect.h) {
+      if (!affine_is_identity(paint->transform)) {
+        inverse_point(paint->transform_inverse, (float) x + 0.5f,
+          (float) y + 0.5f, &local_x, &local_y);
+      }
+      if (local_x < command->x || local_x >= command->x + command->w ||
+          local_y < command->y || local_y >= command->y + command->h) {
         continue;
       }
+      texture_u = command->p0 + (command->p2 - command->p0) *
+        (local_x - command->x) / command->w;
+      texture_v = command->p1 + (command->p3 - command->p1) *
+        (local_y - command->y) / command->h;
       texel = sample_texture(texture, texture_u, texture_v, linear);
       if (texture->format == TA_TEXTURE_R8) {
         blend(paint->backend, x, y, command->color.r, command->color.g,
@@ -313,7 +410,8 @@ static void draw_texture(CpuPaint *paint, const ta_GpuCommand *command) {
 
 static void draw_rect(CpuPaint *paint, const ta_GpuCommand *command) {
   int x, y;
-  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  ta_Rect rect = transformed_bounds(paint->transform,
+    command_rect(command), paint->clip_rect);
   int min_x = rect.x, min_y = rect.y;
   int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
   float center_x = command->x + command->w * 0.5f;
@@ -325,9 +423,15 @@ static void draw_rect(CpuPaint *paint, const ta_GpuCommand *command) {
   if (radius > half_height) { radius = half_height; }
   for (y = min_y; y < max_y; y++) {
     for (x = min_x; x < max_x; x++) {
+      float local_x = (float) x + 0.5f;
+      float local_y = (float) y + 0.5f;
+      if (!affine_is_identity(paint->transform)) {
+        inverse_point(paint->transform_inverse, (float) x + 0.5f,
+          (float) y + 0.5f, &local_x, &local_y);
+      }
       if (radius > 0.0f) {
-        float relative_x = (float) x + 0.5f - center_x;
-        float relative_y = (float) y + 0.5f - center_y;
+        float relative_x = local_x - center_x;
+        float relative_y = local_y - center_y;
         float absolute_x = relative_x < 0 ? -relative_x : relative_x;
         float absolute_y = relative_y < 0 ? -relative_y : relative_y;
         float distance_x = absolute_x - (half_width - radius);
@@ -347,7 +451,8 @@ static void draw_circle(CpuPaint *paint, const ta_GpuCommand *command,
   int is_ring)
 {
   int x, y;
-  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  ta_Rect rect = transformed_bounds(paint->transform,
+    command_rect(command), paint->clip_rect);
   float center_x = command->x + command->w * 0.5f;
   float center_y = command->y + command->h * 0.5f;
   float radius_x = command->w * 0.5f;
@@ -357,8 +462,15 @@ static void draw_circle(CpuPaint *paint, const ta_GpuCommand *command,
   int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
   for (y = min_y; y < max_y; y++) {
     for (x = min_x; x < max_x; x++) {
-      float normalized_x = ((float) x + 0.5f - center_x) / radius_x;
-      float normalized_y = ((float) y + 0.5f - center_y) / radius_y;
+      float local_x = (float) x + 0.5f;
+      float local_y = (float) y + 0.5f;
+      float normalized_x, normalized_y;
+      if (!affine_is_identity(paint->transform)) {
+        inverse_point(paint->transform_inverse, (float) x + 0.5f,
+          (float) y + 0.5f, &local_x, &local_y);
+      }
+      normalized_x = (local_x - center_x) / radius_x;
+      normalized_y = (local_y - center_y) / radius_y;
       float distance_squared =
         normalized_x * normalized_x + normalized_y * normalized_y;
       if (distance_squared > 1.0f) { continue; }
@@ -378,15 +490,21 @@ static void draw_diamond(CpuPaint *paint, const ta_GpuCommand *command) {
   int x, y;
   float center_x = command->x + command->w * 0.5f;
   float center_y = command->y + command->h * 0.5f;
-  ta_Rect rect = intersect(command_rect(command), paint->clip_rect);
+  ta_Rect rect = transformed_bounds(paint->transform,
+    command_rect(command), paint->clip_rect);
   int min_x = rect.x, min_y = rect.y;
   int max_x = rect.x + rect.w, max_y = rect.y + rect.h;
   for (y = min_y; y < max_y; y++) {
     for (x = min_x; x < max_x; x++) {
-      float normalized_x =
-        fabsf((float) x + 0.5f - center_x) / (command->w * 0.5f);
-      float normalized_y =
-        fabsf((float) y + 0.5f - center_y) / (command->h * 0.5f);
+      float local_x = (float) x + 0.5f;
+      float local_y = (float) y + 0.5f;
+      float normalized_x, normalized_y;
+      if (!affine_is_identity(paint->transform)) {
+        inverse_point(paint->transform_inverse, (float) x + 0.5f,
+          (float) y + 0.5f, &local_x, &local_y);
+      }
+      normalized_x = fabsf(local_x - center_x) / (command->w * 0.5f);
+      normalized_y = fabsf(local_y - center_y) / (command->h * 0.5f);
       if (normalized_x + normalized_y > 1.0f) { continue; }
       blend(paint->backend, x, y, command->color.r, command->color.g,
         command->color.b, command->color.a);
@@ -497,10 +615,10 @@ static void draw_shape_group(CpuPaint *paint, const ta_Frame *frame,
   int begin_index)
 {
   const ta_GpuCommand *begin = &frame->commands[begin_index];
-  /* Group bounds cover the silhouette. Each child is additionally limited by
-  ** the clip in effect at that child, so a CLIP_SET inside the group can
-  ** expand it without losing an enclosing container clip. */
-  ta_Rect rect = intersect(command_rect(begin), paint->tile_rect);
+  /* Each child is limited by the clip and transform in effect at that child,
+  ** so a CLIP_SET or transform inside the group can expand it without losing
+  ** an enclosing container clip. */
+  ta_Rect rect = paint->tile_rect;
   ta_Color fill = begin->color;
   ta_Color outline = unpack_color(begin->data0);
   float outline_width = begin->p0;
@@ -525,7 +643,15 @@ static void draw_shape_group(CpuPaint *paint, const ta_Frame *frame,
         if (!clip_contains_pixel(child->clip, x, y)) { continue; }
         inside_clip = 1;
         command = &frame->commands[child->command_index];
-        child_distance = shape_distance(command, pixel_x, pixel_y);
+        {
+          float local_x = pixel_x;
+          float local_y = pixel_y;
+          if (!affine_is_identity(child->inverse_transform)) {
+            inverse_point(child->inverse_transform, pixel_x, pixel_y,
+              &local_x, &local_y);
+          }
+          child_distance = shape_distance(command, local_x, local_y);
+        }
         if (child_distance < distance) { distance = child_distance; }
       }
       if (!inside_clip || distance > 1.0f) { continue; }
@@ -562,18 +688,23 @@ static void draw_triangles(CpuPaint *paint, const ta_Frame *frame,
     const ta_Vertex *a;
     const ta_Vertex *b;
     const ta_Vertex *c;
+    float ax, ay, bx, by, cx, cy;
     float min_x, min_y, max_x, max_y;
     int x, y;
     if (first + 2 >= frame->vertex_count) { break; }
     a = &frame->vertices[first];
     b = &frame->vertices[first + 1];
     c = &frame->vertices[first + 2];
-    min_x = ta_min(a->x, ta_min(b->x, c->x));
-    min_y = ta_min(a->y, ta_min(b->y, c->y));
-    max_x = ta_max(a->x, ta_max(b->x, c->x));
-    max_y = ta_max(a->y, ta_max(b->y, c->y));
+    vertex_position(paint, a, &ax, &ay);
+    vertex_position(paint, b, &bx, &by);
+    vertex_position(paint, c, &cx, &cy);
+    min_x = ta_min(ax, ta_min(bx, cx));
+    min_y = ta_min(ay, ta_min(by, cy));
+    max_x = ta_max(ax, ta_max(bx, cx));
+    max_y = ta_max(ay, ta_max(by, cy));
     {
-      ta_Rect bounds = intersect(command_rect(command), paint->clip_rect);
+      ta_Rect bounds = transformed_bounds(paint->transform,
+        command_rect(command), paint->clip_rect);
       min_x = ta_max(min_x, (float) bounds.x);
       min_y = ta_max(min_y, (float) bounds.y);
       max_x = ta_min(max_x, (float) (bounds.x + bounds.w));
@@ -581,17 +712,16 @@ static void draw_triangles(CpuPaint *paint, const ta_Frame *frame,
     }
     if (min_x > max_x || min_y > max_y) { continue; }
     {
-      float denominator = (b->y - c->y) * (a->x - c->x) +
-        (c->x - b->x) * (a->y - c->y);
+      float denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
       if (fabsf(denominator) < 1.0e-6f) { continue; }
       for (y = (int) min_y; y < (int) max_y; y++) {
         for (x = (int) min_x; x < (int) max_x; x++) {
           float px = (float) x + 0.5f;
           float py = (float) y + 0.5f;
-          float weight_a = ((b->y - c->y) * (px - c->x) +
-            (c->x - b->x) * (py - c->y)) / denominator;
-          float weight_b = ((c->y - a->y) * (px - c->x) +
-            (a->x - c->x) * (py - c->y)) / denominator;
+          float weight_a = ((by - cy) * (px - cx) +
+            (cx - bx) * (py - cy)) / denominator;
+          float weight_b = ((cy - ay) * (px - cx) +
+            (ax - cx) * (py - cy)) / denominator;
           float weight_c = 1.0f - weight_a - weight_b;
           if (weight_a < 0.0f || weight_b < 0.0f || weight_c < 0.0f) {
             continue;
@@ -620,21 +750,25 @@ static void draw_lines(CpuPaint *paint, const ta_Frame *frame,
     uint32_t first = command->data0 + index;
     const ta_Vertex *a;
     const ta_Vertex *b;
+    float ax, ay, bx, by;
     float dx, dy, length_squared;
     float min_x, min_y, max_x, max_y;
     int x, y;
     if (first + 1 >= frame->vertex_count) { break; }
     a = &frame->vertices[first];
     b = &frame->vertices[first + 1];
-    dx = b->x - a->x;
-    dy = b->y - a->y;
+    vertex_position(paint, a, &ax, &ay);
+    vertex_position(paint, b, &bx, &by);
+    dx = bx - ax;
+    dy = by - ay;
     length_squared = dx * dx + dy * dy;
-    min_x = ta_min(a->x, b->x) - half_width;
-    min_y = ta_min(a->y, b->y) - half_width;
-    max_x = ta_max(a->x, b->x) + half_width;
-    max_y = ta_max(a->y, b->y) + half_width;
+    min_x = ta_min(ax, bx) - half_width;
+    min_y = ta_min(ay, by) - half_width;
+    max_x = ta_max(ax, bx) + half_width;
+    max_y = ta_max(ay, by) + half_width;
     {
-      ta_Rect bounds = intersect(command_rect(command), paint->clip_rect);
+      ta_Rect bounds = transformed_bounds(paint->transform,
+        command_rect(command), paint->clip_rect);
       min_x = ta_max(min_x, (float) bounds.x);
       min_y = ta_max(min_y, (float) bounds.y);
       max_x = ta_min(max_x, (float) (bounds.x + bounds.w));
@@ -646,12 +780,12 @@ static void draw_lines(CpuPaint *paint, const ta_Frame *frame,
         float px = (float) x + 0.5f;
         float py = (float) y + 0.5f;
         float t = length_squared > 1.0e-6f
-          ? ((px - a->x) * dx + (py - a->y) * dy) / length_squared : 0.0f;
+          ? ((px - ax) * dx + (py - ay) * dy) / length_squared : 0.0f;
         float closest_x, closest_y, distance_x, distance_y;
         if (t < 0.0f) { t = 0.0f; }
         if (t > 1.0f) { t = 1.0f; }
-        closest_x = a->x + dx * t;
-        closest_y = a->y + dy * t;
+        closest_x = ax + dx * t;
+        closest_y = ay + dy * t;
         distance_x = px - closest_x;
         distance_y = py - closest_y;
         if (distance_x * distance_x + distance_y * distance_y >
@@ -786,6 +920,31 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
         paint->clip_rect = paint->clip_stack[--paint->clip_depth];
       }
       break;
+    case TA_GPU_TRANSFORM_PUSH: {
+      int is_invertible;
+      if (paint->transform_depth <
+          (int) (sizeof(paint->transform_stack) /
+            sizeof(paint->transform_stack[0]))) {
+        paint->transform_stack[paint->transform_depth++] =
+          paint->transform;
+      }
+      paint->transform = ta_affine_multiply(paint->transform,
+        command_affine(command));
+      paint->transform_inverse = ta_affine_invert(paint->transform,
+        &is_invertible);
+      (void) is_invertible;
+      break;
+    }
+    case TA_GPU_TRANSFORM_POP:
+      if (paint->transform_depth > 0) {
+        int is_invertible;
+        paint->transform =
+          paint->transform_stack[--paint->transform_depth];
+        paint->transform_inverse = ta_affine_invert(paint->transform,
+          &is_invertible);
+        (void) is_invertible;
+      }
+      break;
     case TA_GPU_ALPHA_BEGIN:
       alpha_begin(paint, command);
       break;
@@ -816,6 +975,7 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
             &paint->shape_children[paint->shape_child_count++];
           child->command_index = command_index;
           child->clip = paint->clip_rect;
+          child->inverse_transform = paint->transform_inverse;
         } else {
           paint->shape_child_overflow = 1;
         }
@@ -830,6 +990,7 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
             &paint->shape_children[paint->shape_child_count++];
           child->command_index = command_index;
           child->clip = paint->clip_rect;
+          child->inverse_transform = paint->transform_inverse;
         } else {
           paint->shape_child_overflow = 1;
         }
@@ -844,6 +1005,7 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
             &paint->shape_children[paint->shape_child_count++];
           child->command_index = command_index;
           child->clip = paint->clip_rect;
+          child->inverse_transform = paint->transform_inverse;
         } else {
           paint->shape_child_overflow = 1;
         }
@@ -858,6 +1020,7 @@ static void paint_one(CpuPaint *paint, const ta_Frame *frame,
             &paint->shape_children[paint->shape_child_count++];
           child->command_index = command_index;
           child->clip = paint->clip_rect;
+          child->inverse_transform = paint->transform_inverse;
         } else {
           paint->shape_child_overflow = 1;
         }
@@ -896,6 +1059,8 @@ static void paint_begin(CpuPaint *paint, ta_CpuBackend *backend, ta_Rect tile) {
   paint->backend = backend;
   paint->clip_rect = tile;
   paint->tile_rect = tile;
+  paint->transform = ta_affine_identity();
+  paint->transform_inverse = paint->transform;
   paint->shape_group_start = -1;
   clear_rect(backend, tile);
 }
@@ -969,6 +1134,8 @@ static void replay_commands(ta_CpuBackend *backend, const ta_Frame *frame,
     if (command_index >= frame->command_count) { continue; }
     paint.clip_rect = intersect(commands->clips[entry_index], tile);
     paint.clip_depth = 0;
+    paint.transform = commands->transforms[command_index];
+    paint.transform_inverse = ta_affine_invert(paint.transform, NULL);
     paint_one(&paint, frame, command_index);
   }
   paint_finish(&paint);
@@ -1162,14 +1329,6 @@ static int cpu_submit(ta_Backend *backend, const ta_Frame *frame,
       TA_PAINT_STATUS_PAINTED) {
     stats->status = validation.status;
     return validation.status;
-  }
-  for (command_index = 0; command_index < frame->command_count;
-      command_index++) {
-    ta_GpuCommandType type = frame->commands[command_index].type;
-    if (type == TA_GPU_TRANSFORM_PUSH || type == TA_GPU_TRANSFORM_POP) {
-      stats->status = TA_PAINT_STATUS_ERROR_UNSUPPORTED;
-      return TA_PAINT_STATUS_ERROR_UNSUPPORTED;
-    }
   }
   if (frame->flags & TA_FRAME_FORCE_PAINT) {
     ta_cache_invalidate(&cpu_backend->cache);

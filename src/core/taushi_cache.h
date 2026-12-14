@@ -93,6 +93,7 @@ typedef struct {
 typedef struct {
   const uint32_t *command_indices;
   const ta_Rect *clips;
+  const ta_Affine *transforms;
   uint32_t count;
   int overflow;
 } ta_CacheTileCommands;
