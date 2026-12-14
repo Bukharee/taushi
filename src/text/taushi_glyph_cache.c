@@ -6,6 +6,7 @@
 */
 
 #include "taushi_glyph_cache.h"
+#include "taushi_atlas.h"
 
 #include <string.h>
 
@@ -24,6 +25,7 @@ typedef struct {
   uint32_t x;
   uint32_t y;
   uint32_t shelf;
+  ta_SkylineAtlas skyline;
   uint32_t revision;
   int dirty;
   int32_t dirty_x;
@@ -44,6 +46,7 @@ struct ta_GlyphCache {
   unsigned char *page_pixels;
   unsigned char *scratch;
   uint32_t pages_used;
+  int packer;
   int last_error;
   ta_GlyphCacheStats stats;
 };
@@ -154,6 +157,15 @@ ta_GlyphCache *ta_glyph_cache_create(ta_MemoryArena *arena,
   return cache;
 }
 
+int ta_glyph_cache_set_packer(ta_GlyphCache *cache, int packer) {
+  if (!cache || cache->pages_used > 0 ||
+      (packer != TA_GLYPH_PACK_SHELF && packer != TA_GLYPH_PACK_SKYLINE)) {
+    return 0;
+  }
+  cache->packer = packer;
+  return 1;
+}
+
 int ta_glyph_cache_last_error(const ta_GlyphCache *cache) {
   return cache ? cache->last_error : TA_TEXT_ERROR_INVALID;
 }
@@ -249,6 +261,33 @@ static int pack_glyph(ta_GlyphCache *cache, uint32_t w, uint32_t h,
   uint32_t *out_page, uint32_t *out_x, uint32_t *out_y)
 {
   uint32_t i;
+  if (cache->packer == TA_GLYPH_PACK_SKYLINE) {
+    for (i = 0; i < cache->pages_used; i++) {
+      TaGlyphPage *p = &cache->pages[i];
+      if (ta_skyline_atlas_pack(&p->skyline, w, h, TA_GLYPH_PAD,
+          out_x, out_y)) {
+        *out_page = i;
+        return 1;
+      }
+    }
+    if (cache->pages_used < cache->config.page_capacity) {
+      TaGlyphPage *p = &cache->pages[cache->pages_used];
+      p->pixels = cache->page_pixels +
+        (size_t) cache->pages_used * cache->config.page_width *
+        cache->config.page_height;
+      p->revision = 1;
+      ta_skyline_atlas_init(&p->skyline, cache->config.page_width,
+        cache->config.page_height);
+      if (!ta_skyline_atlas_pack(&p->skyline, w, h, TA_GLYPH_PAD,
+          out_x, out_y)) {
+        return 0;
+      }
+      *out_page = cache->pages_used;
+      cache->pages_used++;
+      return 1;
+    }
+    return 0;
+  }
   for (i = 0; i < cache->pages_used; i++) {
     TaGlyphPage *p = &cache->pages[i];
     if (p->x + w + TA_GLYPH_PAD > cache->config.page_width) {

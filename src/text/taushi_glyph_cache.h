@@ -44,6 +44,11 @@ typedef struct {
 #define TA_GLYPH_CACHE_DEFAULT_PAGE_SIZE    1024
 #define TA_GLYPH_CACHE_DEFAULT_SCRATCH      (256u * 256u)
 
+enum {
+  TA_GLYPH_PACK_SHELF = 0,
+  TA_GLYPH_PACK_SKYLINE = 1
+};
+
 typedef struct {
   uint32_t page;             /* TA_GLYPH_PAGE_NONE for empty glyphs */
   float u0, v0, u1, v1;
@@ -78,6 +83,11 @@ typedef struct {
 size_t ta_glyph_cache_memory_required(const ta_GlyphCacheConfig *config);
 ta_GlyphCache *ta_glyph_cache_create(ta_MemoryArena *arena,
   ta_TextEngine *engine, const ta_GlyphCacheConfig *config);
+
+/* Select the page packer before the first glyph is added. The skyline packer
+** fills mixed glyph heights more densely than the default shelf packer.
+** Returns 0 when the cache has already started packing. */
+int ta_glyph_cache_set_packer(ta_GlyphCache *cache, int packer);
 
 /*
 ** Fetch or rasterize one glyph. `size` is logical points and `scale` is the

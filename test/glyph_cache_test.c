@@ -210,6 +210,30 @@ int main(void) {
     assert(ta_glyph_cache_last_error(small_cache) == TA_TEXT_ERROR_OVERFLOW);
   }
 
+  {
+    ta_GlyphCache *skyline_cache;
+    ta_GlyphQuad quads[5];
+    int index, other;
+    skyline_cache = ta_glyph_cache_create(&arena, engine, &cache_config);
+    assert(skyline_cache);
+    assert(ta_glyph_cache_set_packer(skyline_cache,
+      TA_GLYPH_PACK_SKYLINE));
+    assert(!ta_glyph_cache_set_packer(skyline_cache, 99));
+    for (index = 0; index < 5; index++) {
+      assert(ta_glyph_cache_get(skyline_cache, face, 'A' + index, 10.0f,
+        2.0f, &quads[index]) == TA_TEXT_OK);
+    }
+    for (index = 0; index < 5; index++) {
+      for (other = index + 1; other < 5; other++) {
+        if (quads[index].page != quads[other].page) { continue; }
+        assert(quads[index].u1 <= quads[other].u0 ||
+          quads[other].u1 <= quads[index].u0 ||
+          quads[index].v1 <= quads[other].v0 ||
+          quads[other].v1 <= quads[index].v0);
+      }
+    }
+  }
+
   printf("glyph cache ok: hits=%u misses=%u pages=%u entries=%u peak=%zu\n",
     ta_glyph_cache_stats(cache)->hits,
     ta_glyph_cache_stats(cache)->misses,

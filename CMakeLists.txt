@@ -95,7 +95,8 @@ taushi_export_name(taushi_cpu cpu)
 
 add_library(taushi_text STATIC
   src/text/taushi_text.c
-  src/text/taushi_glyph_cache.c)
+  src/text/taushi_glyph_cache.c
+  src/text/taushi_atlas.c)
 taushi_target(taushi_text
   ${CMAKE_CURRENT_SOURCE_DIR}/src/text
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
@@ -109,6 +110,14 @@ taushi_target(taushi_text_ui
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 target_link_libraries(taushi_text_ui PUBLIC taushi_core taushi_text taushi_painter)
 taushi_export_name(taushi_text_ui text_ui)
+
+add_library(taushi_effects STATIC src/effects/taushi_effects_atlas.c)
+taushi_target(taushi_effects
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/effects
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/text
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+target_link_libraries(taushi_effects PUBLIC taushi_core taushi_text)
+taushi_export_name(taushi_effects effects)
 
 if(UNIX AND NOT APPLE)
   target_link_libraries(taushi_text PUBLIC m)
@@ -354,6 +363,14 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(glyph_cache_test PRIVATE taushi_text)
   add_test(NAME glyph_cache_test COMMAND glyph_cache_test)
 
+  taushi_test(skyline_test test/skyline_test.c)
+  target_link_libraries(skyline_test PRIVATE taushi_text)
+  add_test(NAME skyline_test COMMAND skyline_test)
+
+  taushi_test(effects_atlas_test test/effects_atlas_test.c)
+  target_link_libraries(effects_atlas_test PRIVATE taushi_effects)
+  add_test(NAME effects_atlas_test COMMAND effects_atlas_test)
+
   if(TARGET taushi_text_harfbuzz)
     taushi_test(harfbuzz_text_test test/harfbuzz_text_test.c)
     target_link_libraries(harfbuzz_text_test PRIVATE
@@ -519,6 +536,7 @@ set(TAUSHI_INSTALL_TARGETS
   taushi_cpu
   taushi_text
   taushi_text_ui
+  taushi_effects
   taushi_components)
 
 if(TARGET taushi_metal)
@@ -553,8 +571,10 @@ install(FILES
   src/backend/cpu/taushi_cpu.h
   src/text/taushi_text.h
   src/text/taushi_text_backend.h
+  src/text/taushi_atlas.h
   src/text/taushi_glyph_cache.h
   src/text/taushi_text_ui.h
+  src/effects/taushi_effects_atlas.h
   src/components/taushi_theme.h
   src/components/taushi_ui.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
