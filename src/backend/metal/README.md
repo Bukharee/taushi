@@ -81,7 +81,20 @@ observed ranges rather than a single number.
 
 \* The local-change power trials were visibly contaminated by background GPU
 activity in one run (a 2.4 W sample appeared); the frame times and the forced
-trials are the reliable signals. An idle run produced **no GPU power samples at
+trials are the reliable signals. Representative phase breakdown (tile 16, normal bench):
+
+| run | painted tiles | draw entries | hash/bin | paint | wait + submit |
+|---|---:|---:|---:|---:|---:|
+| compute forced | 1900 | 3887 | 0.65-0.68 ms | 0.48 ms | 1.12-1.16 ms |
+| compute local | 12 | 40 | 0.65-0.70 ms | 0.24-0.31 ms | 0.90-1.00 ms |
+| idle (digest skip) | 0 | 0 | 0.01-0.02 ms | 0.00 ms | 0.01-0.02 ms |
+| raster forced | 1900 | 4048 | 0.66 ms | 0.48 ms | 1.14-1.17 ms |
+
+Draw entries are per-tile list entries, not unique display-list commands.
+The binning pass dominates a local change; the paint pass dominates a forced
+repaint.
+
+An idle run produced **no GPU power samples at
 all**: the digest skip returns before any command buffer or dispatch is
 created. The compute path is at parity with the raster path for a forced
 repaint and faster for a clean local change, while rendering text and curves at
