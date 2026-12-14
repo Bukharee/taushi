@@ -21,7 +21,7 @@ typedef struct {
   uint32_t glyph_capacity;
   uint32_t vertex_capacity;
   uint32_t texture_capacity;
-  int tile_size;
+  int tile_size;            /* 0 = 16 pixels for the Metal backend */
   /* Fixed command-list budget per tile for the compute binning path. A tile
   ** which needs more entries sets its overflow bit and the painter scans the
   ** full command stream for that tile instead of dropping pixels. 0 uses 64. */

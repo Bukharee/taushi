@@ -252,6 +252,8 @@ static Difference compare(const unsigned char *first,
 {
   Difference difference = { 0, 0, 0 };
   int x, y;
+  int worst_x = 0, worst_y = 0;
+  int min_x = width, min_y = height, max_x = -1, max_y = -1;
   for (y = 0; y < height; y++) {
     for (x = 0; x < width; x++) {
       int offset = y * stride + x * 4;
@@ -262,28 +264,36 @@ static Difference compare(const unsigned char *first,
         int delta = abs((int) first[offset + channel] -
           (int) second[offset + channel]);
         if (delta > pixel_worst) { pixel_worst = delta; }
-        if (delta > difference.worst) { difference.worst = delta; }
+        if (delta > difference.worst) {
+          difference.worst = delta;
+          worst_x = x;
+          worst_y = y;
+        }
       }
-      if (pixel_worst > 1) { difference.mismatched++; }
+      if (pixel_worst > 1) {
+        difference.mismatched++;
+        if (x < min_x) { min_x = x; }
+        if (x > max_x) { max_x = x; }
+        if (y < min_y) { min_y = y; }
+        if (y > max_y) { max_y = y; }
+      }
     }
   }
   if (difference.worst > 2 || difference.mismatched > tolerance_pixels) {
-    fprintf(stderr, "%s: %d/%d pixels differ (worst channel delta %d)\n",
-      label, difference.mismatched, difference.checked, difference.worst);
+    fprintf(stderr, "%s: %d/%d pixels differ (worst %d at %d,%d, "
+      "bbox %d..%d x %d..%d)\n", label, difference.mismatched,
+      difference.checked, difference.worst, worst_x, worst_y, min_x, max_x,
+      min_y, max_y);
   }
   return difference;
 }
 
-static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
+static TestBackend create_backend_for_view(NSView *view, uint32_t use_compute,
   int tile_size)
 {
   TestBackend target;
   ta_MetalConfig config;
   ta_TextureDesc description;
-  /* A view without a window reports backing scale 1.0, so the logical grid
-  ** and the device target have the same resolution and the raster and
-  ** compute painters can be compared pixel for pixel. */
-  *out_view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
   memset(&config, 0, sizeof(config));
   config.command_capacity = MAX_COMMANDS;
   config.glyph_capacity = MAX_GLYPHS;
@@ -292,7 +302,7 @@ static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
   config.tile_size = tile_size;
   config.commands_per_tile = 64;
   config.use_compute_paint = use_compute;
-  target.metal = ta_metal_create((__bridge void*) *out_view, WIDTH, HEIGHT,
+  target.metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT,
     &config);
   assert(target.metal);
   target.backend = ta_metal_backend(target.metal);
@@ -313,6 +323,16 @@ static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
   assert(target.backend->vt->create_texture(target.backend, &description,
     &target.atlas));
   return target;
+}
+
+static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
+  int tile_size)
+{
+  /* A view without a window reports backing scale 1.0, so the logical grid
+  ** and the device target have the same resolution and the raster and
+  ** compute painters can be compared pixel for pixel. */
+  *out_view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
+  return create_backend_for_view(*out_view, use_compute, tile_size);
 }
 
 int main(void) {
@@ -444,6 +464,63 @@ int main(void) {
       }
       ta_metal_destroy(large_compute.metal);
       ta_metal_destroy(large_raster.metal);
+    }
+    /* Retina comparison: both backends target device pixels, so a window at
+    ** backing scale 2 must still agree with the raster path. */
+    {
+      NSWindow *compute_window = [[NSWindow alloc]
+        initWithContentRect:NSMakeRect(0, 0, WIDTH, HEIGHT)
+        styleMask:NSWindowStyleMaskBorderless
+        backing:NSBackingStoreBuffered defer:NO];
+      NSWindow *raster_window = [[NSWindow alloc]
+        initWithContentRect:NSMakeRect(0, 0, WIDTH, HEIGHT)
+        styleMask:NSWindowStyleMaskBorderless
+        backing:NSBackingStoreBuffered defer:NO];
+      NSView *compute_scaled_view = [[NSView alloc]
+        initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
+      NSView *raster_scaled_view = [[NSView alloc]
+        initWithFrame:NSMakeRect(0, 0, WIDTH, HEIGHT)];
+      TestBackend scaled_compute;
+      TestBackend scaled_raster;
+      ta_PaintStats stats;
+      float device_scale;
+      int scaled_width, scaled_height, scaled_stride;
+      unsigned char *scaled_compute_pixels;
+      unsigned char *scaled_raster_pixels;
+      [compute_window setContentView:compute_scaled_view];
+      [raster_window setContentView:raster_scaled_view];
+      scaled_compute = create_backend_for_view(compute_scaled_view, 1, 16);
+      scaled_raster = create_backend_for_view(raster_scaled_view,
+        TA_METAL_COMPUTE_PAINT_OFF, 16);
+      device_scale = (float) compute_window.backingScaleFactor;
+      if (device_scale < 1.0f) { device_scale = 1.0f; }
+      scaled_width = (int) (WIDTH * device_scale);
+      scaled_height = (int) (HEIGHT * device_scale);
+      scaled_stride = scaled_width * 4;
+      scaled_compute_pixels = calloc((size_t) scaled_stride *
+        (size_t) scaled_height, 1);
+      scaled_raster_pixels = calloc((size_t) scaled_stride *
+        (size_t) scaled_height, 1);
+      assert(scaled_compute_pixels && scaled_raster_pixels);
+      build_plain(&scaled_compute, 2);
+      assert(submit(&scaled_compute, 0, &stats) == 1);
+      read_target(&scaled_compute, scaled_compute_pixels, scaled_stride);
+      build_plain(&scaled_raster, 2);
+      assert(submit(&scaled_raster, 0, &stats) == 1);
+      read_target(&scaled_raster, scaled_raster_pixels, scaled_stride);
+      {
+        Difference difference = compare(scaled_compute_pixels,
+          scaled_raster_pixels, scaled_width, scaled_height, scaled_stride,
+          (scaled_width * scaled_height) / 100, "retina compute/raster");
+        if (difference.mismatched > (scaled_width * scaled_height) / 100) {
+          fprintf(stderr, "retina compute/raster differ beyond tolerance\n");
+          return 1;
+        }
+      }
+      free(scaled_compute_pixels);
+      free(scaled_raster_pixels);
+      ta_metal_destroy(scaled_compute.metal);
+      ta_metal_destroy(scaled_raster.metal);
     }
     ta_metal_destroy(compute.metal);
     ta_metal_destroy(raster.metal);

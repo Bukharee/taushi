@@ -17,7 +17,7 @@
 
 #define WIDTH 800
 #define HEIGHT 600
-#define TILE_SIZE 32
+#define TILE_SIZE 16
 #define MAX_COMMANDS 512
 #define FRAMES 60
 #define SHAPES 160
