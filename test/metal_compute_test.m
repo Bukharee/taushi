@@ -274,7 +274,9 @@ static Difference compare(const unsigned char *first,
   return difference;
 }
 
-static TestBackend create_backend(NSView **out_view, uint32_t use_compute) {
+static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
+  int tile_size)
+{
   TestBackend target;
   ta_MetalConfig config;
   ta_TextureDesc description;
@@ -287,7 +289,7 @@ static TestBackend create_backend(NSView **out_view, uint32_t use_compute) {
   config.glyph_capacity = MAX_GLYPHS;
   config.vertex_capacity = MAX_VERTICES;
   config.texture_capacity = 4;
-  config.tile_size = 32;
+  config.tile_size = tile_size;
   config.commands_per_tile = 64;
   config.use_compute_paint = use_compute;
   target.metal = ta_metal_create((__bridge void*) *out_view, WIDTH, HEIGHT,
@@ -338,8 +340,8 @@ int main(void) {
     for (index = 0; index < 8 * 8; index++) {
       atlas_pixels[index] = (unsigned char) (index * 4);
     }
-    compute = create_backend(&compute_view, 1);
-    raster = create_backend(&raster_view, TA_METAL_COMPUTE_PAINT_OFF);
+    compute = create_backend(&compute_view, 1, 32);
+    raster = create_backend(&raster_view, TA_METAL_COMPUTE_PAINT_OFF, 32);
     pixel_width = WIDTH;
     pixel_height = HEIGHT;
     stride = pixel_width * 4;
@@ -412,6 +414,37 @@ int main(void) {
       assert(stats.status == TA_PAINT_STATUS_ERROR_UNSUPPORTED);
     }
 
+    /* A tile larger than 32 pixels is outside the compute kernel's threadgroup
+    ** budget, so the backend must fall back to the raster path and still
+    ** produce the same image. */
+    {
+      NSView *large_compute_view;
+      NSView *large_raster_view;
+      TestBackend large_compute;
+      TestBackend large_raster;
+      ta_PaintStats stats;
+      large_compute = create_backend(&large_compute_view, 1, 64);
+      large_raster = create_backend(&large_raster_view,
+        TA_METAL_COMPUTE_PAINT_OFF, 64);
+      build_plain(&large_compute, 1);
+      assert(submit(&large_compute, 0, &stats) == 1);
+      assert(stats.status == TA_PAINT_STATUS_PAINTED);
+      assert(stats.frame_allocs == 0);
+      read_target(&large_compute, compute_pixels, stride);
+      build_plain(&large_raster, 1);
+      assert(submit(&large_raster, 0, &stats) == 1);
+      read_target(&large_raster, raster_pixels, stride);
+      {
+        Difference difference = compare(compute_pixels, raster_pixels,
+          pixel_width, pixel_height, stride, 0, "large tile fallback");
+        if (difference.worst > 1) {
+          fprintf(stderr, "large tile fallback image differs\n");
+          return 1;
+        }
+      }
+      ta_metal_destroy(large_compute.metal);
+      ta_metal_destroy(large_raster.metal);
+    }
     ta_metal_destroy(compute.metal);
     ta_metal_destroy(raster.metal);
     free(compute_pixels);
