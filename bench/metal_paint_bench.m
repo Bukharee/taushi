@@ -203,8 +203,9 @@ int main(int argc, char **argv) {
     }
     backend = ta_metal_backend(metal);
     build_scene();
-    printf("taushi Metal bench: %dx%d, %d commands, tile %d, "
-      "compute %s\n", WIDTH, HEIGHT, frame.command_count, tile_size,
+    printf("taushi Metal bench: %dx%d at scale %.1f, %d commands, tile %d, "
+      "compute %s\n", WIDTH, HEIGHT,
+      (double) window.backingScaleFactor, frame.command_count, tile_size,
       use_compute_paint == TA_METAL_COMPUTE_PAINT_OFF ? "off" : "on");
     if (only_phase) {
       run_phase("warmup", TA_FRAME_FORCE_PAINT, 0, 8);
