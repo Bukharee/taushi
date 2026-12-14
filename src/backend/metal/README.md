@@ -142,7 +142,9 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
 - `ta_MetalConfig.commands_per_tile` (default 64) and `coarse_shift` (default
   3, i.e. 8x8 tiles) size the persistent binning storage. `tile_size` defaults
   to 16; `use_compute_paint` defaults to on. Set `TA_METAL_COMPUTE_PAINT_OFF`
-  to force the raster path.
+  to force the raster path. Tile-list storage is
+  `tiles * commands_per_tile * 4` bytes: at 4K, prefer tile 32 or a smaller
+  `commands_per_tile` to keep it bounded.
 - `CAMetalLayer.contentsScale` follows the window backing scale. The damage
   grid stays in logical points while the target and the fine-raster blocks are
   device-sized; one logical tile expands to ceil(tile_size * scale / 16)^2

@@ -445,6 +445,17 @@ static const char *cache_shader =
     NSLog(@"taushi metal: no usable cache pipeline: %@", error);
     return nil;
   }
+  /* Dispatch shapes are fixed at 4x16 for the simple kernel and 16x16 for the
+  ** composition kernel. Retire a pipeline whose register use cannot launch
+  ** those shapes instead of submitting an invalid dispatch. */
+  if (_paintSimplePipeline &&
+      _paintSimplePipeline.maxTotalThreadsPerThreadgroup < 64) {
+    _paintSimplePipeline = nil;
+  }
+  if (_paintPipeline &&
+      _paintPipeline.maxTotalThreadsPerThreadgroup < 256) {
+    _paintPipeline = nil;
+  }
   sd = [MTLSamplerDescriptor new];
   sd.minFilter = MTLSamplerMinMagFilterNearest;
   sd.magFilter = MTLSamplerMinMagFilterNearest;
