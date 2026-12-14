@@ -134,7 +134,12 @@ static void run_tile_size(int tile_size) {
     frame.flags = TA_FRAME_FORCE_PAINT;
     frame.frame_id++;
     start = now_ms();
-    assert(backend.backend.vt->submit(&backend.backend, &frame, &stats) >= 0);
+    {
+      int result = backend.backend.vt->submit(&backend.backend, &frame,
+        &stats);
+      assert(result >= 0);
+      (void) result;
+    }
     forced_ms += now_ms() - start;
   }
   for (index = 0; index < FRAMES; index++) {
@@ -145,7 +150,12 @@ static void run_tile_size(int tile_size) {
     frame.flags = TA_FRAME_ALLOW_SKIP;
     frame.frame_id++;
     start = now_ms();
-    assert(backend.backend.vt->submit(&backend.backend, &frame, &stats) >= 0);
+    {
+      int result = backend.backend.vt->submit(&backend.backend, &frame,
+        &stats);
+      assert(result >= 0);
+      (void) result;
+    }
     local_ms += now_ms() - start;
     local_tiles += stats.tiles_painted;
   }
