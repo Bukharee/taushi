@@ -71,18 +71,18 @@ host.
 
 ## Measured status
 
-MacBook Pro (M1 Pro, 16 GB), macOS 26, 800x600 logical at backing scale 2,
-161 commands, default tile size 16, 200-frame benchmark phases. "Normal" is the
-bench with `synchronous_submit = 1` (one fence wait) so per-frame stats are
-immediate. GPU bin/paint columns are pass durations from the counter sample
+MacBook Pro (M1 Pro, 16 GB), macOS 26, `-DCMAKE_BUILD_TYPE=Release`,
+800x600 logical at backing scale 2, 161 commands, default tile size 16,
+300-400 frame benchmark phases. "Normal" is the bench with
+`synchronous_submit = 1` (one fence wait) so per-frame stats are immediate. GPU bin/paint columns are pass durations from the counter sample
 buffer where supported; raster fallback numbers are CPU encode times because
 that path is still synchronous.
 
 | path | phase | frame time | painted tiles | CPU derive | GPU pass |
 |---|---|---:|---:|---:|---:|
 | compute | idle (digest hit) | 0.04-0.06 ms | 0 | - | - |
-| compute | local change | 0.32-0.35 ms | 12 | ~0.05 ms | ~0.04 ms |
-| compute | forced repaint | 0.53-0.63 ms | 1900 | ~0.05 ms | ~0.24-0.26 ms |
+| compute | local change | 0.25-0.29 ms | 12 | ~0.005 ms | ~0.04-0.05 ms |
+| compute | forced repaint | 0.51-0.57 ms | 1900 | ~0.006 ms | ~0.27-0.33 ms |
 | raster fallback | local change | 0.98 ms | 12 | - | 0.63/0.29 ms CPU |
 | raster fallback | forced repaint | 1.14 ms | 1900 | - | 0.63/0.47 ms CPU |
 
@@ -90,15 +90,15 @@ The raster rows are from the earlier run; that path is unchanged and those
 numbers are CPU encode time. An idle run creates **no command buffer and no
 dispatch**: the digest skip returns first.
 
-The forced compute repaint is ~0.53-0.63 ms with one fence wait, or ~0.30 ms of
-CPU time when submitted asynchronously; a local change drops to ~0.12-0.13 ms
-of async CPU time. 723 of the 1900 forced tiles are single-colour fills
+The forced compute repaint is ~0.51-0.57 ms with one fence wait, or ~0.29 ms
+per frame when submitted asynchronously (GPU-bound); a local change drops to
+~0.06-0.08 ms of async CPU time. 723 of the 1900 forced tiles are single-colour fills
 detected by bin, so the paint kernel can write them without decoding a command
 list. Bin, finalize and paint share one compute pass; the measured pass covers
 all three. The demo (473 commands, 4000 logical tiles, 18772 per-tile
-entries) reports ~0.4-0.7 ms of submit time and ~2.2-3.2 ms painting at
-1280x800 device resolution after warm-up; frames whose derived state is
-unchanged return without a command buffer after ~0.17 ms of CPU derivation.
+entries) reports ~0.23-0.39 ms of submit time and ~2.8-4.5 ms painting at
+1280x800 device resolution after warm-up; the editor scene is GPU-bound and
+its shader mix (text glyph runs, rounded shapes, glow) dominates.
 
 The Retina equivalence test renders the same plain frame through both painters
 with window-backed views at backing scale 2: only 52 of 256,000 device pixels
@@ -115,10 +115,10 @@ Tile size, paint path and a single phase are selectable:
 ```
 
 `--async` submits all frames without per-frame flushes and flushes once per
-phase; it reports CPU time per frame (0.30 ms forced, 0.12-0.13 ms local on
-this machine) and the last completed frame's GPU counters. Without `--async`
-the bench uses `synchronous_submit`, so the frame time includes one fence wait
-(0.53-0.63 ms forced).
+phase; it reports CPU time per frame (GPU-bound ~0.29 ms forced, 0.06-0.08 ms
+local on this machine) and the last completed frame's GPU counters. Without
+`--async` the bench uses `synchronous_submit`, so the frame time includes one
+fence wait (0.51-0.57 ms forced).
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
 the Metal default. CPU derivation and the fixed submit/fence cost dominate a
