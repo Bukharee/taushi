@@ -226,6 +226,7 @@ static const char *cache_shader =
 @property (nonatomic, strong) id<MTLComputePipelineState> cachePipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> preprocessPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> binPipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> hashPayloadsPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> finalizePipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> paintPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> paintSimplePipeline;
@@ -425,6 +426,10 @@ static const char *cache_shader =
     newComputePipelineStateWithFunction:
       [compute_library newFunctionWithName:@"taushi_preprocess"] error:&error]
     : nil;
+  _hashPayloadsPipeline = compute_library ? [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_hash_payloads"]
+      error:&error] : nil;
   _binPipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
       [compute_library newFunctionWithName:@"taushi_bin"] error:&error] : nil;
@@ -441,7 +446,8 @@ static const char *cache_shader =
       [compute_library newFunctionWithName:@"taushi_paint_simple"]
       error:&error] : nil;
   if (!_cachePipeline &&
-      (!_preprocessPipeline || !_binPipeline || !_finalizePipeline)) {
+      (!_preprocessPipeline || !_hashPayloadsPipeline || !_binPipeline ||
+       !_finalizePipeline)) {
     NSLog(@"taushi metal: no usable cache pipeline: %@", error);
     return nil;
   }
@@ -939,7 +945,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
   use_bin = _computeReady && _computeTiles == (NSUInteger) tile_total &&
-    _preprocessPipeline && _binPipeline && _finalizePipeline &&
+    _preprocessPipeline && _hashPayloadsPipeline && _binPipeline &&
+    _finalizePipeline &&
     _commandHashes && _commandBounds && _commandClips && _commandFlags &&
     _commandTransforms && _paintCommands && _coarseBits && _tileHeaders &&
     _tileIndices &&
@@ -1089,6 +1096,16 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [ce setBuffer:_paintCommands offset:0 atIndex:11];
     [ce dispatchThreads:MTLSizeMake(1, 1, 1)
       threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
+    [ce setComputePipelineState:_hashPayloadsPipeline];
+    [ce setBuffer:cmd_buf offset:0 atIndex:0];
+    [ce setBuffer:glyph_buf offset:0 atIndex:1];
+    [ce setBuffer:vert_buf offset:0 atIndex:2];
+    [ce setBuffer:tex_buf offset:0 atIndex:3];
+    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:4];
+    [ce setBuffer:_commandHashes offset:0 atIndex:5];
+    [ce dispatchThreads:MTLSizeMake(frame->command_count, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
     [ce setComputePipelineState:_binPipeline];
     [ce setBuffer:cmd_buf offset:0 atIndex:0];
