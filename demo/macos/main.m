@@ -318,6 +318,21 @@ static void render_frame(void) {
   }
   frame.flags = TA_FRAME_ALLOW_SKIP;
   painted = backend->vt->submit(backend, &frame, &stats);
+  {
+    static int report_stats = -1;
+    if (report_stats < 0) {
+      report_stats = getenv("TAUSHI_DEMO_STATS") != NULL;
+    }
+    if (report_stats) {
+    fprintf(stderr, "paint %d status %d tiles %u/%u cmds %u binned %u "
+      "max %u over %u hash %.2f paint %.2f wait %.2f submit %.2f draws %u\n",
+      painted, stats.status, stats.tiles_painted, stats.tiles_total,
+      stats.commands_total, stats.commands_binned,
+      stats.max_commands_per_tile, stats.tile_list_overflows,
+      stats.hash_time_ms, stats.paint_time_ms, stats.wait_time_ms,
+      stats.submit_time_ms, stats.draw_calls);
+    }
+  }
   if (painted < 0) {
     static int reported_paint_failure;
     if (!reported_paint_failure) {
