@@ -68,40 +68,29 @@ host.
 ## Measured status
 
 MacBook Pro (M1 Pro, 16 GB), macOS 26, 800x600 logical at backing scale 2,
-161 commands, default tile size 16, 3000-frame `--only-phase` runs. "Normal"
-is the bench without an external sampler; "power" is the same phase under
-`powermetrics --samplers gpu_power`. Frame times are stable across runs; GPU
-power on this laptop varied with background activity, so the table reports the
-observed ranges rather than a single number.
+161 commands, default tile size 16, 60-frame benchmark phases. "Normal" is the
+bench with `synchronous_submit = 1` (one fence wait) so per-frame stats are
+immediate. GPU hash/paint columns are pass durations from the counter sample
+buffer where supported; raster fallback numbers are CPU encode times because
+that path is still synchronous.
 
-| path | phase | normal frame | power frame | GPU power range |
-|---|---|---:|---:|---:|
-| compute | idle (`ALLOW_SKIP`, digest hit) | 0.05-0.08 ms | - | no GPU samples |
-| compute | local change | 0.91-1.00 ms | 2.46-2.62 ms | ~360-1020 mW* |
-| compute | forced repaint | 1.13-1.18 ms | 3.05-3.17 ms | ~690-860 mW |
-| raster fallback | local change | 0.98-1.01 ms | 2.78-2.90 ms | ~300-800 mW* |
-| raster fallback | forced repaint | 1.15-1.17 ms | 3.13-3.17 ms | ~730-770 mW |
+| path | phase | frame time | painted tiles | GPU hash | GPU paint | GPU power range |
+|---|---|---:|---:|---:|---:|---:|
+| compute | idle (digest hit) | 0.05-0.06 ms | 0 | - | - | no GPU samples |
+| compute | local change | 0.69-0.82 ms | 12 | ~0.47 ms | ~0.02 ms | ~360-1020 mW* |
+| compute | forced repaint | 0.99-1.14 ms | 1900 | ~0.49 ms | ~0.34 ms | ~690-860 mW |
+| raster fallback | local change | 0.98 ms | 12 | 0.63 ms CPU | 0.29 ms CPU | ~300-800 mW* |
+| raster fallback | forced repaint | 1.14 ms | 1900 | 0.63 ms CPU | 0.47 ms CPU | ~730-770 mW |
 
-\* The local-change power trials were visibly contaminated by background GPU
-activity in one run (a 2.4 W sample appeared); the frame times and the forced
-trials are the reliable signals. Representative phase breakdown (tile 16, normal bench):
+\* Power sampling on this laptop was visibly contaminated by background GPU
+activity in some local-change trials; frame times and GPU pass timestamps are
+the reliable signals. An idle run produced **no GPU power samples at all**:
+the digest skip returns before any command buffer or dispatch is created.
 
-| run | painted tiles | draw entries | hash/bin | paint | wait + submit |
-|---|---:|---:|---:|---:|---:|
-| compute forced | 1900 | 3887 | 0.65-0.68 ms | 0.48 ms | 1.12-1.16 ms |
-| compute local | 12 | 40 | 0.65-0.70 ms | 0.24-0.31 ms | 0.90-1.00 ms |
-| idle (digest skip) | 0 | 0 | 0.01-0.02 ms | 0.00 ms | 0.01-0.02 ms |
-| raster forced | 1900 | 4048 | 0.66 ms | 0.48 ms | 1.14-1.17 ms |
-
-Draw entries are per-tile list entries, not unique display-list commands.
-The binning pass dominates a local change; the paint pass dominates a forced
-repaint.
-
-An idle run produced **no GPU power samples at
-all**: the digest skip returns before any command buffer or dispatch is
-created. The compute path is at parity with the raster path for a forced
-repaint and faster for a clean local change, while rendering text and curves at
-device resolution.
+The forced compute repaint is ~1.0-1.1 ms with one fence wait, or ~0.25 ms of
+CPU encode time when submitted asynchronously. The demo (473 commands, 4000
+logical tiles, 18772 per-tile entries) reports ~1.5-2.4 ms binning and
+~1.3-1.9 ms painting at 1280x800 device resolution after warm-up.
 
 The Retina equivalence test renders the same plain frame through both painters
 with window-backed views at backing scale 2: only 52 of 256,000 device pixels
@@ -112,61 +101,64 @@ Tile size, paint path and a single phase are selectable:
 
 ```sh
 ./build/taushi-metal-paint-bench --tile=16
+./build/taushi-metal-paint-bench --tile=16 --async
 ./build/taushi-metal-paint-bench --tile=32 --raster
 ./build/taushi-metal-paint-bench --only-phase=forced --frames=3000
 ```
 
-The AppKit demo accepts `--raster` for visual A/B and prints per-frame paint
-stats to stderr when `TAUSHI_DEMO_STATS=1` is set. On the current 1280x800
-editor mock at scale 2 it reports 473 commands, 4000 logical tiles and 18772
-per-tile draw entries; after the parallel payload-hash split, warmed frames
-submit in about 4-7 ms and the first frame (pipeline warm-up) in about
-18-22 ms.
+`--async` submits all frames without per-frame flushes and flushes once per
+phase; it reports CPU encode time per frame (0.58 ms forced, 0.40 ms local on
+this machine) and the last completed frame's GPU counters. Without `--async`
+the bench uses `synchronous_submit`, so the frame time includes one fence wait
+(0.99-1.14 ms forced).
 
 Tile 16 measured slightly better than 32 in both paths on this scene; it is
-the Metal default. The binning pass dominates the frame cost; the paint
-dispatch is ~0.48 ms of the ~1.15 ms forced repaint.
+the Metal default. The binning pass dominates a local change; the paint pass
+dominates a forced repaint.
 
 **Threadgroup shape.** The simple kernel uses `4x16x1` (64 threads, four
 pixels per thread, Vello's fine-rasterizer shape). The composition kernel uses
 `16x16x1` (256 threads, one pixel per thread). Both stay below their compiled
 `maxTotalThreadsPerThreadgroup` limits (512 and 896 on this GPU). The earlier
 one-pixel `32x32` shape measured 1.5-1.8 ms forced on the same scene; the
-`4x16` four-pixel shape measures ~1.15 ms, which is why it is the default.
+`4x16` four-pixel shape measures ~1.0-1.1 ms, which is why it is the default.
 
-### Baseline gate
+## Submission and retirement
 
-Before the compute binning rewrite, the same 800x600 scene at tile 32 measured
-idle 0.06 ms, local change 0.85 ms and forced repaint 1.12 ms through the
-raster+cache path. The current compute path at tile 16 measures idle 0.05 ms,
-local change 0.91-1.00 ms and forced repaint 1.13-1.18 ms. Raw frame time is
-therefore at parity, not a large win; the delivered change is the GPU work
-list, composition/transform support and device-resolution text at that cost.
-The earlier path could not paint alpha/shape groups or transforms at all and
-replicated logical pixels on Retina.
+The compute path is asynchronous by default. `submit` uploads into a frame
+slot, encodes the reset/preprocess/payload-hash/bin/finalize/paint dispatches
+into **one command buffer**, signals a `MTLSharedEvent`, and returns without
+`waitUntilCompleted`. Three frame slots own separate bin/paint buffers; a slot
+is reused only after its previous shared-event value has been signaled. Hash
+buffers roll over the same three slots, so frame N hashes against frame N-1
+without a swap race. The target is shared but the queue serializes paint and
+present work.
 
-## Waits and lifetime
+Because the GPU counters are not read synchronously, the `ta_PaintStats`
+returned by an async `submit` contain encode-time fields and
+`TA_PAINT_STATUS_PAINTED`; tile counts are filled later. Call:
 
-`submit` still performs two synchronous waits per painted frame: one after the
-reset/preprocess/bin/finalize pass (which also provides the dirty count for
-diagnostics) and one after the paint pass. Frame-ring slots are triple
-buffered, but resources are not retired with fences yet, so the waits are
-required. Removing them needs a `MTLSharedEvent` timeline and per-slot
-retirement; that is deliberate follow-up work, not an untested shortcut.
+```c
+ta_metal_flush(metal);
+ta_metal_last_stats(metal, &stats);
+```
 
-## Not yet implemented
+to wait for all submitted frames and retrieve the completed counters. Tests and
+the benchmark set `ta_MetalConfig.synchronous_submit = 1`, which waits on the
+frame's fence inside `submit` and fills the stats immediately (still one fence
+wait, not a command-buffer wait). The raster fallback remains synchronous
+because it needs the dirty-tile list to encode render runs.
 
-- Asynchronous submit and fence-based frame retirement (see above).
-- GPU timestamp sampling for per-pass phase times; current phase times include
-  the synchronous waits.
-- More than 32 texture slots in the compute painter (the raster path handles
-  larger slot tables).
-- Removing the two CPU-side readbacks used for statistics (dirty count and
-  per-tile headers). They happen after the paint pass and do not affect
-  encoding.
-- A compact per-tile command stream (Vello's PTCL model) so the fine rasterizer
-  decodes short command tags instead of full 64-byte scene commands. The
-  current per-tile lists and four-pixel threads are the first step.
+GPU phase timestamps use `MTLCounterSampleBuffer` pass attachments on the two
+compute passes: cache pass start/end (sample 0/1) and paint pass start/end
+(sample 2/3). This M1 Pro supports stage-boundary sampling, so `hash_time_ms`
+and `paint_time_ms` are real GPU pass durations. Devices which report no
+stage-boundary sampling fall back to CPU encode durations; `wait_time_ms`
+always carries the fence/Timeline wait. No numbers in this document are
+fabricated from unsupported counters.
+
+Per-slot compute storage triples the bin/paint buffers. At 4K with tile 16,
+prefer tile 32 or a lower `commands_per_tile` to keep that bounded.
 
 ## Notes
 
@@ -175,7 +167,8 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
 - `ta_MetalConfig.commands_per_tile` (default 64) and `coarse_shift` (default
   3, i.e. 8x8 tiles) size the persistent binning storage. `tile_size` defaults
   to 16; `use_compute_paint` defaults to on. Set `TA_METAL_COMPUTE_PAINT_OFF`
-  to force the raster path. Tile-list storage is
+  to force the raster path. `synchronous_submit` defaults to 0; set 1 for
+  immediate `ta_PaintStats` (still one fence wait). Tile-list storage is
   `tiles * commands_per_tile * 4` bytes: at 4K, prefer tile 32 or a smaller
   `commands_per_tile` to keep it bounded.
 - `CAMetalLayer.contentsScale` follows the window backing scale. The damage

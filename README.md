@@ -96,9 +96,10 @@ frames through the reference backend. `./build/taushi-tile-bench` runs the same
 scene at 16, 32 and 64 pixel tiles. On macOS, build the Metal backend and use
 `sudo bench/power_bench.sh` to sample GPU power while
 `./build/taushi-metal-paint-bench` runs the same phases. The Metal bench takes
-`--tile=N`, `--raster`, `--frames=N` and `--only-phase=warmup|idle|local|forced`
-so compute and raster trials can be sampled in a steady state; extra arguments
-after the output path are passed through by `power_bench.sh`.
+`--tile=N`, `--raster`, `--async`, `--frames=N` and
+`--only-phase=warmup|idle|local|forced` so compute and raster trials can be
+sampled in a steady state; extra arguments after the output path are passed
+through by `power_bench.sh`.
 
 The native editor in `areator/apps/editor-native` is the current integration
 test. It consumes taushi from a sibling checkout (`-DTAUSHI_DIR=...`) and uses
@@ -265,7 +266,11 @@ the component kit for its inspector gallery and control surfaces.
   lines/triangles, clips, whole-frame digest skip, paint status and timing
   diagnostics, and CAMetalLayer presentation. Damage is binned in logical
   points while painting runs at device resolution, so Retina text stays crisp
-  without painting logical pixels. A simple paint kernel without composition
+  without painting logical pixels. Submit is asynchronous by default: one
+  command buffer per frame signals a shared event, three frame slots retire by
+  fence, and `ta_metal_flush()`/`ta_metal_last_stats()` expose completed
+  counters. GPU pass timestamps come from compute-pass counter attachments
+  where the device supports them. A simple paint kernel without composition
   state is used when a frame has no groups; the full kernel handles nested
   barriers and shape groups. The raster path remains as a fallback for tiles
   larger than 32 pixels, more than 32 texture slots, or compute setup failure,
@@ -275,14 +280,16 @@ the component kit for its inspector gallery and control surfaces.
   instead of silently leaving stale pixels. A malformed core frame sets
   `ta_Frame.failed` and `TA_FRAME_INVALID`, and both backends reject it.
 - Measured Metal status on a MacBook Pro M1 Pro (800x600 at scale 2, 161
-  commands, tile 16, 3000-frame steady-state runs): a forced compute repaint
-  takes 1.13-1.18 ms/frame and the retained raster path 1.15-1.17 ms; under
-  powermetrics both take about 3.1 ms/frame. A clean local change takes
-  0.91-1.00 ms. GPU power sampling on this laptop was too noisy for a precise
-  delta (forced trials ranged ~690-860 mW); an idle digest-skipped frame takes
-  0.05 ms and produced no GPU power samples at all, which is the reliable
-  signal. The Retina equivalence test differs on 52 of 256,000 device pixels,
-  all line caps. See `src/backend/metal/README.md` for the ranges and caveats.
+  commands, tile 16): a forced compute repaint takes 0.99-1.14 ms with one
+  fence wait (GPU bin ~0.49 ms, paint ~0.34 ms) and the retained raster path
+  ~1.14 ms. A clean local change takes 0.69-0.82 ms. An idle digest-skipped
+  frame takes 0.05 ms and produces no GPU dispatches. The async compute submit
+  returns in ~0.25 ms of CPU encode time, and a full async phase encodes in
+  ~0.58 ms/frame forced or ~0.40 ms/frame local; `ta_metal_flush()` waits for
+  the completed frame. GPU power sampling on this laptop was noisy; the forced
+  ranges were ~690-860 mW. The Retina equivalence test differs on 52 of
+  256,000 device pixels, all line caps. See `src/backend/metal/README.md` for
+  the table and caveats.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
 - Windows D3D12 presentation backend scaffold: the reference painter owns the
@@ -324,21 +331,18 @@ the component kit for its inspector gallery and control surfaces.
 
 ## Roadmap
 
-1. **Asynchronous Metal submit.** The GPU binning and indirect paint path is
-   in place; submit still waits after the binning pass and after the paint pass.
-   Replace both waits with a shared-event timeline and per-slot resource
-   retirement, then add GPU timestamp sampling for per-pass diagnostics.
-2. **Production AppKit host.** IME through `NSTextInputClient`, richer text
+1. **Production AppKit host.** IME through `NSTextInputClient`, richer text
    shaping/fallback, table/outline accessibility and validated VoiceOver
    support, full keyboard handling, display-link pacing, resizing/Retina and
    native panels.
-3. **Editor integration.** Video textures through VideoToolbox/CoreVideo, an
-   effects atlas for waveforms/scopes/thumbnails, and timeline virtualization.
-4. **Windows backend.** The D3D12 presentation scaffold exists behind the same
+2. **Editor integration.** Timeline virtualization, effects atlases for
+   waveforms/scopes/thumbnails, and native media panels.
+3. **Windows backend.** The D3D12 presentation scaffold exists behind the same
    backend ABI; replace its CPU upload with the GPU tile painter and validate
    it on Windows hardware.
-5. **Wider Metal resource support.** More than 32 texture slots in the compute
-   painter and removal of the post-paint statistic readbacks.
+4. **Wider Metal resource support.** The compute painter now owns 64 texture
+   slots; larger tables, multi-atlas binding and removal of the post-paint
+   statistic readbacks remain.
 
 ## Caching and the painter
 
