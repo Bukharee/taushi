@@ -928,6 +928,7 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     return;
   }
 
+  [NSApp activateIgnoringOtherApps:YES];
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:view];
   [self.window setAcceptsMouseMovedEvents:YES];
