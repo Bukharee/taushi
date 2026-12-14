@@ -260,6 +260,10 @@ the component kit for its inspector gallery and control surfaces.
   and `TA_FRAME_INVALID`, and both backends reject it.
 - AppKit editor host: native window/menu, CAMetalLayer view, mouse/keyboard,
   clipboard and `NSTextInputClient` IME, with a display-paced render timer.
+- Windows D3D12 presentation backend scaffold: the reference painter owns the
+  pixels and a persistent texture; D3D12 presents it through a flip-model
+  swapchain. It is built only on Windows and still needs a Windows build/test
+  pass; replacing the CPU upload with the GPU tile painter is the next step.
 - CMake package with installable targets and headers, CTest, and macOS/Linux
   CI. Optional backends and demos are discovered, not hardcoded.
 - Text tests: UTF-8/grapheme coverage, layout wrapping/alignment/caching,

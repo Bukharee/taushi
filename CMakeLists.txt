@@ -212,6 +212,19 @@ if(APPLE)
   endif()
 endif()
 
+if(WIN32)
+  add_library(taushi_d3d12 STATIC src/backend/d3d12/taushi_d3d12.c)
+  taushi_target(taushi_d3d12
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/d3d12
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/cpu
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+  target_link_libraries(taushi_d3d12 PUBLIC
+    taushi_cpu taushi_painter taushi_core)
+  target_link_libraries(taushi_d3d12 PRIVATE d3d12 dxgi d3dcompiler)
+  taushi_export_name(taushi_d3d12 d3d12)
+endif()
+
 if(TAUSHI_ENABLE_HARFBUZZ)
   find_path(TAUSHI_HARFBUZZ_INCLUDE_DIR hb.h PATH_SUFFIXES harfbuzz)
   find_library(TAUSHI_HARFBUZZ_LIBRARY NAMES harfbuzz)
@@ -542,6 +555,9 @@ set(TAUSHI_INSTALL_TARGETS
 if(TARGET taushi_metal)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_metal)
 endif()
+if(TARGET taushi_d3d12)
+  list(APPEND TAUSHI_INSTALL_TARGETS taushi_d3d12)
+endif()
 if(TARGET taushi_spellcheck_macos)
   list(APPEND TAUSHI_INSTALL_TARGETS taushi_spellcheck_macos)
 endif()
@@ -581,6 +597,10 @@ install(FILES
 
 if(TARGET taushi_metal)
   install(FILES src/backend/metal/taushi_metal.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
+endif()
+if(TARGET taushi_d3d12)
+  install(FILES src/backend/d3d12/taushi_d3d12.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
 endif()
 if(TARGET taushi_spellcheck_macos)
