@@ -13,6 +13,7 @@
 #include "taushi.h"
 #include "taushi_gpu.h"
 #include "taushi_cpu.h"
+#include "taushi_codec.h"
 
 #define WIDTH 800
 #define HEIGHT 600
@@ -153,10 +154,20 @@ int main(void) {
     return 1;
   }
   build_scene();
-  printf("taushi paint bench: %dx%d, %d commands, %d tiles\n",
-    WIDTH, HEIGHT, frame.command_count,
-    (WIDTH + TILE_SIZE - 1) / TILE_SIZE *
-    ((HEIGHT + TILE_SIZE - 1) / TILE_SIZE));
+  {
+    static unsigned char compressed[MAX_COMMANDS * 64 * 2];
+    size_t compressed_bytes = ta_command_stream_compress(frame.commands,
+      frame.command_count, compressed, sizeof(compressed));
+    printf("taushi paint bench: %dx%d, %d commands, %d tiles\n",
+      WIDTH, HEIGHT, frame.command_count,
+      (WIDTH + TILE_SIZE - 1) / TILE_SIZE *
+      ((HEIGHT + TILE_SIZE - 1) / TILE_SIZE));
+    if (compressed_bytes > 0) {
+      printf("command stream: %u bytes raw, %zu bytes compressed\n",
+        frame.command_count * (unsigned) sizeof(ta_GpuCommand),
+        compressed_bytes);
+    }
+  }
 
   /* Warm the retained target and the per-tile lists. */
   run_phase("warmup", TA_FRAME_FORCE_PAINT, 0);
