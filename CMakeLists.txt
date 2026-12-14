@@ -72,7 +72,9 @@ taushi_export_name(taushi_core core)
 # painter and CPU reference backend
 #-----------------------------------------------------------------------------
 
-add_library(taushi_painter STATIC src/painter/taushi_gpu.c)
+add_library(taushi_painter STATIC
+  src/painter/taushi_gpu.c
+  src/painter/taushi_codec.c)
 taushi_target(taushi_painter
   ${CMAKE_CURRENT_SOURCE_DIR}/src/painter
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
@@ -332,6 +334,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(gpu_test PRIVATE taushi_painter)
   add_test(NAME gpu_test COMMAND gpu_test)
 
+  taushi_test(command_codec_test test/command_codec_test.c)
+  target_link_libraries(command_codec_test PRIVATE taushi_painter)
+  add_test(NAME command_codec_test COMMAND command_codec_test)
+
   taushi_test(components_test test/components_test.c)
   target_link_libraries(components_test PRIVATE taushi_components)
   add_test(NAME components_test COMMAND components_test)
@@ -539,6 +545,7 @@ install(FILES
   src/core/taushi_cache.h
   src/core/taushi_utf8.h
   src/painter/taushi_gpu.h
+  src/painter/taushi_codec.h
   src/backend/cpu/taushi_cpu.h
   src/text/taushi_text.h
   src/text/taushi_text_backend.h
