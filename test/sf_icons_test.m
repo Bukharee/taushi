@@ -159,7 +159,10 @@ int main(void) {
     painted = backend->vt->submit(backend, &frame, &stats);
     assert(painted == 1);
     assert(stats.painted == 1);
-    assert(stats.draw_calls == 6);
+    /* Binned encoding replays the background in every tile and each icon in
+    ** every tile its bounds touch: 16 background draws plus 19 icon entries. */
+    assert(stats.draw_calls == 35);
+    assert(stats.draw_commands == 6);
 
     assert(count_non_background(8, 8, 40, 40) > 0);
     assert(count_non_background(56, 8, 48, 24) > 0);
