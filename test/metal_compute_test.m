@@ -338,8 +338,9 @@ static TestBackend create_backend(NSView **out_view, uint32_t use_compute,
 /* A backend with more texture slots than the compute painter's 32-entry
 ** array. The frame below samples the last slot, which must take the raster
 ** fallback instead of indexing outside the texture array. */
-static TestBackend create_wide_texture_backend(NSView **out_view,
-  uint32_t use_compute, ta_TextureId *out_texture)
+static TestBackend create_many_texture_backend(NSView **out_view,
+  uint32_t use_compute, int texture_count, int texture_capacity,
+  ta_TextureId *out_texture)
 {
   TestBackend target;
   ta_MetalConfig config;
@@ -351,7 +352,7 @@ static TestBackend create_wide_texture_backend(NSView **out_view,
   config.command_capacity = MAX_COMMANDS;
   config.glyph_capacity = MAX_GLYPHS;
   config.vertex_capacity = MAX_VERTICES;
-  config.texture_capacity = 40;
+  config.texture_capacity = (uint32_t) texture_capacity;
   config.tile_size = 16;
   config.commands_per_tile = 64;
   config.use_compute_paint = use_compute;
@@ -366,7 +367,7 @@ static TestBackend create_wide_texture_backend(NSView **out_view,
   description.height = 1;
   description.format = TA_TEXTURE_RGBA8;
   description.native = white_pixel;
-  for (index = 0; index < 33; index++) {
+  for (index = 0; index < texture_count; index++) {
     ta_TextureId texture;
     assert(target.backend->vt->create_texture(target.backend, &description,
       &texture));
@@ -375,9 +376,15 @@ static TestBackend create_wide_texture_backend(NSView **out_view,
   return target;
 }
 
-static void build_wide_texture_frame(ta_TextureId texture) {
+static void build_wide_texture_frame(ta_TextureId texture, int with_transform) {
   reset_frame();
   add_rect(0, 0, WIDTH, HEIGHT, ta_color(20, 24, 30, 255));
+  if (with_transform) {
+    ta_GpuCommand *transform = add_command(TA_GPU_TRANSFORM_PUSH);
+    transform->x = 0; transform->y = 0;
+    transform->w = WIDTH; transform->h = HEIGHT;
+    transform->p0 = 1.0f; transform->p2 = 0.0f; transform->p3 = 1.0f;
+  }
   {
     ta_GpuCommand *command = add_command(TA_GPU_TEXTURE);
     command->x = 40; command->y = 40;
@@ -387,6 +394,7 @@ static void build_wide_texture_frame(ta_TextureId texture) {
     command->p2 = 1;
     command->p3 = 1;
   }
+  if (with_transform) { add_command(TA_GPU_TRANSFORM_POP); }
   textures[0].id = texture;
   textures[0].revision = 1;
   frame.texture_count = 1;
@@ -491,8 +499,9 @@ int main(void) {
       assert(stats.status == TA_PAINT_STATUS_ERROR_UNSUPPORTED);
     }
 
-    /* A frame that references a texture slot above the compute painter's
-    ** 32-entry array must use the raster fallback, not index out of bounds. */
+    /* The compute painter now owns 64 texture slots. Slot 33 must be
+    ** computed, not silently sent to the raster path; a transform proves the
+    ** compute kernel handled it because the raster path rejects transforms. */
     {
       NSView *wide_compute_view;
       NSView *wide_raster_view;
@@ -501,18 +510,58 @@ int main(void) {
       ta_TextureId wide_compute_texture;
       ta_TextureId wide_raster_texture;
       ta_PaintStats stats;
-      wide_compute = create_wide_texture_backend(&wide_compute_view, 1,
-        &wide_compute_texture);
-      wide_raster = create_wide_texture_backend(&wide_raster_view,
-        TA_METAL_COMPUTE_PAINT_OFF, &wide_raster_texture);
-      build_wide_texture_frame(wide_compute_texture);
-      assert(submit(&wide_compute, 0, &stats) == 1);
+      wide_compute = create_many_texture_backend(&wide_compute_view, 1,
+        33, 40, &wide_compute_texture);
+      wide_raster = create_many_texture_backend(&wide_raster_view,
+        TA_METAL_COMPUTE_PAINT_OFF, 33, 40, &wide_raster_texture);
+      build_wide_texture_frame(wide_compute_texture, 1);
+      {
+        int result = submit(&wide_compute, 0, &stats);
+        if (result != 1) {
+          fprintf(stderr, "texture slot 33 transform submit returned %d "
+            "status %d\n", result, stats.status);
+        }
+        assert(result == 1);
+      }
       assert(stats.status == TA_PAINT_STATUS_PAINTED);
       assert(stats.frame_allocs == 0);
       read_target(&wide_compute, compute_pixels, stride);
-      build_wide_texture_frame(wide_raster_texture);
+      build_wide_texture_frame(wide_raster_texture, 0);
       assert(submit(&wide_raster, 0, &stats) == 1);
       read_target(&wide_raster, raster_pixels, stride);
+      {
+        Difference difference = compare(compute_pixels, raster_pixels,
+          pixel_width, pixel_height, stride, 0, "texture slot 33");
+        if (difference.worst > 1) {
+          fprintf(stderr, "texture slot 33 image differs\n");
+          return 1;
+        }
+      }
+      ta_metal_destroy(wide_compute.metal);
+      ta_metal_destroy(wide_raster.metal);
+    }
+    /* A frame beyond the 64-entry compute array must use the raster fallback,
+    ** not index out of bounds. */
+    {
+      NSView *fallback_compute_view;
+      NSView *fallback_raster_view;
+      TestBackend fallback_compute;
+      TestBackend fallback_raster;
+      ta_TextureId fallback_compute_texture;
+      ta_TextureId fallback_raster_texture;
+      ta_PaintStats stats;
+      fallback_compute = create_many_texture_backend(&fallback_compute_view, 1,
+        65, 70, &fallback_compute_texture);
+      fallback_raster = create_many_texture_backend(&fallback_raster_view,
+        TA_METAL_COMPUTE_PAINT_OFF, 65, 70, &fallback_raster_texture);
+      build_wide_texture_frame(fallback_compute_texture, 0);
+      assert(submit(&fallback_compute, 0, &stats) == 1);
+      assert(stats.status == TA_PAINT_STATUS_PAINTED);
+      assert(stats.frame_allocs == 0);
+      read_target(&fallback_compute, compute_pixels, stride);
+      build_wide_texture_frame(fallback_raster_texture, 0);
+      assert(submit(&fallback_raster, 0, &stats) == 1);
+      read_target(&fallback_raster, raster_pixels, stride);
       {
         Difference difference = compare(compute_pixels, raster_pixels,
           pixel_width, pixel_height, stride, 0, "texture slot fallback");
@@ -521,8 +570,8 @@ int main(void) {
           return 1;
         }
       }
-      ta_metal_destroy(wide_compute.metal);
-      ta_metal_destroy(wide_raster.metal);
+      ta_metal_destroy(fallback_compute.metal);
+      ta_metal_destroy(fallback_raster.metal);
     }
     /* A tile larger than 32 pixels is outside the compute kernel's threadgroup
     ** budget, so the backend must fall back to the raster path and still
