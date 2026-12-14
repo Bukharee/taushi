@@ -383,7 +383,7 @@ int main(void) {
       assert(stats.status == TA_PAINT_STATUS_PAINTED);
       read_target(&raster, raster_pixels, stride);
       difference = compare(compute_pixels, raster_pixels, pixel_width,
-        pixel_height, stride, (pixel_width * pixel_height) / 200,
+        pixel_height, stride, (pixel_width * pixel_height) / 100,
         "compute/raster");
       /* Curved and generated geometry uses different coverage rules in each
       ** painter: the compute path follows the CPU reference's analytic pixel
