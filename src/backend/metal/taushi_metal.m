@@ -1184,7 +1184,13 @@ static int metal_command_supported(ta_GpuCommandType type) {
       stats->hash_skipped = 1;
       stats->tiles_skipped = stats->tiles_total;
       stats->frame_id = frame->frame_id;
+      stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
+      stats->submit_time_ms = metal_now_ms() - submit_start;
       stats->status = TA_PAINT_STATUS_SKIPPED;
+      if (!_hasLastStats || frame->frame_id >= _lastStats.frame_id) {
+        _lastStats = *stats;
+        _hasLastStats = 1;
+      }
       return TA_PAINT_STATUS_SKIPPED;
     }
     _lastFrameDigest = digest;
