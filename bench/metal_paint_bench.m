@@ -28,6 +28,7 @@ static ta_MetalBackend *metal;
 static ta_Backend *backend;
 static int moving_command;
 static int frame_count = FRAMES;
+static int async_mode;
 
 static double now_ms(void) {
   return CFAbsoluteTimeGetCurrent() * 1000.0;
@@ -128,16 +129,37 @@ static void run_phase(const char *name, uint32_t flags, int change_moving,
     start = now_ms();
     result = backend->vt->submit(backend, &frame, &stats);
     total_ms += now_ms() - start;
-    hash_ms += stats.hash_time_ms;
-    paint_ms += stats.paint_time_ms;
-    wait_ms += stats.wait_time_ms;
     if (result < 0) {
       fprintf(stderr, "%s: submit failed with %d\n", name, result);
       return;
     }
-    painted_tiles += stats.tiles_painted;
-    draw_calls += stats.draw_calls;
     if (result == 0) { skipped_frames++; }
+    if (!async_mode) {
+      hash_ms += stats.hash_time_ms;
+      paint_ms += stats.paint_time_ms;
+      wait_ms += stats.wait_time_ms;
+      painted_tiles += stats.tiles_painted;
+      draw_calls += stats.draw_calls;
+    }
+  }
+  if (async_mode) {
+    ta_PaintStats completed;
+    if (!ta_metal_flush(metal)) {
+      fprintf(stderr, "%s: flush failed\n", name);
+      return;
+    }
+    if (ta_metal_last_stats(metal, &completed)) {
+      painted_tiles = completed.tiles_painted;
+      draw_calls = completed.draw_calls;
+      hash_ms = completed.hash_time_ms;
+      paint_ms = completed.paint_time_ms;
+      wait_ms = completed.wait_time_ms;
+    }
+    printf("%-14s %8.3f ms/frame CPU  %7.1f tiles(last)  %6.1f draws(last)  "
+      "hash %6.3f  paint %6.3f  wait %6.3f  %2lu/%d skipped  async\n", name,
+      total_ms / frames, (double) painted_tiles, (double) draw_calls,
+      hash_ms, paint_ms, wait_ms, skipped_frames, frames);
+    return;
   }
   printf("%-14s %8.3f ms/frame  %7.1f tiles/frame  %6.1f draws/frame  "
     "hash %6.3f  paint %6.3f  wait %6.3f  %2lu/%d skipped\n", name,
@@ -161,6 +183,8 @@ int main(int argc, char **argv) {
         tile_size = atoi(argv[argument] + 7);
       } else if (strcmp(argv[argument], "--raster") == 0) {
         use_compute_paint = TA_METAL_COMPUTE_PAINT_OFF;
+      } else if (strcmp(argv[argument], "--async") == 0) {
+        async_mode = 1;
       } else if (strncmp(argv[argument], "--commands-per-tile=", 20) == 0) {
         commands_per_tile = (uint32_t) atoi(argv[argument] + 20);
       } else if (strncmp(argv[argument], "--frames=", 9) == 0) {
@@ -196,7 +220,7 @@ int main(int argc, char **argv) {
     config.tile_size = tile_size;
     config.commands_per_tile = commands_per_tile;
     config.use_compute_paint = use_compute_paint;
-    config.synchronous_submit = 1;
+    config.synchronous_submit = async_mode ? 0 : 1;
     metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, &config);
     if (!metal) {
       fprintf(stderr, "Metal backend creation failed\n");
@@ -208,6 +232,7 @@ int main(int argc, char **argv) {
       "compute %s\n", WIDTH, HEIGHT,
       (double) window.backingScaleFactor, frame.command_count, tile_size,
       use_compute_paint == TA_METAL_COMPUTE_PAINT_OFF ? "off" : "on");
+    if (async_mode) { printf("submit mode: async (CPU encode, flush per phase)\n"); }
     if (only_phase) {
       run_phase("warmup", TA_FRAME_FORCE_PAINT, 0, 8);
       if (strcmp(only_phase, "idle") == 0) {
