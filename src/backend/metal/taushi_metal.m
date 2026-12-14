@@ -298,7 +298,6 @@ static const char *cache_shader =
   id<MTLBuffer> _coarseBits;
   id<MTLBuffer> _tileHeaders;
   id<MTLBuffer> _tileIndices;
-  id<MTLBuffer> _tileClips;
   id<MTLBuffer> _tileDirty;
   id<MTLBuffer> _dirtyTiles;
   id<MTLBuffer> _dirtyCount;
@@ -578,8 +577,6 @@ static const char *cache_shader =
     options:MTLResourceStorageModeShared];
   _tileIndices = [_device newBufferWithLength:(NSUInteger) list_entries *
     sizeof(uint32_t) options:MTLResourceStorageModeShared];
-  _tileClips = [_device newBufferWithLength:(NSUInteger) list_entries * 4u *
-    sizeof(int32_t) options:MTLResourceStorageModeShared];
   _tileDirty = [_device newBufferWithLength:tiles * sizeof(uint32_t)
     options:MTLResourceStorageModeShared];
   _dirtyTiles = [_device newBufferWithLength:tiles * sizeof(uint32_t)
@@ -596,7 +593,7 @@ static const char *cache_shader =
   }
   if (!_commandHashes || !_commandBounds || !_commandClips ||
       !_commandFlags || !_commandTransforms || !_coarseBits || !_tileHeaders ||
-      !_tileIndices || !_tileClips || !_tileDirty || !_dirtyTiles ||
+      !_tileIndices || !_tileDirty || !_dirtyTiles ||
       !_dirtyCount || !_indirectArguments || !_textureFlags) {
     return NO;
   }
@@ -921,7 +918,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
     _preprocessPipeline && _binPipeline && _finalizePipeline &&
     _commandHashes && _commandBounds && _commandClips && _commandFlags &&
     _commandTransforms && _coarseBits && _tileHeaders && _tileIndices &&
-    _tileClips && _tileDirty && _dirtyTiles && _dirtyCount &&
+    _tileDirty && _dirtyTiles && _dirtyCount &&
     _indirectArguments;
   if (!use_bin && (!_cachePipeline || !_dirtyBuf)) {
     stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
@@ -1079,10 +1076,9 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [ce setBuffer:cur_buf offset:0 atIndex:8];
     [ce setBuffer:_tileHeaders offset:0 atIndex:9];
     [ce setBuffer:_tileIndices offset:0 atIndex:10];
-    [ce setBuffer:_tileClips offset:0 atIndex:11];
-    [ce setBuffer:_tileDirty offset:0 atIndex:12];
-    [ce setBuffer:_dirtyTiles offset:0 atIndex:13];
-    [ce setBuffer:_dirtyCount offset:0 atIndex:14];
+    [ce setBuffer:_tileDirty offset:0 atIndex:11];
+    [ce setBuffer:_dirtyTiles offset:0 atIndex:12];
+    [ce setBuffer:_dirtyCount offset:0 atIndex:13];
     [ce dispatchThreads:MTLSizeMake(tile_total, 1, 1)
       threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
@@ -1148,9 +1144,8 @@ static int metal_command_supported(ta_GpuCommandType type) {
     [paint_encoder setBuffer:_commandTransforms offset:0 atIndex:8];
     [paint_encoder setBuffer:_tileHeaders offset:0 atIndex:9];
     [paint_encoder setBuffer:_tileIndices offset:0 atIndex:10];
-    [paint_encoder setBuffer:_tileClips offset:0 atIndex:11];
-    [paint_encoder setBuffer:_dirtyTiles offset:0 atIndex:12];
-    [paint_encoder setBuffer:_textureFlags offset:0 atIndex:13];
+    [paint_encoder setBuffer:_dirtyTiles offset:0 atIndex:11];
+    [paint_encoder setBuffer:_textureFlags offset:0 atIndex:12];
     [paint_encoder setTextures:texture_table
       withRange:NSMakeRange(0, TA_METAL_COMPUTE_TEXTURE_SLOTS)];
     [paint_encoder setTexture:_target
