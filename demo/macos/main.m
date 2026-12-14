@@ -884,7 +884,23 @@ static ta_EditCommand edit_command_for_modified_key(int key,
     return;
   }
 
-  metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT, NULL);
+  {
+    ta_MetalConfig metal_config;
+    memset(&metal_config, 0, sizeof(metal_config));
+    metal_config.command_capacity = TA_COMMAND_CAPACITY;
+    metal_config.glyph_capacity = TA_GLYPH_CAPACITY;
+    metal_config.vertex_capacity = TA_VERTEX_CAPACITY;
+    metal_config.texture_capacity = TA_TEXTURE_CAPACITY;
+    metal_config.tile_size = 16;
+    metal_config.commands_per_tile = 64;
+    metal_config.coarse_shift = 3;
+    metal_config.use_compute_paint = 1;
+    if ([[[NSProcessInfo processInfo] arguments] containsObject:@"--raster"]) {
+      metal_config.use_compute_paint = TA_METAL_COMPUTE_PAINT_OFF;
+    }
+    metal = ta_metal_create((__bridge void*) view, WIDTH, HEIGHT,
+      &metal_config);
+  }
   if (!metal) {
     fprintf(stderr, "ta_metal_create failed\n");
     [NSApp terminate:nil];
