@@ -27,6 +27,7 @@ static ta_Frame frame;
 static ta_MetalBackend *metal;
 static ta_Backend *backend;
 static int moving_command;
+static int frame_count = FRAMES;
 
 static double now_ms(void) {
   return CFAbsoluteTimeGetCurrent() * 1000.0;
@@ -102,7 +103,9 @@ static void build_scene(void) {
   moving_command = 1;
 }
 
-static void run_phase(const char *name, uint32_t flags, int change_moving) {
+static void run_phase(const char *name, uint32_t flags, int change_moving,
+  int frames)
+{
   double total_ms = 0.0;
   double hash_ms = 0.0;
   double paint_ms = 0.0;
@@ -111,7 +114,7 @@ static void run_phase(const char *name, uint32_t flags, int change_moving) {
   unsigned long draw_calls = 0;
   unsigned long skipped_frames = 0;
   int frame_index;
-  for (frame_index = 0; frame_index < FRAMES; frame_index++) {
+  for (frame_index = 0; frame_index < frames; frame_index++) {
     ta_PaintStats stats;
     double start;
     int result;
@@ -138,9 +141,9 @@ static void run_phase(const char *name, uint32_t flags, int change_moving) {
   }
   printf("%-14s %8.3f ms/frame  %7.1f tiles/frame  %6.1f draws/frame  "
     "hash %6.3f  paint %6.3f  wait %6.3f  %2lu/%d skipped\n", name,
-    total_ms / FRAMES, (double) painted_tiles / FRAMES,
-    (double) draw_calls / FRAMES, hash_ms / FRAMES, paint_ms / FRAMES,
-    wait_ms / FRAMES, skipped_frames, FRAMES);
+    total_ms / frames, (double) painted_tiles / frames,
+    (double) draw_calls / frames, hash_ms / frames, paint_ms / frames,
+    wait_ms / frames, skipped_frames, frames);
 }
 
 int main(int argc, char **argv) {
@@ -149,6 +152,7 @@ int main(int argc, char **argv) {
     int tile_size = TILE_SIZE;
     uint32_t commands_per_tile = 64;
     uint32_t use_compute_paint = 1;
+    const char *only_phase = NULL;
     int argument;
     NSWindow *window;
     NSView *view;
@@ -159,11 +163,19 @@ int main(int argc, char **argv) {
         use_compute_paint = TA_METAL_COMPUTE_PAINT_OFF;
       } else if (strncmp(argv[argument], "--commands-per-tile=", 20) == 0) {
         commands_per_tile = (uint32_t) atoi(argv[argument] + 20);
+      } else if (strncmp(argv[argument], "--frames=", 9) == 0) {
+        frame_count = atoi(argv[argument] + 9);
+      } else if (strncmp(argv[argument], "--only-phase=", 13) == 0) {
+        only_phase = argv[argument] + 13;
       } else {
         fprintf(stderr, "usage: %s [--tile=N] [--raster] "
           "[--commands-per-tile=N]\n", argv[0]);
         return 2;
       }
+    }
+    if (frame_count < 1) {
+      fprintf(stderr, "bench: --frames must be positive\n");
+      return 2;
     }
     if (tile_size < 1 || tile_size > 32) {
       fprintf(stderr, "bench: tile size must be 1..32 for the compute path\n");
@@ -194,10 +206,26 @@ int main(int argc, char **argv) {
     printf("taushi Metal bench: %dx%d, %d commands, tile %d, "
       "compute %s\n", WIDTH, HEIGHT, frame.command_count, tile_size,
       use_compute_paint == TA_METAL_COMPUTE_PAINT_OFF ? "off" : "on");
-    run_phase("warmup", TA_FRAME_FORCE_PAINT, 0);
-    run_phase("idle", TA_FRAME_ALLOW_SKIP, 0);
-    run_phase("local change", TA_FRAME_ALLOW_SKIP, 1);
-    run_phase("forced paint", TA_FRAME_FORCE_PAINT, 1);
+    if (only_phase) {
+      run_phase("warmup", TA_FRAME_FORCE_PAINT, 0, 8);
+      if (strcmp(only_phase, "idle") == 0) {
+        run_phase("idle", TA_FRAME_ALLOW_SKIP, 0, frame_count);
+      } else if (strcmp(only_phase, "local") == 0) {
+        run_phase("local change", TA_FRAME_ALLOW_SKIP, 1, frame_count);
+      } else if (strcmp(only_phase, "forced") == 0) {
+        run_phase("forced paint", TA_FRAME_FORCE_PAINT, 1, frame_count);
+      } else if (strcmp(only_phase, "warmup") == 0) {
+        run_phase("warmup", TA_FRAME_FORCE_PAINT, 0, frame_count);
+      } else {
+        fprintf(stderr, "bench: unknown phase %s\n", only_phase);
+        return 2;
+      }
+    } else {
+      run_phase("warmup", TA_FRAME_FORCE_PAINT, 0, frame_count);
+      run_phase("idle", TA_FRAME_ALLOW_SKIP, 0, frame_count);
+      run_phase("local change", TA_FRAME_ALLOW_SKIP, 1, frame_count);
+      run_phase("forced paint", TA_FRAME_FORCE_PAINT, 1, frame_count);
+    }
     ta_metal_destroy(metal);
   }
   return 0;
