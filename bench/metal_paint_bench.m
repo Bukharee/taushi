@@ -28,7 +28,7 @@ static ta_Backend *backend;
 static int moving_command;
 
 static double now_ms(void) {
-  return (double) clock() * 1000.0 / (double) CLOCKS_PER_SEC;
+  return CFAbsoluteTimeGetCurrent() * 1000.0;
 }
 
 static ta_GpuCommand *add_command(ta_GpuCommandType type) {
@@ -103,6 +103,9 @@ static void build_scene(void) {
 
 static void run_phase(const char *name, uint32_t flags, int change_moving) {
   double total_ms = 0.0;
+  double hash_ms = 0.0;
+  double paint_ms = 0.0;
+  double wait_ms = 0.0;
   unsigned long painted_tiles = 0;
   unsigned long draw_calls = 0;
   unsigned long skipped_frames = 0;
@@ -121,6 +124,9 @@ static void run_phase(const char *name, uint32_t flags, int change_moving) {
     start = now_ms();
     result = backend->vt->submit(backend, &frame, &stats);
     total_ms += now_ms() - start;
+    hash_ms += stats.hash_time_ms;
+    paint_ms += stats.paint_time_ms;
+    wait_ms += stats.wait_time_ms;
     if (result < 0) {
       fprintf(stderr, "%s: submit failed with %d\n", name, result);
       return;
@@ -130,9 +136,10 @@ static void run_phase(const char *name, uint32_t flags, int change_moving) {
     if (result == 0) { skipped_frames++; }
   }
   printf("%-14s %8.3f ms/frame  %7.1f tiles/frame  %6.1f draws/frame  "
-    "%2lu/%d skipped\n", name, total_ms / FRAMES,
-    (double) painted_tiles / FRAMES, (double) draw_calls / FRAMES,
-    skipped_frames, FRAMES);
+    "hash %6.3f  paint %6.3f  wait %6.3f  %2lu/%d skipped\n", name,
+    total_ms / FRAMES, (double) painted_tiles / FRAMES,
+    (double) draw_calls / FRAMES, hash_ms / FRAMES, paint_ms / FRAMES,
+    wait_ms / FRAMES, skipped_frames, FRAMES);
 }
 
 int main(void) {
