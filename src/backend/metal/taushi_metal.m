@@ -15,8 +15,10 @@
 #include "taushi_metal.h"
 #include "taushi.h"
 #include "taushi_cache.h"
+#include "taushi_metal_shaders.h"
 
 #define TA_METAL_FRAME_SLOTS 3
+#define TA_METAL_COMPUTE_TEXTURE_SLOTS 32u
 /* R8 textures are expanded to RGBA on upload. The editor's 2048x2048 glyph
 ** atlas needs 16 MiB expanded; keep headroom for one image upload too. */
 #define TA_METAL_UPLOAD_SCRATCH (32u * 1024u * 1024u)
@@ -40,6 +42,20 @@ typedef struct {
   uint32_t cmd_count, glyph_count, vert_count, tex_count;
   uint32_t tile_size, cols, rows, width, height, valid;
 } TaCacheParams;
+
+/* Must match `struct Params` in taushi_metal_shaders.h. */
+typedef struct {
+  uint32_t command_count, glyph_count, vertex_count, texture_count;
+  uint32_t tile_size, cols, rows, width, height;
+  uint32_t valid, force, commands_per_tile, coarse_shift;
+  uint32_t coarse_cols, coarse_rows, coarse_words;
+  uint32_t reserved0, reserved1, reserved2, reserved3;
+} TaComputeParams;
+
+/* Must match `struct TileHeader` in taushi_metal_shaders.h. */
+typedef struct {
+  uint32_t count, overflow, draws, reserved;
+} TaTileHeader;
 
 static int min_int(int a, int b) { return a < b ? a : b; }
 static int max_int(int a, int b) { return a > b ? a : b; }
@@ -200,6 +216,11 @@ static const char *cache_shader =
 @property (nonatomic, strong) id<MTLRenderPipelineState> uiPipeline;
 @property (nonatomic, strong) id<MTLRenderPipelineState> clearPipeline;
 @property (nonatomic, strong) id<MTLComputePipelineState> cachePipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> preprocessPipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> binPipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> finalizePipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> paintPipeline;
+@property (nonatomic, strong) id<MTLComputePipelineState> paintSimplePipeline;
 @property (nonatomic, strong) id<MTLSamplerState> sampler;
 @property (nonatomic, strong) id<MTLSamplerState> linearSampler;
 @property (nonatomic, strong) id<MTLTexture> target;
@@ -221,12 +242,18 @@ static const char *cache_shader =
 @property (nonatomic, assign) unsigned char *textureLinear;
 @property (nonatomic, assign) unsigned char *textureR8;
 @property (nonatomic, assign) unsigned char *uploadScratch;
+@property (nonatomic, assign) uint32_t commandsPerTile;
+@property (nonatomic, assign) uint32_t coarseShift;
+@property (nonatomic, assign) BOOL useComputePaint;
 - (instancetype)initWithView:(NSView*)view width:(int)width height:(int)height
   tileSize:(int)tileSize config:(const ta_MetalConfig*)config;
 - (void)resize:(int)width height:(int)height;
 - (ta_TextureId)createTexture:(const ta_TextureDesc*)desc;
 - (id<MTLTexture>)textureFor:(ta_TextureId)texture_id;
+- (void)updateTextureFlagsAtIndex:(NSUInteger)index;
 - (void)invalidateCache;
+- (BOOL)frameFitsComputePaint:(const ta_Frame*)frame;
+- (BOOL)frameHasComposition:(const ta_Frame*)frame;
 - (int)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats;
 - (int)present;
 - (int)readPixels:(void*)pixels stride:(int)stride;
@@ -261,6 +288,31 @@ static const char *cache_shader =
   ta_Rect *_runs;
   NSUInteger _scratchTiles;
   uint32_t _frameSlot;
+  /* Persistent GPU binning and paint storage. Allocated at create/resize and
+  ** never in submit(). */
+  id<MTLBuffer> _commandHashes;
+  id<MTLBuffer> _commandBounds;
+  id<MTLBuffer> _commandClips;
+  id<MTLBuffer> _commandFlags;
+  id<MTLBuffer> _commandTransforms;
+  id<MTLBuffer> _coarseBits;
+  id<MTLBuffer> _tileHeaders;
+  id<MTLBuffer> _tileIndices;
+  id<MTLBuffer> _tileClips;
+  id<MTLBuffer> _tileDirty;
+  id<MTLBuffer> _dirtyTiles;
+  id<MTLBuffer> _dirtyCount;
+  id<MTLBuffer> _indirectArguments;
+  id<MTLBuffer> _textureFlags;
+  BOOL _computeReady;
+  NSUInteger _computeTiles;
+  uint32_t _computeCoarseCols;
+  uint32_t _computeCoarseRows;
+  uint32_t _computeCoarseWords;
+  uint32_t _paintRowsPerGroup;
+  uint32_t _paintGroupsPerTile;
+  uint32_t _simpleRowsPerGroup;
+  uint32_t _simpleGroupsPerTile;
 }
 
 - (instancetype)initWithView:(NSView*)view width:(int)width height:(int)height
@@ -269,6 +321,7 @@ static const char *cache_shader =
   self = [super init];
   NSError *error = nil;
   id<MTLLibrary> library;
+  id<MTLLibrary> compute_library;
   MTLRenderPipelineDescriptor *pd;
   MTLSamplerDescriptor *sd;
   NSString *source;
@@ -282,7 +335,17 @@ static const char *cache_shader =
     cfg.vertex_capacity = TA_VERTEX_CAPACITY;
     cfg.texture_capacity = TA_TEXTURE_CAPACITY;
     cfg.tile_size = tileSize > 0 ? tileSize : 32;
+    cfg.commands_per_tile = 64;
+    cfg.coarse_shift = 3;
+    cfg.use_compute_paint = 1;
   }
+  if (cfg.commands_per_tile == 0) { cfg.commands_per_tile = 64; }
+  if (cfg.coarse_shift == 0) { cfg.coarse_shift = 3; }
+  if (cfg.commands_per_tile > 4096) { cfg.commands_per_tile = 4096; }
+  if (cfg.coarse_shift > 8) { cfg.coarse_shift = 8; }
+  _commandsPerTile = cfg.commands_per_tile;
+  _coarseShift = cfg.coarse_shift;
+  _useComputePaint = cfg.use_compute_paint != TA_METAL_COMPUTE_PAINT_OFF;
   if (cfg.command_capacity == 0 || cfg.glyph_capacity == 0 ||
       cfg.vertex_capacity == 0 || cfg.texture_capacity == 0) {
     return nil;
@@ -319,6 +382,13 @@ static const char *cache_shader =
     NSLog(@"taushi metal shader: %@", error);
     return nil;
   }
+  compute_library = [_device newLibraryWithSource:
+    [NSString stringWithUTF8String:metal_compute_shader] options:nil
+    error:&error];
+  if (!compute_library) {
+    NSLog(@"taushi metal compute shader: %@", error);
+    return nil;
+  }
 
   pd = [MTLRenderPipelineDescriptor new];
   pd.vertexFunction = [library newFunctionWithName:@"vmain"];
@@ -343,6 +413,50 @@ static const char *cache_shader =
     newComputePipelineStateWithFunction:
       [library newFunctionWithName:@"cache_kernel"] error:&error];
   if (!_cachePipeline) { NSLog(@"taushi metal cache pipeline: %@", error); return nil; }
+  _preprocessPipeline = [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_preprocess"] error:&error];
+  _binPipeline = [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_bin"] error:&error];
+  _finalizePipeline = [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_finalize"] error:&error];
+  _paintPipeline = [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_paint"] error:&error];
+  _paintSimplePipeline = [_device
+    newComputePipelineStateWithFunction:
+      [compute_library newFunctionWithName:@"taushi_paint_simple"]
+      error:&error];
+  if (!_preprocessPipeline || !_binPipeline || !_finalizePipeline ||
+      !_paintPipeline) {
+    NSLog(@"taushi metal compute pipeline: %@", error);
+    return nil;
+  }
+  {
+    NSUInteger maximum_threads =
+      _paintPipeline.maxTotalThreadsPerThreadgroup;
+    NSUInteger rows = maximum_threads / (NSUInteger) _tileSize;
+    if (rows < 1) { rows = 1; }
+    if (rows > (NSUInteger) _tileSize) { rows = (NSUInteger) _tileSize; }
+    _paintRowsPerGroup = (uint32_t) rows;
+    _paintGroupsPerTile = ((uint32_t) _tileSize + _paintRowsPerGroup - 1u) /
+      _paintRowsPerGroup;
+  }
+  if (_paintSimplePipeline) {
+    NSUInteger maximum_threads =
+      _paintSimplePipeline.maxTotalThreadsPerThreadgroup;
+    NSUInteger rows = maximum_threads / (NSUInteger) _tileSize;
+    if (rows < 1) { rows = 1; }
+    if (rows > (NSUInteger) _tileSize) { rows = (NSUInteger) _tileSize; }
+    _simpleRowsPerGroup = (uint32_t) rows;
+    _simpleGroupsPerTile = ((uint32_t) _tileSize + _simpleRowsPerGroup - 1u) /
+      _simpleRowsPerGroup;
+  } else {
+    _simpleRowsPerGroup = _paintRowsPerGroup;
+    _simpleGroupsPerTile = _paintGroupsPerTile;
+  }
 
   sd = [MTLSamplerDescriptor new];
   sd.minFilter = MTLSamplerMinMagFilterNearest;
@@ -379,12 +493,18 @@ static const char *cache_shader =
   _textureLinear = ta_memory_calloc((size_t) _maxTextures, 1);
   _textureR8 = ta_memory_calloc((size_t) _maxTextures, 1);
   _uploadScratch = ta_memory_alloc(TA_METAL_UPLOAD_SCRATCH);
+  {
+    NSUInteger flag_count = _maxTextures > TA_METAL_COMPUTE_TEXTURE_SLOTS
+      ? _maxTextures : TA_METAL_COMPUTE_TEXTURE_SLOTS;
+    _textureFlags = [_device newBufferWithLength:flag_count
+      options:MTLResourceStorageModeShared];
+  }
   self.textureGens = _textureGens;
   self.textureLinear = _textureLinear;
   self.textureR8 = _textureR8;
   self.uploadScratch = _uploadScratch;
   if (!_drawVerts || !_draws || !_textureGens || !_textureLinear ||
-      !_textureR8 || !_uploadScratch) {
+      !_textureR8 || !_uploadScratch || !_textureFlags) {
     return nil;
   }
   for (NSUInteger slot = 0; slot < TA_METAL_FRAME_SLOTS; slot++) {
@@ -427,6 +547,89 @@ static const char *cache_shader =
 }
 
 
+- (BOOL)allocateComputeBuffersForTiles:(NSUInteger)tiles {
+  uint32_t shift = _coarseShift;
+  uint32_t coarse_columns;
+  uint32_t coarse_rows;
+  uint32_t coarse_words;
+  uint64_t list_entries;
+  uint64_t coarse_cells;
+  NSUInteger flags_count;
+  if (tiles == 0 || _maxCommands == 0 || _commandsPerTile == 0) {
+    _computeReady = NO;
+    return NO;
+  }
+  coarse_columns = (uint32_t) (((uint64_t) _cols + (1ull << shift) - 1ull)
+    >> shift);
+  coarse_rows = (uint32_t) (((uint64_t) _rows + (1ull << shift) - 1ull)
+    >> shift);
+  coarse_words = (_maxCommands + 31u) / 32u;
+  if (_computeReady && _computeTiles == tiles &&
+      _computeCoarseCols == coarse_columns &&
+      _computeCoarseRows == coarse_rows &&
+      _computeCoarseWords == coarse_words) {
+    return YES;
+  }
+  _computeReady = NO;
+  list_entries = (uint64_t) tiles * (uint64_t) _commandsPerTile;
+  coarse_cells = (uint64_t) coarse_columns * (uint64_t) coarse_rows *
+    (uint64_t) coarse_words;
+  if (list_entries > (uint64_t) NSUIntegerMax / 16u ||
+      coarse_cells > (uint64_t) NSUIntegerMax / 4u) {
+    return NO;
+  }
+  _commandHashes = [_device newBufferWithLength:
+    (NSUInteger) _maxCommands * sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  _commandBounds = [_device newBufferWithLength:
+    (NSUInteger) _maxCommands * 4u * sizeof(int32_t)
+    options:MTLResourceStorageModeShared];
+  _commandClips = [_device newBufferWithLength:
+    (NSUInteger) _maxCommands * 4u * sizeof(int32_t)
+    options:MTLResourceStorageModeShared];
+  _commandFlags = [_device newBufferWithLength:
+    (NSUInteger) _maxCommands * sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  _commandTransforms = [_device newBufferWithLength:
+    (NSUInteger) _maxCommands * 4u * sizeof(float) * 4u
+    options:MTLResourceStorageModeShared];
+  _coarseBits = [_device newBufferWithLength:(NSUInteger) coarse_cells *
+    sizeof(uint32_t) options:MTLResourceStorageModeShared];
+  _tileHeaders = [_device newBufferWithLength:tiles * sizeof(TaTileHeader)
+    options:MTLResourceStorageModeShared];
+  _tileIndices = [_device newBufferWithLength:(NSUInteger) list_entries *
+    sizeof(uint32_t) options:MTLResourceStorageModeShared];
+  _tileClips = [_device newBufferWithLength:(NSUInteger) list_entries * 4u *
+    sizeof(int32_t) options:MTLResourceStorageModeShared];
+  _tileDirty = [_device newBufferWithLength:tiles * sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  _dirtyTiles = [_device newBufferWithLength:tiles * sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  _dirtyCount = [_device newBufferWithLength:sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  _indirectArguments = [_device newBufferWithLength:3u * sizeof(uint32_t)
+    options:MTLResourceStorageModeShared];
+  flags_count = _maxTextures > TA_METAL_COMPUTE_TEXTURE_SLOTS
+    ? _maxTextures : TA_METAL_COMPUTE_TEXTURE_SLOTS;
+  if (!_textureFlags || _textureFlags.length < flags_count * sizeof(uint32_t)) {
+    _textureFlags = [_device newBufferWithLength:flags_count * sizeof(uint32_t)
+      options:MTLResourceStorageModeShared];
+  }
+  if (!_commandHashes || !_commandBounds || !_commandClips ||
+      !_commandFlags || !_commandTransforms || !_coarseBits || !_tileHeaders ||
+      !_tileIndices || !_tileClips || !_tileDirty || !_dirtyTiles ||
+      !_dirtyCount || !_indirectArguments || !_textureFlags) {
+    return NO;
+  }
+  _computeTiles = tiles;
+  _computeCoarseCols = coarse_columns;
+  _computeCoarseRows = coarse_rows;
+  _computeCoarseWords = coarse_words;
+  _computeReady = YES;
+  return YES;
+}
+
+
 - (void)resize:(int)width height:(int)height {
   MTLTextureDescriptor *td;
   NSUInteger tiles;
@@ -445,7 +648,8 @@ static const char *cache_shader =
   td = [MTLTextureDescriptor
     texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
     width:_pixelWidth height:_pixelHeight mipmapped:NO];
-  td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead |
+    MTLTextureUsageShaderWrite;
   td.storageMode = MTLStorageModePrivate;
   _target = [_device newTextureWithDescriptor:td];
   _renderPass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -468,6 +672,7 @@ static const char *cache_shader =
     _runs = ta_memory_alloc(tiles * sizeof(ta_Rect));
     _scratchTiles = tiles;
   }
+  [self allocateComputeBuffersForTiles:tiles];
   _cacheValid = NO;
   _hasFrameDigest = NO;
 }
@@ -532,8 +737,21 @@ static const char *cache_shader =
   _textures[index] = texture;
   _textureLinear[index] = (desc->flags & TA_TEXTURE_SMOOTH) ? 1 : 0;
   _textureR8[index] = (desc->format == TA_TEXTURE_R8) ? 1 : 0;
+  [self updateTextureFlagsAtIndex:index];
   return (ta_TextureId) ((_textureGens[index] << 16) |
     (uint32_t) (index + 1));
+}
+
+
+- (void)updateTextureFlagsAtIndex:(NSUInteger)index {
+  uint32_t *flags;
+  NSUInteger capacity;
+  if (!_textureFlags) { return; }
+  capacity = _textureFlags.length / sizeof(uint32_t);
+  if (index >= capacity) { return; }
+  flags = (uint32_t*) _textureFlags.contents;
+  flags[index] = (_textureLinear[index] ? 1u : 0u) |
+    (_textureR8[index] ? 2u : 0u);
 }
 
 
@@ -621,8 +839,48 @@ static int metal_command_supported(ta_GpuCommandType type) {
   }
 }
 
+
+- (BOOL)frameFitsComputePaint:(const ta_Frame*)frame {
+  uint32_t command_index;
+  int transform_depth = 0;
+  if (!_useComputePaint || !_computeReady || !_paintPipeline) { return NO; }
+  if (_tileSize < 1 || _tileSize > 32) { return NO; }
+  if (frame->texture_count > TA_METAL_COMPUTE_TEXTURE_SLOTS) { return NO; }
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    const ta_GpuCommand *command = &frame->commands[command_index];
+    if (command->type == TA_GPU_TEXTURE ||
+        command->type == TA_GPU_GLYPHS) {
+      uint32_t slot = (command->texture & 0xffffu);
+      if (slot == 0 || slot > TA_METAL_COMPUTE_TEXTURE_SLOTS) { return NO; }
+    }
+    if (command->type == TA_GPU_TRANSFORM_PUSH) {
+      transform_depth++;
+      if (transform_depth > 32) { return NO; }
+    } else if (command->type == TA_GPU_TRANSFORM_POP) {
+      if (transform_depth > 0) { transform_depth--; }
+    }
+  }
+  return YES;
+}
+
+- (BOOL)frameHasComposition:(const ta_Frame*)frame {
+  uint32_t command_index;
+  for (command_index = 0; command_index < frame->command_count;
+      command_index++) {
+    ta_GpuCommandType type = frame->commands[command_index].type;
+    if (type == TA_GPU_SHAPES_BEGIN || type == TA_GPU_SHAPES_END ||
+        type == TA_GPU_ALPHA_BEGIN || type == TA_GPU_ALPHA_END) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+
 - (int)submit:(const ta_Frame*)frame stats:(ta_PaintStats*)stats {
   TaCacheParams params;
+  TaComputeParams compute_params;
   id<MTLBuffer> cmd_buf;
   id<MTLBuffer> glyph_buf;
   id<MTLBuffer> vert_buf;
@@ -648,6 +906,14 @@ static int metal_command_supported(ta_GpuCommandType type) {
   ta_PaintValidation validation;
   double submit_start = metal_now_ms();
   double phase_start;
+  double paint_start = 0.0;
+  BOOL use_bin;
+  BOOL compute_paint;
+  BOOL simple_paint = NO;
+  id<MTLComputePipelineState> paint_pipeline = nil;
+  uint32_t paint_rows = 0;
+  uint32_t paint_groups = 0;
+  uint32_t tile_total;
 
   memset(stats, 0, sizeof(*stats));
   stats->status = TA_PAINT_STATUS_SKIPPED;
@@ -658,11 +924,22 @@ static int metal_command_supported(ta_GpuCommandType type) {
     return TA_PAINT_STATUS_ERROR_INVALID;
   }
   stats->commands_total = frame->command_count;
-  if (!_cachePipeline || !_hashA || !_dirtyBuf) {
+  tile_total = (uint32_t) (_cols * _rows);
+  if (!_hashA || !_hashB) {
     stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
-  if (_cacheTiles != (NSUInteger) (_cols * _rows)) {
+  if (_cacheTiles != (NSUInteger) tile_total) {
+    stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+    return TA_PAINT_STATUS_ERROR_DEVICE;
+  }
+  use_bin = _computeReady && _computeTiles == (NSUInteger) tile_total &&
+    _preprocessPipeline && _binPipeline && _finalizePipeline &&
+    _commandHashes && _commandBounds && _commandClips && _commandFlags &&
+    _commandTransforms && _coarseBits && _tileHeaders && _tileIndices &&
+    _tileClips && _tileDirty && _dirtyTiles && _dirtyCount &&
+    _indirectArguments;
+  if (!use_bin && (!_cachePipeline || !_dirtyBuf)) {
     stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
@@ -684,11 +961,22 @@ static int metal_command_supported(ta_GpuCommandType type) {
     stats->status = validation.status;
     return validation.status;
   }
-  for (i = 0; i < frame->command_count; i++) {
-    if (!metal_command_supported(frame->commands[i].type)) {
-      _cacheValid = NO;
-      stats->status = TA_PAINT_STATUS_ERROR_UNSUPPORTED;
-      return TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+  compute_paint = [self frameFitsComputePaint:frame];
+  if (compute_paint) {
+    simple_paint = _paintSimplePipeline != nil &&
+      ![self frameHasComposition:frame];
+    paint_pipeline = simple_paint ? _paintSimplePipeline : _paintPipeline;
+    paint_rows = simple_paint ? _simpleRowsPerGroup : _paintRowsPerGroup;
+    paint_groups = simple_paint ? _simpleGroupsPerTile : _paintGroupsPerTile;
+    if (paint_rows == 0 || paint_groups == 0) { compute_paint = NO; }
+  }
+  if (!compute_paint) {
+    for (i = 0; i < frame->command_count; i++) {
+      if (!metal_command_supported(frame->commands[i].type)) {
+        _cacheValid = NO;
+        stats->status = TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+        return TA_PAINT_STATUS_ERROR_UNSUPPORTED;
+      }
     }
   }
 
@@ -748,21 +1036,95 @@ static int metal_command_supported(ta_GpuCommandType type) {
   params.valid = (_cacheValid &&
     !(frame->flags & TA_FRAME_FORCE_PAINT)) ? 1u : 0u;
 
+  memset(&compute_params, 0, sizeof(compute_params));
+  compute_params.command_count = frame->command_count;
+  compute_params.glyph_count = frame->glyph_count;
+  compute_params.vertex_count = frame->vertex_count;
+  compute_params.texture_count = frame->texture_count;
+  compute_params.tile_size = (uint32_t) _tileSize;
+  compute_params.cols = (uint32_t) _cols;
+  compute_params.rows = (uint32_t) _rows;
+  compute_params.width = (uint32_t) _width;
+  compute_params.height = (uint32_t) _height;
+  compute_params.valid = params.valid;
+  compute_params.force = (frame->flags & TA_FRAME_FORCE_PAINT) ? 1u : 0u;
+  compute_params.commands_per_tile = _commandsPerTile;
+  compute_params.coarse_shift = _coarseShift;
+  compute_params.coarse_cols = _computeCoarseCols;
+  compute_params.coarse_rows = _computeCoarseRows;
+  compute_params.coarse_words = _computeCoarseWords;
+  compute_params.reserved0 = (uint32_t) (_scale < 1.0f
+    ? 1 : (int) (_scale + 0.5f));
+  compute_params.reserved1 = paint_rows;
+  compute_params.reserved2 = paint_groups;
+
   phase_start = metal_now_ms();
   cb = [_queue commandBuffer];
-  ce = [cb computeCommandEncoder];
-  [ce setComputePipelineState:_cachePipeline];
-  [ce setBuffer:cmd_buf offset:0 atIndex:0];
-  [ce setBuffer:glyph_buf offset:0 atIndex:1];
-  [ce setBuffer:vert_buf offset:0 atIndex:2];
-  [ce setBuffer:tex_buf offset:0 atIndex:3];
-  [ce setBuffer:prev_buf offset:0 atIndex:4];
-  [ce setBuffer:cur_buf offset:0 atIndex:5];
-  [ce setBuffer:_dirtyBuf offset:0 atIndex:6];
-  [ce setBytes:&params length:sizeof(params) atIndex:7];
-  [ce dispatchThreads:MTLSizeMake((NSUInteger) (_cols * _rows), 1, 1)
-    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-  [ce endEncoding];
+  if (use_bin) {
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    [blit fillBuffer:_coarseBits range:NSMakeRange(0, _coarseBits.length)
+      value:0];
+    [blit fillBuffer:_dirtyCount range:NSMakeRange(0, _dirtyCount.length)
+      value:0];
+    [blit endEncoding];
+    ce = [cb computeCommandEncoder];
+    [ce setComputePipelineState:_preprocessPipeline];
+    [ce setBuffer:cmd_buf offset:0 atIndex:0];
+    [ce setBuffer:glyph_buf offset:0 atIndex:1];
+    [ce setBuffer:vert_buf offset:0 atIndex:2];
+    [ce setBuffer:tex_buf offset:0 atIndex:3];
+    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:4];
+    [ce setBuffer:_commandHashes offset:0 atIndex:5];
+    [ce setBuffer:_commandBounds offset:0 atIndex:6];
+    [ce setBuffer:_commandClips offset:0 atIndex:7];
+    [ce setBuffer:_commandFlags offset:0 atIndex:8];
+    [ce setBuffer:_commandTransforms offset:0 atIndex:9];
+    [ce setBuffer:_coarseBits offset:0 atIndex:10];
+    [ce dispatchThreads:MTLSizeMake(1, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
+    [ce setComputePipelineState:_binPipeline];
+    [ce setBuffer:cmd_buf offset:0 atIndex:0];
+    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:1];
+    [ce setBuffer:_commandHashes offset:0 atIndex:2];
+    [ce setBuffer:_commandBounds offset:0 atIndex:3];
+    [ce setBuffer:_commandClips offset:0 atIndex:4];
+    [ce setBuffer:_commandFlags offset:0 atIndex:5];
+    [ce setBuffer:_coarseBits offset:0 atIndex:6];
+    [ce setBuffer:prev_buf offset:0 atIndex:7];
+    [ce setBuffer:cur_buf offset:0 atIndex:8];
+    [ce setBuffer:_tileHeaders offset:0 atIndex:9];
+    [ce setBuffer:_tileIndices offset:0 atIndex:10];
+    [ce setBuffer:_tileClips offset:0 atIndex:11];
+    [ce setBuffer:_tileDirty offset:0 atIndex:12];
+    [ce setBuffer:_dirtyTiles offset:0 atIndex:13];
+    [ce setBuffer:_dirtyCount offset:0 atIndex:14];
+    [ce dispatchThreads:MTLSizeMake(tile_total, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+    [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
+    [ce setComputePipelineState:_finalizePipeline];
+    [ce setBuffer:_dirtyCount offset:0 atIndex:0];
+    [ce setBytes:&compute_params length:sizeof(compute_params) atIndex:1];
+    [ce setBuffer:_indirectArguments offset:0 atIndex:2];
+    [ce dispatchThreads:MTLSizeMake(1, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [ce endEncoding];
+    stats->hash_time_ms = metal_now_ms() - phase_start;
+  } else {
+    ce = [cb computeCommandEncoder];
+    [ce setComputePipelineState:_cachePipeline];
+    [ce setBuffer:cmd_buf offset:0 atIndex:0];
+    [ce setBuffer:glyph_buf offset:0 atIndex:1];
+    [ce setBuffer:vert_buf offset:0 atIndex:2];
+    [ce setBuffer:tex_buf offset:0 atIndex:3];
+    [ce setBuffer:prev_buf offset:0 atIndex:4];
+    [ce setBuffer:cur_buf offset:0 atIndex:5];
+    [ce setBuffer:_dirtyBuf offset:0 atIndex:6];
+    [ce setBytes:&params length:sizeof(params) atIndex:7];
+    [ce dispatchThreads:MTLSizeMake(tile_total, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+    [ce endEncoding];
+  }
   [cb commit];
   [cb waitUntilCompleted];
   stats->hash_time_ms = metal_now_ms() - phase_start;
@@ -772,10 +1134,71 @@ static int metal_command_supported(ta_GpuCommandType type) {
     stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
     return TA_PAINT_STATUS_ERROR_DEVICE;
   }
+  if (compute_paint) {
+    __unsafe_unretained id<MTLTexture> texture_table[
+      TA_METAL_COMPUTE_TEXTURE_SLOTS];
+    NSUInteger texture_index;
+    id<MTLCommandBuffer> paint_buffer;
+    id<MTLComputeCommandEncoder> paint_encoder;
+    for (texture_index = 0;
+        texture_index < TA_METAL_COMPUTE_TEXTURE_SLOTS; texture_index++) {
+      id slot_texture = texture_index < _textures.count
+        ? _textures[texture_index] : (id) _white;
+      texture_table[texture_index] =
+        [slot_texture isKindOfClass:[NSNull class]]
+          ? _white : (id<MTLTexture>) slot_texture;
+    }
+    paint_start = metal_now_ms();
+    paint_buffer = [_queue commandBuffer];
+    paint_encoder = [paint_buffer computeCommandEncoder];
+    [paint_encoder setComputePipelineState:paint_pipeline];
+    [paint_encoder setBuffer:cmd_buf offset:0 atIndex:0];
+    [paint_encoder setBuffer:glyph_buf offset:0 atIndex:1];
+    [paint_encoder setBuffer:vert_buf offset:0 atIndex:2];
+    [paint_encoder setBuffer:tex_buf offset:0 atIndex:3];
+    [paint_encoder setBytes:&compute_params length:sizeof(compute_params)
+      atIndex:4];
+    [paint_encoder setBuffer:_commandBounds offset:0 atIndex:5];
+    [paint_encoder setBuffer:_commandClips offset:0 atIndex:6];
+    [paint_encoder setBuffer:_commandFlags offset:0 atIndex:7];
+    [paint_encoder setBuffer:_commandTransforms offset:0 atIndex:8];
+    [paint_encoder setBuffer:_tileHeaders offset:0 atIndex:9];
+    [paint_encoder setBuffer:_tileIndices offset:0 atIndex:10];
+    [paint_encoder setBuffer:_tileClips offset:0 atIndex:11];
+    [paint_encoder setBuffer:_dirtyTiles offset:0 atIndex:12];
+    [paint_encoder setBuffer:_textureFlags offset:0 atIndex:13];
+    [paint_encoder setTextures:texture_table
+      withRange:NSMakeRange(0, TA_METAL_COMPUTE_TEXTURE_SLOTS)];
+    [paint_encoder setTexture:_target
+      atIndex:TA_METAL_COMPUTE_TEXTURE_SLOTS];
+    [paint_encoder setSamplerState:_sampler atIndex:0];
+    [paint_encoder setSamplerState:_linearSampler atIndex:1];
+    [paint_encoder dispatchThreadgroupsWithIndirectBuffer:_indirectArguments
+      indirectBufferOffset:0
+      threadsPerThreadgroup:MTLSizeMake((NSUInteger) _tileSize,
+        (NSUInteger) paint_rows, 1)];
+    [paint_encoder endEncoding];
+    [paint_buffer commit];
+    [paint_buffer waitUntilCompleted];
+    stats->paint_time_ms = metal_now_ms() - paint_start;
+    stats->wait_time_ms += stats->paint_time_ms;
+    if (paint_buffer.status != MTLCommandBufferStatusCompleted ||
+        paint_buffer.error) {
+      _cacheValid = NO;
+      stats->status = TA_PAINT_STATUS_ERROR_DEVICE;
+      return TA_PAINT_STATUS_ERROR_DEVICE;
+    }
+  }
 
-  dirty_flags = (uint32_t*) _dirtyBuf.contents;
-  for (i = 0; i < (uint32_t) (_cols * _rows); i++) {
-    if (dirty_flags[i]) { dirty_count++; }
+  if (use_bin) {
+    dirty_count = *(uint32_t*) _dirtyCount.contents;
+    if (dirty_count > tile_total) { dirty_count = tile_total; }
+    dirty_flags = (uint32_t*) _tileDirty.contents;
+  } else {
+    dirty_flags = (uint32_t*) _dirtyBuf.contents;
+    for (i = 0; i < tile_total; i++) {
+      if (dirty_flags[i]) { dirty_count++; }
+    }
   }
   stats->tiles_painted = dirty_count;
   stats->tiles_skipped = stats->tiles_total - dirty_count;
@@ -790,6 +1213,55 @@ static int metal_command_supported(ta_GpuCommandType type) {
     stats->frame_id = frame->frame_id;
     stats->status = TA_PAINT_STATUS_SKIPPED;
     return TA_PAINT_STATUS_SKIPPED;
+  }
+  if (use_bin) {
+    TaTileHeader *headers = (TaTileHeader*) _tileHeaders.contents;
+    uint32_t commands_binned = 0;
+    uint32_t max_per_tile = 0;
+    uint32_t overflows = 0;
+    uint32_t draws_encoded = 0;
+    for (i = 0; i < tile_total; i++) {
+      if (headers[i].overflow) {
+        commands_binned += frame->command_count;
+        overflows++;
+      } else {
+        commands_binned += headers[i].count;
+        if (headers[i].count > max_per_tile) {
+          max_per_tile = headers[i].count;
+        }
+      }
+      if (dirty_flags[i]) {
+        draws_encoded += headers[i].draws;
+      }
+    }
+    stats->commands_binned = commands_binned;
+    stats->max_commands_per_tile = max_per_tile;
+    stats->tile_list_overflows = overflows;
+    stats->draw_calls = draws_encoded;
+  }
+  if (compute_paint) {
+    id<MTLBuffer> swap = _hashA;
+    uint32_t draw_commands = 0;
+    _hashA = _hashB;
+    _hashB = swap;
+#ifndef NDEBUG
+    assert(ta_memory_frame_allocs() == 0);
+#endif
+    _cacheValid = YES;
+    if (!(frame->flags & TA_FRAME_ALLOW_SKIP)) { _hasFrameDigest = NO; }
+    for (i = 0; i < frame->command_count; i++) {
+      ta_GpuCommandType type = frame->commands[i].type;
+      if (type >= TA_GPU_RECT && type <= TA_GPU_TRIANGLES) { draw_commands++; }
+    }
+    stats->draw_commands = draw_commands;
+    stats->state_commands = frame->command_count > draw_commands
+      ? frame->command_count - draw_commands : 0;
+    stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
+    stats->frame_id = frame->frame_id;
+    stats->painted = 1;
+    stats->status = TA_PAINT_STATUS_PAINTED;
+    stats->submit_time_ms = metal_now_ms() - submit_start;
+    return TA_PAINT_STATUS_PAINTED;
   }
 
   /* exact vertex demand, including one glyph run per glyph command */
@@ -1127,6 +1599,7 @@ static int metal_command_supported(ta_GpuCommandType type) {
           [enc setFragmentTexture:draws[d].texture atIndex:0];
           [enc drawPrimitives:MTLPrimitiveTypeTriangle
             vertexStart:draws[d].first vertexCount:draws[d].count];
+          stats->draw_calls++;
         }
       }
     }
@@ -1155,10 +1628,16 @@ static int metal_command_supported(ta_GpuCommandType type) {
 #endif
   _cacheValid = YES;
   if (!(frame->flags & TA_FRAME_ALLOW_SKIP)) { _hasFrameDigest = NO; }
-  stats->draw_calls = draw_count;
-  stats->draw_commands = draw_count;
-  stats->state_commands = frame->command_count > draw_count
-    ? frame->command_count - draw_count : 0;
+  {
+    uint32_t draw_commands = 0;
+    for (i = 0; i < frame->command_count; i++) {
+      ta_GpuCommandType type = frame->commands[i].type;
+      if (type >= TA_GPU_RECT && type <= TA_GPU_TRIANGLES) { draw_commands++; }
+    }
+    stats->draw_commands = draw_commands;
+    stats->state_commands = frame->command_count > draw_commands
+      ? frame->command_count - draw_commands : 0;
+  }
   stats->frame_allocs = (uint32_t) ta_memory_frame_allocs();
   stats->frame_id = frame->frame_id;
   stats->painted = 1;
@@ -1274,6 +1753,8 @@ static void metal_destroy_texture(ta_Backend *backend, ta_TextureId texture) {
     state.textures[index - 1] = [NSNull null];
     state.textureGens[index - 1]++;
     state.textureLinear[index - 1] = 0;
+    state.textureR8[index - 1] = 0;
+    [state updateTextureFlagsAtIndex:index - 1];
     [state invalidateCache];
   }
 }

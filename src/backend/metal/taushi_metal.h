@@ -22,7 +22,21 @@ typedef struct {
   uint32_t vertex_capacity;
   uint32_t texture_capacity;
   int tile_size;
+  /* Fixed command-list budget per tile for the compute binning path. A tile
+  ** which needs more entries sets its overflow bit and the painter scans the
+  ** full command stream for that tile instead of dropping pixels. 0 uses 64. */
+  uint32_t commands_per_tile;
+  /* log2 of tiles per coarse binning cell; 0 uses 3 (8x8 tiles). */
+  uint32_t coarse_shift;
+  /* Nonzero enables the GPU tile-list and compute paint path. 0 keeps the
+  ** documented default (enabled); set TA_METAL_COMPUTE_PAINT_OFF to force the
+  ** raster fallback. A backend with compute support which meets an unsupported
+  ** frame falls back to the raster path by itself. */
+  uint32_t use_compute_paint;
 } ta_MetalConfig;
+
+/* Explicit raster-path selection for ta_MetalConfig.use_compute_paint. */
+#define TA_METAL_COMPUTE_PAINT_OFF 2u
 
 /* `ns_view` is an NSView*. The backend installs a CAMetalLayer on it.
 ** A NULL config uses the default capacities. If the context uses an explicit

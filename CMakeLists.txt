@@ -432,6 +432,17 @@ if(TAUSHI_BUILD_TESTS)
         ${TAUSHI_METAL_FRAMEWORK}
         ${TAUSHI_QUARTZCORE_FRAMEWORK})
       add_test(NAME metal_cache_test COMMAND metal_cache_test)
+
+      taushi_test(metal_compute_test test/metal_compute_test.m)
+      target_include_directories(metal_compute_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/backend/metal)
+      target_compile_options(metal_compute_test PRIVATE -fobjc-arc -fmodules)
+      target_link_libraries(metal_compute_test PRIVATE
+        taushi_metal
+        ${TAUSHI_COCOA_FRAMEWORK}
+        ${TAUSHI_METAL_FRAMEWORK}
+        ${TAUSHI_QUARTZCORE_FRAMEWORK})
+      add_test(NAME metal_compute_test COMMAND metal_compute_test)
     endif()
   endif()
 
