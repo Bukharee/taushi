@@ -386,8 +386,10 @@ static const char *cache_shader =
     [NSString stringWithUTF8String:metal_compute_shader] options:nil
     error:&error];
   if (!compute_library) {
+    /* The raster path and the old cache kernel can still run. Composition and
+    ** transform frames will be rejected by the raster path, which is exactly
+    ** the documented fallback contract. */
     NSLog(@"taushi metal compute shader: %@", error);
-    return nil;
   }
 
   pd = [MTLRenderPipelineDescriptor new];
@@ -413,28 +415,31 @@ static const char *cache_shader =
     newComputePipelineStateWithFunction:
       [library newFunctionWithName:@"cache_kernel"] error:&error];
   if (!_cachePipeline) { NSLog(@"taushi metal cache pipeline: %@", error); return nil; }
-  _preprocessPipeline = [_device
+  _preprocessPipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_preprocess"] error:&error];
-  _binPipeline = [_device
+      [compute_library newFunctionWithName:@"taushi_preprocess"] error:&error]
+    : nil;
+  _binPipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_bin"] error:&error];
-  _finalizePipeline = [_device
+      [compute_library newFunctionWithName:@"taushi_bin"] error:&error] : nil;
+  _finalizePipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_finalize"] error:&error];
-  _paintPipeline = [_device
+      [compute_library newFunctionWithName:@"taushi_finalize"] error:&error]
+    : nil;
+  _paintPipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
-      [compute_library newFunctionWithName:@"taushi_paint"] error:&error];
-  _paintSimplePipeline = [_device
+      [compute_library newFunctionWithName:@"taushi_paint"] error:&error]
+    : nil;
+  _paintSimplePipeline = compute_library ? [_device
     newComputePipelineStateWithFunction:
       [compute_library newFunctionWithName:@"taushi_paint_simple"]
-      error:&error];
-  if (!_preprocessPipeline || !_binPipeline || !_finalizePipeline ||
-      !_paintPipeline) {
-    NSLog(@"taushi metal compute pipeline: %@", error);
+      error:&error] : nil;
+  if (!_cachePipeline &&
+      (!_preprocessPipeline || !_binPipeline || !_finalizePipeline)) {
+    NSLog(@"taushi metal: no usable cache pipeline: %@", error);
     return nil;
   }
-  {
+  if (_paintPipeline) {
     NSUInteger maximum_threads =
       _paintPipeline.maxTotalThreadsPerThreadgroup;
     NSUInteger rows = maximum_threads / (NSUInteger) _tileSize;
