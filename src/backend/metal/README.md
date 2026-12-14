@@ -121,6 +121,9 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
 - Removing the two CPU-side readbacks used for statistics (dirty count and
   per-tile headers). They happen after the paint pass and do not affect
   encoding.
+- A compact per-tile command stream (Vello's PTCL model) so the fine rasterizer
+  decodes short command tags instead of full 64-byte scene commands. The
+  current per-tile lists and four-pixel threads are the first step.
 
 ## Notes
 
@@ -130,9 +133,10 @@ retirement; that is deliberate follow-up work, not an untested shortcut.
   3, i.e. 8x8 tiles) size the persistent binning storage. `tile_size` defaults
   to 16; `use_compute_paint` defaults to on. Set `TA_METAL_COMPUTE_PAINT_OFF`
   to force the raster path.
-- `CAMetalLayer.contentsScale` follows the window backing scale. The tile grid
-  stays in logical points while the target is device-sized; the compute painter
-  writes a `scale x scale` block per logical pixel.
+- `CAMetalLayer.contentsScale` follows the window backing scale. The damage
+  grid stays in logical points while the target and the fine-raster blocks are
+  device-sized; one logical tile expands to ceil(tile_size * scale / 16)^2
+  paint blocks.
 - All binning, list and work-list storage is allocated at create/resize. The
   frame path performs no general-purpose allocation; the debug build asserts
   `ta_memory_frame_allocs() == 0` before returning a painted frame.
