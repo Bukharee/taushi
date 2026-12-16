@@ -4,22 +4,47 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TOOLS="$ROOT/tools/whatsapp_splitter"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
-DIST_DIR="$ROOT/dist"
-APP="$DIST_DIR/WhatsApp Splitter.app"
+BUNDLE_ID="com.taushi.whatsapp-splitter"
+VERSION="1.1"
+BUILD_NUMBER="2"
+APP="/Applications/WhatsApp Splitter.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 cd "$ROOT"
+
+# Stop the running copy and any encoding child it started.
+osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+sleep 0.5
+pkill -x "WhatsApp Splitter" 2>/dev/null || true
+pkill -f "WhatsApp Splitter.app/Contents/Resources/bin/ffmpeg" 2>/dev/null || true
+if [ -d "/Volumes/WhatsApp Splitter" ]; then
+  hdiutil detach "/Volumes/WhatsApp Splitter" >/dev/null 2>&1 || true
+fi
+
+# Remove every old installed copy so only one app with this bundle id remains.
+for old in "$APP" "$HOME/Applications/WhatsApp Splitter.app" \
+    "$ROOT/dist/WhatsApp Splitter.app"; do
+  if [ -d "$old" ]; then
+    "$LSREGISTER" -u "$old" >/dev/null 2>&1 || true
+    rm -rf "$old"
+  fi
+done
+rm -rf "$ROOT/dist"
+rm -f "$HOME/Desktop/WhatsApp Splitter.dmg"
 
 if [ ! -x "$BUILD_DIR/whatsapp-splitter" ] || [ "${REBUILD:-0}" = "1" ]; then
   cmake -S "$ROOT" -B "$BUILD_DIR" >/dev/null
   cmake --build "$BUILD_DIR" --target whatsapp-splitter --parallel
 fi
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BUILD_DIR/whatsapp-splitter" "$APP/Contents/MacOS/WhatsApp Splitter"
-chmod 755 "$APP/Contents/MacOS/WhatsApp Splitter"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+APP_STAGE="$STAGE/WhatsApp Splitter.app"
+mkdir -p "$APP_STAGE/Contents/MacOS" "$APP_STAGE/Contents/Resources"
+cp "$BUILD_DIR/whatsapp-splitter" "$APP_STAGE/Contents/MacOS/WhatsApp Splitter"
+chmod 755 "$APP_STAGE/Contents/MacOS/WhatsApp Splitter"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP_STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -33,7 +58,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.taushi.whatsapp-splitter</string>
+  <string>$BUNDLE_ID</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -41,9 +66,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>$VERSION</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$BUILD_NUMBER</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.video</string>
   <key>LSMinimumSystemVersion</key>
@@ -74,27 +99,23 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
-  python3 "$TOOLS/make_icon.py" "$APP/Contents/Resources/AppIcon.icns"
+  python3 "$TOOLS/make_icon.py" "$APP_STAGE/Contents/Resources/AppIcon.icns"
 fi
 
 FFMPEG="${FFMPEG:-$(command -v ffmpeg || true)}"
 if [ -n "$FFMPEG" ] && [ -x "$FFMPEG" ]; then
-  python3 "$TOOLS/bundle_ffmpeg.py" "$APP/Contents/Resources" "$FFMPEG"
+  python3 "$TOOLS/bundle_ffmpeg.py" "$APP_STAGE/Contents/Resources" "$FFMPEG"
 else
   echo "warning: ffmpeg not found; the app will look for it on PATH at runtime" >&2
 fi
 
-codesign --force --deep --sign - "$APP" >/dev/null
+codesign --force --deep --sign - "$APP_STAGE" >/dev/null
+codesign --verify --deep --strict "$APP_STAGE"
+
+# Replace the old install in one shot, then re-register only this copy.
+rm -rf "$APP"
+cp -R "$APP_STAGE" "$APP"
+"$LSREGISTER" -f "$APP" >/dev/null 2>&1 || true
 codesign --verify --deep --strict "$APP"
 
-DMG="$DIST_DIR/WhatsApp Splitter.dmg"
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-rm -f "$DMG"
-hdiutil create -volname "WhatsApp Splitter" -srcfolder "$STAGE" \
-  -ov -format UDZO "$DMG" >/dev/null
-
-echo "Built: $APP"
-echo "Built: $DMG"
+echo "Installed: $APP (id $BUNDLE_ID, version $VERSION build $BUILD_NUMBER)"

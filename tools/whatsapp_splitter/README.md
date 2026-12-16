@@ -40,22 +40,29 @@ References:
 - https://compressvid.io/blog/whatsapp-video-size-limit
 - https://allplatforms.io/whatsapp
 
-## Build the app
+## Build and install the app
 
 Requirements: macOS 13+, Xcode command line tools, CMake, Python 3 (for the
 icon and ffmpeg bundling), and ffmpeg/ffprobe installed with Homebrew for the
-build step. The built `.app` bundles ffmpeg and its dylibs, so the installed app
-does not need Homebrew.
+build step. The installed `.app` bundles ffmpeg and its dylibs, so it does not
+need Homebrew.
 
 ```sh
 ./tools/whatsapp_splitter/build_app.sh
 ```
 
-Outputs:
-- `dist/WhatsApp Splitter.app`
-- `dist/WhatsApp Splitter.dmg` (drag the app into Applications)
+The script quits any running copy, removes old installations and stale copies,
+then installs exactly one app at:
 
-The app is ad-hoc code signed for local use.
+- `/Applications/WhatsApp Splitter.app`
+
+Identity:
+- Bundle identifier: `com.taushi.whatsapp-splitter`
+- Current version: `1.1` (build `2`, shown in the window footer)
+
+No staging `.app` or DMG is left behind, so Spotlight/Launchpad only see the
+installed copy. The app is ad-hoc code signed for local use and re-registered
+with LaunchServices on every install.
 
 ## Use
 
@@ -71,7 +78,7 @@ The app is ad-hoc code signed for local use.
 You can also launch the built binary with a video path to prefill it:
 
 ```sh
-"dist/WhatsApp Splitter.app/Contents/MacOS/WhatsApp Splitter" /path/to/video.mov
+"/Applications/WhatsApp Splitter.app/Contents/MacOS/WhatsApp Splitter" /path/to/video.mov
 ```
 
 ## Command line mode
@@ -93,4 +100,5 @@ The same binary has a `--cli` mode, useful for testing or scripting:
 - `main.m` — AppKit/Metal host, text stack, file picker, drag and drop,
   background encoding queue and CLI entry point.
 - `build_app.sh`, `make_icon.py`, `bundle_ffmpeg.py` — packaging helpers that
-  produce a self-contained, signed `.app` and `.dmg`.
+  produce a self-contained, signed `.app`, replace any old installation and
+  register the single installed copy with LaunchServices.

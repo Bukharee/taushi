@@ -13,6 +13,7 @@
 #include <string.h>
 #include <math.h>
 
+#define SPLITTER_VERSION "1.1"
 #define WINDOW_MARGIN 24
 #define HEADER_HEIGHT 78
 #define INPUT_CARD_HEIGHT 122
@@ -987,7 +988,7 @@ static void draw_footer(ta_Context *ctx, const ta_Ui *ui,
   ta_ui_label(ctx, ui, ui->fonts.small,
     ta_rect(WINDOW_MARGIN, y, width - WINDOW_MARGIN * 2 - split_w - open_w -
       48, button_h),
-    "Encoded locally with ffmpeg. Nothing is uploaded.",
+    "v" SPLITTER_VERSION "  \xC2\xB7  Encoded locally with ffmpeg. Nothing is uploaded.",
     t->text_faint, TA_UI_TEXT_LEFT);
 
   if (state->is_encoding) {
