@@ -171,7 +171,7 @@ void splitter_refresh_plan(SplitterState *state) {
 
 void splitter_state_init(SplitterState *state) {
   memset(state, 0, sizeof(*state));
-  state->max_size_mb = 30.0f;
+  state->max_size_mb = 10.0f;
   state->max_seconds = 60.0f;
   state->quality_index = 0;
   state->max_size_text[0] = '\0';

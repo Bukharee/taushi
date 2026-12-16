@@ -2,7 +2,7 @@
 
 A small macOS app built with the taushi UI library (this repository) and
 ffmpeg. Choose or drop a video, click **Split Video**, and it writes a folder of
-H.264/AAC MP4 clips that each stay under a **size limit** (default 30 MB) and a
+H.264/AAC MP4 clips that each stay under a **size limit** (default 10 MB) and a
 **length limit** (default 60 s), ready to post to WhatsApp Status one after
 another.
 
@@ -27,12 +27,13 @@ the clip count, clip length and estimated size before encoding starts.
 
 ## WhatsApp limits
 
-Research notes checked December 2026: sources disagree on older limits. The
+Research notes checked December 2026: sources disagree on the limits. The
 current WhatsApp Help Center material says Status videos can be up to 90
-seconds, while older guides still cite 60 seconds and a 16 MB or 30 MB media
-cap. Because the real limit depends on platform/version and WhatsApp Web is
-stricter than the phone app, both limits are editable in the UI. Defaults are a
-safe **30 MB** and **60 seconds**.
+seconds, while older guides cite 60 seconds and 16 MB, 30 MB or larger media
+caps. On WhatsApp Web Status, the practical upload cap turned out to be
+**10 MB**, so the default size limit is **10 MB** (with **60 seconds** as the
+safe length default). Both limits remain editable in the UI for other
+platforms or accounts.
 
 References:
 - https://faq.whatsapp.com/ (Status video duration limits)
@@ -79,7 +80,7 @@ The same binary has a `--cli` mode, useful for testing or scripting:
 
 ```sh
 ./build/whatsapp-splitter --cli input.mov \
-  --size 30 --seconds 60 --quality high --out output-folder
+  --size 10 --seconds 60 --quality high --out output-folder
 ```
 
 ## Source layout
