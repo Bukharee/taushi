@@ -1,0 +1,95 @@
+# WhatsApp Status Splitter
+
+A small macOS app built with the taushi UI library (this repository) and
+ffmpeg. Choose or drop a video, click **Split Video**, and it writes a folder of
+H.264/AAC MP4 clips that each stay under a **size limit** (default 30 MB) and a
+**length limit** (default 60 s), ready to post to WhatsApp Status one after
+another.
+
+## Quality-first split
+
+A Mac screen recording is often 100+ MB per minute. Instead of crushing the
+bitrate until a long clip fits, the app:
+
+1. Picks a quality target (High 1080p/8 Mbps, Balanced 1080p/4.5 Mbps, Small
+   720p/2.5 Mbps). High is the default.
+2. Computes the longest clip that fits both limits at that target.
+3. Splits the video into equal clips that fit, so a clip gets **shorter**
+   before the bitrate is lowered. Bitrate is only reduced when even a 4 s clip
+   would not fit the chosen size limit.
+4. Encodes each part with two-pass x264 at the target bitrate (with AAC audio,
+   30 fps, yuv420p, `+faststart`), then checks the actual file size and retries
+   with a proportional bitrate cut if a part ever lands above the limit.
+
+The two limits, quality preset, and output folder (next to the source file,
+named `<video name>_whatsapp/`) are visible in the window. The plan card shows
+the clip count, clip length and estimated size before encoding starts.
+
+## WhatsApp limits
+
+Research notes checked December 2026: sources disagree on older limits. The
+current WhatsApp Help Center material says Status videos can be up to 90
+seconds, while older guides still cite 60 seconds and a 16 MB or 30 MB media
+cap. Because the real limit depends on platform/version and WhatsApp Web is
+stricter than the phone app, both limits are editable in the UI. Defaults are a
+safe **30 MB** and **60 seconds**.
+
+References:
+- https://faq.whatsapp.com/ (Status video duration limits)
+- https://compressvid.io/blog/whatsapp-video-size-limit
+- https://allplatforms.io/whatsapp
+
+## Build the app
+
+Requirements: macOS 13+, Xcode command line tools, CMake, Python 3 (for the
+icon and ffmpeg bundling), and ffmpeg/ffprobe installed with Homebrew for the
+build step. The built `.app` bundles ffmpeg and its dylibs, so the installed app
+does not need Homebrew.
+
+```sh
+./tools/whatsapp_splitter/build_app.sh
+```
+
+Outputs:
+- `dist/WhatsApp Splitter.app`
+- `dist/WhatsApp Splitter.dmg` (drag the app into Applications)
+
+The app is ad-hoc code signed for local use.
+
+## Use
+
+- Open the app, then click the drop area / **Choose Video…**, or drag a video
+  file into the window.
+- Optionally change **Max file size (MB)**, **Max clip length (seconds)** and
+  **Quality**.
+- Click **Split Video**. Progress is shown per clip and per pass; **Cancel**
+  stops the active ffmpeg process.
+- Finished clips are written as `part_01.mp4`, `part_02.mp4`, ... in the shown
+  output folder. Use **Open Folder** to reveal them in Finder.
+
+You can also launch the built binary with a video path to prefill it:
+
+```sh
+"dist/WhatsApp Splitter.app/Contents/MacOS/WhatsApp Splitter" /path/to/video.mov
+```
+
+## Command line mode
+
+The same binary has a `--cli` mode, useful for testing or scripting:
+
+```sh
+./build/whatsapp-splitter --cli input.mov \
+  --size 30 --seconds 60 --quality high --out output-folder
+```
+
+## Source layout
+
+- `media.c` / `media.h` — ffprobe wrapper, planning math, two-pass ffmpeg
+  encoding, size verification and cancellation. Pure C, no UI dependency.
+- `splitter_ui.c` / `splitter_ui.h` — taushi immediate-mode UI: input card,
+  limits/quality controls, live plan, progress and results. No allocation in
+  the frame path.
+- `main.m` — AppKit/Metal host, text stack, file picker, drag and drop,
+  background encoding queue and CLI entry point.
+- `build_app.sh`, `make_icon.py`, `bundle_ffmpeg.py` — packaging helpers that
+  produce a self-contained, signed `.app` and `.dmg`.

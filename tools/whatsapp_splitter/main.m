@@ -1150,6 +1150,28 @@ static ta_EditCommand edit_command_for_modified_key(int key,
   start_animation_timer();
 }
 
+- (void)application:(NSApplication *)application
+  openURLs:(NSArray<NSURL *> *)urls
+{
+  NSURL *chosen = nil;
+  (void) application;
+  for (NSURL *url in urls) {
+    if (url.isFileURL) {
+      chosen = url;
+      break;
+    }
+  }
+  if (!chosen) { return; }
+  if (!ctx) {
+    snprintf(startup_video_path, sizeof(startup_video_path), "%s",
+      chosen.path.UTF8String);
+    return;
+  }
+  if (app_state.is_encoding) { return; }
+  splitter_set_input(&app_state, chosen.path.UTF8String);
+  request_repaint();
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:
   (NSApplication *)sender
 {

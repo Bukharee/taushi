@@ -6,6 +6,7 @@ demo/macos/*.dSYM/
 doc/
 .DS_Store
 build*/
+dist/
 *.ppm
 
 # local research artifacts: never commit

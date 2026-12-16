@@ -102,7 +102,7 @@ static void build_output_directory(const char *input_path, char *out,
   }
 }
 
-void splitter_format_time(double seconds, char *out, int capacity) {
+static void splitter_format_time(double seconds, char *out, int capacity) {
   int total;
   int hours;
   int minutes;
@@ -286,12 +286,33 @@ static int button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 static void text_elided(ta_Context *ctx, const ta_Ui *ui, ta_Font font,
   ta_Rect rect, const char *source, ta_Color color, int align)
 {
+  char normalized[SPLITTER_PATH_CAPACITY + 8];
   char buffer[SPLITTER_PATH_CAPACITY + 8];
   char candidate[SPLITTER_PATH_CAPACITY + 8];
-  int length = (int) strlen(source);
-  int cut = length;
+  int length;
+  int cut;
   const char ellipsis[] = "\xE2\x80\xA6";
   if (!source || !source[0] || rect.w <= 0) { return; }
+  /* macOS screen recordings use U+202F before AM/PM; show a plain space in
+  ** the UI while keeping the real path untouched on disk. */
+  {
+    size_t read_index = 0;
+    int write_index = 0;
+    while (source[read_index] && write_index < (int) sizeof(normalized) - 1) {
+      if ((unsigned char) source[read_index] == 0xe2 &&
+          (unsigned char) source[read_index + 1] == 0x80 &&
+          (unsigned char) source[read_index + 2] == 0xaf) {
+        normalized[write_index++] = ' ';
+        read_index += 3;
+      } else {
+        normalized[write_index++] = source[read_index++];
+      }
+    }
+    normalized[write_index] = '\0';
+    source = normalized;
+  }
+  length = (int) strlen(source);
+  cut = length;
   if (ctx->text_width(font, source, length) <= rect.w) {
     ta_ui_label(ctx, ui, font, rect, source, color, align);
     return;
