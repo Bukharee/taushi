@@ -77,6 +77,11 @@ void splitter_start_encoding(SplitterState *state);
 void splitter_cancel_encoding(SplitterState *state);
 void splitter_open_output_folder(SplitterState *state);
 
+/* Maps taushi component icon ids to the host SF Symbols atlas. Set this as
+** ta_Ui.draw_icon with the SfIcons pointer as icon_user. */
+void splitter_ui_icon_callback(void *user, ta_Context *ctx, int icon,
+  ta_Rect rect, ta_Color color);
+
 /* Draws the whole window contents in layout points. */
 void splitter_ui_frame(ta_Context *ctx, const ta_Ui *ui, SplitterState *state,
   int width, int height);

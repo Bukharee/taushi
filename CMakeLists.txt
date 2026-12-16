@@ -515,6 +515,30 @@ if(TAUSHI_BUILD_DEMOS)
       ${TAUSHI_COREGRAPHICS_FRAMEWORK})
     target_compile_options(taushi-metal-demo PRIVATE -fobjc-arc -fmodules)
     taushi_warnings(taushi-metal-demo)
+
+    find_library(TAUSHI_UNIFORMTYPEIDENTIFIERS_FRAMEWORK
+      UniformTypeIdentifiers REQUIRED)
+    add_executable(whatsapp-splitter
+      tools/whatsapp_splitter/main.m
+      tools/whatsapp_splitter/splitter_ui.c
+      tools/whatsapp_splitter/media.c
+      demo/macos/sf_icons.m)
+    target_include_directories(whatsapp-splitter PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/whatsapp_splitter
+      ${CMAKE_CURRENT_SOURCE_DIR}/demo/macos)
+    target_link_libraries(whatsapp-splitter PRIVATE
+      taushi_components
+      taushi_text_ui
+      taushi_text_coretext
+      taushi_metal
+      ${TAUSHI_COCOA_FRAMEWORK}
+      ${TAUSHI_METAL_FRAMEWORK}
+      ${TAUSHI_QUARTZCORE_FRAMEWORK}
+      ${TAUSHI_CORETEXT_FRAMEWORK}
+      ${TAUSHI_COREGRAPHICS_FRAMEWORK}
+      ${TAUSHI_UNIFORMTYPEIDENTIFIERS_FRAMEWORK})
+    target_compile_options(whatsapp-splitter PRIVATE -fobjc-arc -fmodules)
+    taushi_warnings(whatsapp-splitter)
   endif()
 
   find_package(SDL2 QUIET)
