@@ -326,8 +326,11 @@ static void draw_glyphs(CpuPaint *paint, const ta_Frame *frame,
     if (glyph_offset >= frame->glyph_count) { break; }
     glyph = &frame->glyphs[glyph_offset];
     {
-      ta_Rect glyph_rect = ta_rect((int) glyph->x, (int) glyph->y,
-        (int) glyph->w, (int) glyph->h);
+      int min_x = (int) floorf(glyph->x);
+      int min_y = (int) floorf(glyph->y);
+      int max_x = (int) ceilf(glyph->x + glyph->w);
+      int max_y = (int) ceilf(glyph->y + glyph->h);
+      ta_Rect glyph_rect = ta_rect(min_x, min_y, max_x - min_x, max_y - min_y);
       ta_Rect bounds = transformed_bounds(paint->transform, glyph_rect,
         paint->clip_rect);
       for (y = bounds.y; y < bounds.y + bounds.h; y++) {

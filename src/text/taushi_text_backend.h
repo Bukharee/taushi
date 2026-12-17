@@ -31,8 +31,21 @@ typedef struct {
   uint32_t glyph;
   float size;               /* logical points */
   float scale;              /* device pixels per logical point */
+  /* TA_GLYPH_RASTER_* flags. Backends may ignore flags they do not support. */
   uint32_t flags;
+  /* Horizontal/vertical subpixel offset of the pen in device pixels, in
+  ** [0, 1). The backend rasterizes the mask already shifted by this phase so
+  ** the returned quad can sit at an integer device-pixel origin. */
+  float phase_x;
+  float phase_y;
 } ta_GlyphRasterDesc;
+
+enum {
+  /* Disable native hinting; use the font's outline at the exact ppem. */
+  TA_GLYPH_RASTER_UNHINTED = 1u << 0,
+  /* Prefer light/auto hinting when available. */
+  TA_GLYPH_RASTER_LIGHT_HINT = 1u << 1
+};
 
 typedef struct {
   uint32_t width;

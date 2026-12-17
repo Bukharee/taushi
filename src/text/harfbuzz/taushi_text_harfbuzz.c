@@ -496,15 +496,32 @@ static int ta_hb_rasterize(void *user, void *face_pointer,
   if (FT_Set_Char_Size(ft_face, 0, char_size, 72, 72) != 0) {
     return TA_TEXT_ERROR_BACKEND;
   }
-  if (FT_Load_Glyph(ft_face, desc->glyph,
-      FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL | FT_LOAD_COLOR) != 0) {
-    return TA_TEXT_ERROR_BACKEND;
+  {
+    FT_Int32 load_flags = FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL |
+      FT_LOAD_COLOR;
+    if (desc->flags & TA_GLYPH_RASTER_UNHINTED) {
+      load_flags = FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_COLOR;
+    } else if (desc->flags & TA_GLYPH_RASTER_LIGHT_HINT) {
+      load_flags = FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR;
+    }
+    if (FT_Load_Glyph(ft_face, desc->glyph, load_flags) != 0) {
+      return TA_TEXT_ERROR_BACKEND;
+    }
   }
 
   slot = ft_face->glyph;
   if (slot->format != FT_GLYPH_FORMAT_BITMAP) {
     if (slot->format != FT_GLYPH_FORMAT_OUTLINE) {
       return TA_TEXT_ERROR_BACKEND;
+    }
+    /* Shift the outline before rasterizing so the mask already carries the
+    ** subpixel phase and the quad can sit on an integer pixel origin. */
+    if (desc->phase_x != 0.0f || desc->phase_y != 0.0f) {
+      FT_Pos shift_x = (FT_Pos) ((desc->phase_x * 64.0f) >= 0.0f ?
+        (desc->phase_x * 64.0f + 0.5f) : (desc->phase_x * 64.0f - 0.5f));
+      FT_Pos shift_y = (FT_Pos) ((desc->phase_y * 64.0f) >= 0.0f ?
+        (desc->phase_y * 64.0f + 0.5f) : (desc->phase_y * 64.0f - 0.5f));
+      FT_Outline_Translate(&slot->outline, shift_x, -shift_y);
     }
     if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0) {
       return TA_TEXT_ERROR_BACKEND;

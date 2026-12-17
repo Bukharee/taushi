@@ -234,6 +234,61 @@ int main(void) {
     }
   }
 
+  {
+    /* Subpixel phases are separate cache entries with distinct atlas quads. */
+    ta_GlyphCache *phase_cache;
+    ta_GlyphQuad p0, p1, p2, p1_again;
+    phase_cache = ta_glyph_cache_create(&arena, engine, &cache_config);
+    assert(phase_cache);
+    assert(ta_glyph_cache_get_subpixel(phase_cache, face, 'A', 10.0f, 2.0f,
+      0, 0, &p0) == TA_TEXT_OK);
+    assert(ta_glyph_cache_get_subpixel(phase_cache, face, 'A', 10.0f, 2.0f,
+      1, 0, &p1) == TA_TEXT_OK);
+    assert(p0.u0 != p1.u0 || p0.v0 != p1.v0);
+    assert(ta_glyph_cache_get_subpixel(phase_cache, face, 'A', 10.0f, 2.0f,
+      0, 2, &p2) == TA_TEXT_OK);
+    assert(p2.u0 != p0.u0 || p2.v0 != p0.v0);
+    assert(ta_glyph_cache_get(phase_cache, face, 'A', 10.0f, 2.0f,
+      &p1_again) == TA_TEXT_OK);
+    assert(memcmp(&p0, &p1_again, sizeof(p0)) == 0);
+    assert(ta_glyph_cache_stats(phase_cache)->misses == 3);
+    assert(ta_glyph_cache_stats(phase_cache)->hits == 1);
+  }
+
+  {
+    /* A full atlas protects pages written this frame, then recycles the
+    ** least-recently-used page on a later frame and reuses its space. */
+    ta_GlyphCacheConfig evict_config = cache_config;
+    ta_GlyphCache *evict_cache;
+    ta_GlyphQuad q;
+    uint32_t revision_before;
+    evict_config.page_capacity = 1;
+    evict_cache = ta_glyph_cache_create(&arena, engine, &evict_config);
+    assert(evict_cache);
+    ta_glyph_cache_begin_frame(evict_cache);
+    assert(ta_glyph_cache_get(evict_cache, face, 'B', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    assert(ta_glyph_cache_get(evict_cache, face, 'C', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    assert(ta_glyph_cache_get(evict_cache, face, 'D', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    assert(ta_glyph_cache_get(evict_cache, face, 'E', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    revision_before = ta_glyph_cache_page_revision(evict_cache, 0);
+    assert(ta_glyph_cache_get(evict_cache, face, 'F', 10.0f, 2.0f, &q) ==
+      TA_TEXT_ERROR_CAPACITY);
+    assert(ta_glyph_cache_stats(evict_cache)->evictions == 0);
+    ta_glyph_cache_begin_frame(evict_cache);
+    assert(ta_glyph_cache_get(evict_cache, face, 'F', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    assert(ta_glyph_cache_stats(evict_cache)->evictions > 0);
+    assert(ta_glyph_cache_page_revision(evict_cache, 0) > revision_before);
+    assert(ta_glyph_cache_page_info(evict_cache, 0, &info));
+    assert(info.dirty && info.dirty_x == 0 && info.dirty_y == 0 &&
+      info.dirty_w == (int32_t) evict_config.page_width &&
+      info.dirty_h == (int32_t) evict_config.page_height);
+  }
+
   printf("glyph cache ok: hits=%u misses=%u pages=%u entries=%u peak=%zu\n",
     ta_glyph_cache_stats(cache)->hits,
     ta_glyph_cache_stats(cache)->misses,

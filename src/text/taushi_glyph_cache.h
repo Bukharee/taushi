@@ -78,6 +78,7 @@ typedef struct {
   uint32_t page_count;
   uint32_t entry_count;
   uint32_t failures;
+  uint32_t evictions;
 } ta_GlyphCacheStats;
 
 size_t ta_glyph_cache_memory_required(const ta_GlyphCacheConfig *config);
@@ -96,6 +97,22 @@ int ta_glyph_cache_set_packer(ta_GlyphCache *cache, int packer);
 */
 int ta_glyph_cache_get(ta_GlyphCache *cache, ta_FontFaceId face,
   uint32_t glyph, float size, float scale, ta_GlyphQuad *out);
+/*
+** Subpixel-positioned fetch. phase_x and phase_y are quarter-pixel steps in
+** [0, 3]; each phase gets its own mask and cache entry so quads stay at
+** integer device-pixel origins without shimmering as text moves.
+*/
+int ta_glyph_cache_get_subpixel(ta_GlyphCache *cache, ta_FontFaceId face,
+  uint32_t glyph, float size, float scale, int phase_x, int phase_y,
+  ta_GlyphQuad *out);
+
+/* Select hinting / raster flags before the first glyph is cached. The flags
+** are part of the cache key. */
+void ta_glyph_cache_set_raster_flags(ta_GlyphCache *cache, uint32_t flags);
+/* Advance the cache frame. Pages written in the current frame are protected
+** from eviction; older pages are recycled least-recently-used when the atlas
+** fills. Call from the UI frame boundary. */
+void ta_glyph_cache_begin_frame(ta_GlyphCache *cache);
 
 int ta_glyph_cache_last_error(const ta_GlyphCache *cache);
 const ta_GlyphCacheStats *ta_glyph_cache_stats(const ta_GlyphCache *cache);

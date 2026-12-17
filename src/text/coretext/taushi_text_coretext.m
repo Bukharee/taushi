@@ -779,12 +779,14 @@ static int ct_rasterize(void *user, void *face_pointer,
   }
 
   {
-    double fx0 = floor((double) bounds.origin.x);
-    double fy0 = floor((double) bounds.origin.y);
+    double phase_x = (double) desc->phase_x;
+    double phase_y = (double) desc->phase_y;
+    double fx0 = floor((double) bounds.origin.x + phase_x);
+    double fy0 = floor((double) bounds.origin.y - phase_y);
     double fx1 = ceil((double) bounds.origin.x +
-      (double) bounds.size.width);
+      (double) bounds.size.width + phase_x);
     double fy1 = ceil((double) bounds.origin.y +
-      (double) bounds.size.height);
+      (double) bounds.size.height - phase_y);
 
     if (fx0 < (double) INT32_MIN || fx0 > (double) INT32_MAX ||
         fy0 < (double) INT32_MIN || fy0 > (double) INT32_MAX ||
@@ -856,8 +858,8 @@ static int ct_rasterize(void *user, void *face_pointer,
 
   {
     CGPoint position;
-    position.x = -(CGFloat) x0;
-    position.y = -(CGFloat) y0;
+    position.x = -(CGFloat) x0 + (CGFloat) desc->phase_x;
+    position.y = -(CGFloat) y0 - (CGFloat) desc->phase_y;
     CTFontDrawGlyphs(font, &glyph, &position, 1, context);
   }
   CGContextFlush(context);

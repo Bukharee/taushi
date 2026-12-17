@@ -117,6 +117,7 @@ void ta_text_ui_begin_frame(ta_TextUi *ui) {
     }
   }
   ui->retired_count = 0;
+  ta_glyph_cache_begin_frame(ui->glyphs);
   ta_text_engine_begin_frame(ui->engine);
 }
 
@@ -175,6 +176,26 @@ static int ensure_page(ta_TextUi *ui, uint32_t page) {
       ui->page_revisions[page] == info.revision) {
     return 1;
   }
+  /* A page that already has a texture uploads only the dirty rectangle in
+  ** place; whole-texture churn is reserved for first use and full resets. */
+  if (ui->page_textures[page] != 0 &&
+      ui->backend->vt->update_texture && info.dirty &&
+      info.dirty_w > 0 && info.dirty_h > 0) {
+    ta_TextureUpdate update;
+    update.x = info.dirty_x;
+    update.y = info.dirty_y;
+    update.w = info.dirty_w;
+    update.h = info.dirty_h;
+    update.stride = (int) info.pitch;
+    update.pixels = info.pixels + (size_t) info.dirty_y * info.pitch +
+      (size_t) info.dirty_x;
+    if (ui->backend->vt->update_texture(ui->backend,
+        ui->page_textures[page], &update)) {
+      ui->page_revisions[page] = info.revision;
+      ta_glyph_cache_page_clean(ui->glyphs, page);
+      return 1;
+    }
+  }
   memset(&desc, 0, sizeof(desc));
   desc.width = (int) info.width;
   desc.height = (int) info.height;
@@ -195,6 +216,7 @@ static int ensure_page(ta_TextUi *ui, uint32_t page) {
   }
   ui->page_textures[page] = texture;
   ui->page_revisions[page] = info.revision;
+  ta_glyph_cache_page_clean(ui->glyphs, page);
   return 1;
 }
 
@@ -256,12 +278,18 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
       current_revision = ui->page_revisions[quad.page];
     }
     out = &pending[pending_count++];
-    out->x = (float) pos.x + glyph->x +
-      (float) quad.bearing_x / ui->scale;
-    out->y = (float) pos.y + glyph->y -
-      (float) quad.bearing_y / ui->scale;
-    out->w = (float) quad.width / ui->scale;
-    out->h = (float) quad.height / ui->scale;
+    /* Snap quad edges once here, in device pixels, so the CPU reference
+    ** backend and GPU backends paint the same logical rectangles. */
+    {
+      float origin_x = (float) pos.x + glyph->x +
+        (float) quad.bearing_x / ui->scale;
+      float origin_y = (float) pos.y + glyph->y -
+        (float) quad.bearing_y / ui->scale;
+      out->x = roundf(origin_x * ui->scale) / ui->scale;
+      out->y = roundf(origin_y * ui->scale) / ui->scale;
+      out->w = roundf((float) quad.width) / ui->scale;
+      out->h = roundf((float) quad.height) / ui->scale;
+    }
     out->u0 = quad.u0;
     out->v0 = quad.v0;
     out->u1 = quad.u1;
