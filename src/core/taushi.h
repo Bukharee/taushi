@@ -923,6 +923,10 @@ int ta_begin_popup_at(ta_Context *context, const char *name, ta_Rect rect);
 ** does not clip to panels and never becomes the hover root, so pointer input
 ** passes through to the UI underneath. */
 int ta_begin_overlay_at(ta_Context *context, const char *name, ta_Rect rect);
+/* Begin an interactive root layer at an explicit rect (for toast regions and
+** similar floating panels). It draws above regular roots, takes pointer input
+** only inside its rect and does not auto-close on outside presses. */
+int ta_begin_layer_at(ta_Context *context, const char *name, ta_Rect rect);
 void ta_set_focus(ta_Context *context, ta_Id id);
 ta_Id ta_get_id(ta_Context *context, const void *data, int size);
 void ta_push_id(ta_Context *context, const void *data, int size);

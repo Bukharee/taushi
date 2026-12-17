@@ -4450,6 +4450,146 @@ static void test_scrollbar(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
 }
 
+static void toast_frame(ta_Context *ctx, const ta_Ui *ui,
+  ta_UiToasts *toasts, ta_Rect bounds, ta_UiToastResult *result)
+{
+  begin(ctx);
+  ta_ui_toasts_draw(ctx, ui, toasts, bounds, result);
+  end(ctx);
+}
+
+static void test_toasts(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiToasts toasts;
+  ta_UiToastResult result;
+  ta_Rect bounds = ta_rect(0, 300, 400, 200);
+  const ta_AccessibilityNode *node;
+  int index;
+
+  ta_ui_toasts_init(&toasts);
+  ta_set_time(ctx, 1.0);
+  ta_input_mousemove(ctx, 500, 500);
+  assert(ta_ui_toast_push(&toasts, ctx, 2101, "Saved", "Undo", 2.0,
+    TA_ACCESSIBILITY_LIVE_POLITE));
+  assert(ta_ui_toasts_needs_frame(&toasts));
+  ta_set_time(ctx, 1.2);
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(result.activated_action == 0);
+  assert(ta_accessibility_announcement_count(ctx) == 1);
+  assert(strcmp(ta_accessibility_announcement_at(ctx, 0)->text,
+    "Saved") == 0);
+  {
+    int found = 0;
+    for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+      const ta_AccessibilityNode *candidate =
+        ta_accessibility_node_at(ctx, index);
+      if (candidate->role == TA_ACCESSIBILITY_ROLE_STATUS &&
+          strcmp(candidate->label, "Saved") == 0) {
+        found = 1;
+        assert(candidate->live == TA_ACCESSIBILITY_LIVE_POLITE);
+      }
+    }
+    assert(found);
+  }
+
+  /* Second frame: action button activates and dismisses the toast. */
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(ta_accessibility_announcement_count(ctx) == 0);
+  node = find_label_node(ctx, "Undo");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  {
+    ta_Rect button = node->bounds;
+    int x = button.x + button.w / 2;
+    int y = button.y + button.h / 2;
+    ta_input_mousemove(ctx, x, y);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    assert(result.activated_action == 2101);
+  }
+  assert(toasts.entries[0].ending);
+  ta_input_mousemove(ctx, 500, 500);
+
+  /* Expiry fades out then removes; same-id pushes refresh and coalesce. */
+  ta_ui_toasts_init(&toasts);
+  ta_set_time(ctx, 2.0);
+  assert(ta_ui_toast_push(&toasts, ctx, 2102, "Done", NULL, 1.0,
+    TA_ACCESSIBILITY_LIVE_ASSERTIVE));
+  assert(ta_ui_toast_push(&toasts, ctx, 2102, "Done", NULL, 1.0,
+    TA_ACCESSIBILITY_LIVE_ASSERTIVE));
+  assert(toasts.count == 1);
+  ta_set_time(ctx, 2.2);
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(ta_accessibility_announcement_count(ctx) == 1);
+  assert(ta_accessibility_announcement_at(ctx, 0)->politeness ==
+    TA_ACCESSIBILITY_LIVE_ASSERTIVE);
+  node = find_label_node(ctx, "Done");
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_ALERT);
+  ta_set_time(ctx, 3.25);
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(toasts.count == 1 && toasts.entries[0].ending);
+  ta_set_time(ctx, 3.45);
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(toasts.count == 0);
+  assert(!ta_ui_toasts_needs_frame(&toasts));
+
+  /* Hover pauses expiry while the pointer rests on the pill. */
+  ta_ui_toasts_init(&toasts);
+  ta_set_time(ctx, 10.0);
+  assert(ta_ui_toast_push(&toasts, ctx, 2103, "Hold", NULL, 1.0,
+    TA_ACCESSIBILITY_LIVE_POLITE));
+  ta_set_time(ctx, 10.2);
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  node = find_label_node(ctx, "Hold");
+  assert(node);
+  {
+    ta_Rect pill = node->bounds;
+    int x = pill.x + pill.w / 2;
+    int y = pill.y + pill.h / 2;
+    ta_input_mousemove(ctx, x, y);
+    ta_set_time(ctx, 10.8);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    ta_set_time(ctx, 11.8);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    assert(toasts.count == 1 && !toasts.entries[0].ending);
+    ta_input_mousemove(ctx, 500, 500);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    ta_set_time(ctx, 12.4);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    assert(toasts.count == 1 && !toasts.entries[0].ending);
+    ta_set_time(ctx, 12.8);
+    toast_frame(ctx, ui, &toasts, bounds, &result);
+    assert(toasts.entries[0].ending);
+  }
+
+  /* Capacity keeps at most three entries, dropping the oldest. */
+  ta_ui_toasts_init(&toasts);
+  ta_set_time(ctx, 20.0);
+  assert(ta_ui_toast_push(&toasts, ctx, 1, "One", NULL, 5.0, 0));
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(ta_ui_toast_push(&toasts, ctx, 2, "Two", NULL, 5.0, 0));
+  toast_frame(ctx, ui, &toasts, bounds, &result);
+  assert(ta_ui_toast_push(&toasts, ctx, 3, "Three", NULL, 5.0, 0));
+  assert(ta_ui_toast_push(&toasts, ctx, 4, "Four", NULL, 5.0, 0));
+  assert(toasts.count == TA_UI_TOAST_CAPACITY);
+  {
+    int saw_one = 0;
+    int saw_four = 0;
+    for (index = 0; index < toasts.count; index++) {
+      if (toasts.entries[index].id == 1) { saw_one = 1; }
+      if (toasts.entries[index].id == 4) { saw_four = 1; }
+    }
+    assert(!saw_one && saw_four);
+  }
+  ta_ui_toasts_init(&toasts);
+  ta_set_time(ctx, 0.0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  end(ctx);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -4533,6 +4673,7 @@ int main(void) {
   test_text_input_actions_and_password(ctx, &ui);
   test_modal_dialog(ctx, &ui);
   test_scrollbar(ctx, &ui);
+  test_toasts(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
     " slider, number, radio, radio group, select, input, icons\n");

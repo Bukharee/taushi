@@ -343,6 +343,54 @@ int ta_ui_scrollbar_geometry(const ta_UiScrollbarConfig *config, ta_Rect track,
 int ta_ui_scrollbar(ta_Context *ctx, const ta_Ui *ui, ta_Rect track,
   const ta_UiScrollbarConfig *config);
 
+/*============================================================================
+** toast region
+**
+** Caller-owned fixed-capacity toast queue (up to 3 visible). Pushing an
+** existing id or identical text refreshes/coalesces the entry. Drawing stacks
+** pills bottom-up inside `bounds`, fades/slides them in and out, pauses expiry
+** while hovered, publishes STATUS/ALERT nodes with live-region announcements
+** and returns an activated action button's toast id through `result`.
+**============================================================================*/
+#define TA_UI_TOAST_CAPACITY 3
+#define TA_UI_TOAST_TEXT_CAPACITY 96
+#define TA_UI_TOAST_ACTION_CAPACITY 24
+
+typedef struct {
+  ta_Id id;
+  char text[TA_UI_TOAST_TEXT_CAPACITY];
+  char action_label[TA_UI_TOAST_ACTION_CAPACITY];
+  int politeness;
+  double duration;
+  double start_time;
+  double end_time;
+  int ending;
+  int announced;
+  int active;
+} ta_UiToastEntry;
+
+typedef struct {
+  ta_UiToastEntry entries[TA_UI_TOAST_CAPACITY];
+  int count;
+  double last_time;
+  int has_last_time;
+} ta_UiToasts;
+
+typedef struct {
+  /* Toast id whose action button was activated this frame, or 0. */
+  ta_Id activated_action;
+} ta_UiToastResult;
+
+void ta_ui_toasts_init(ta_UiToasts *toasts);
+/* Queue or refresh a toast. `duration` <= 0 uses 2.4 seconds. `politeness` is
+** TA_ACCESSIBILITY_LIVE_POLITE or ASSERTIVE. Returns 1 when queued. */
+int ta_ui_toast_push(ta_UiToasts *toasts, const ta_Context *ctx, ta_Id id,
+  const char *text, const char *action_label, double duration,
+  int politeness);
+int ta_ui_toasts_needs_frame(const ta_UiToasts *toasts);
+void ta_ui_toasts_draw(ta_Context *ctx, const ta_Ui *ui, ta_UiToasts *toasts,
+  ta_Rect bounds, ta_UiToastResult *result);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

@@ -4988,6 +4988,22 @@ int ta_begin_overlay_at(ta_Context *context, const char *name, ta_Rect rect) {
 }
 
 
+int ta_begin_layer_at(ta_Context *context, const char *name, ta_Rect rect) {
+  const int options = TA_OPT_NOFRAME | TA_OPT_NOTITLE | TA_OPT_NORESIZE |
+    TA_OPT_NOSCROLL;
+  ta_Id id;
+  ta_Container *container;
+  if (!context || !name) { return 0; }
+  id = ta_get_id(context, name, strlen(name));
+  container = get_container(context, id, options);
+  if (!container) { return 0; }
+  container->rect = rect;
+  container->open = 1;
+  ta_bring_to_front(context, container);
+  return ta_begin_window_ex(context, name, rect, options);
+}
+
+
 int ta_begin_popup(ta_Context *context, const char *name) {
   int options = TA_OPT_POPUP | TA_OPT_AUTOSIZE | TA_OPT_NORESIZE |
             TA_OPT_NOSCROLL | TA_OPT_NOTITLE | TA_OPT_CLOSED;
