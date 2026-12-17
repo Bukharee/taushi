@@ -1528,6 +1528,13 @@ static void test_number_and_radio(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
   assert(ctx->focus == 301);
 
+  /* A pointer press places the caret, so select the value before replacing. */
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  begin(ctx);
+  ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
+    2, number_buffer, sizeof(number_buffer), 301, 0);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
   ta_input_text(ctx, "12.5");
   begin(ctx);
   ta_ui_number_input(ctx, ui, number_rect, &number, 0.0f, 100.0f, 0.5f,
@@ -1673,6 +1680,53 @@ static void test_number_scrub(ta_Context *ctx, const ta_Ui *ui) {
   assert(fabsf(number - 12.0f) < 0.001f);
   assert(strcmp(buffer, "12.00") == 0);
   assert(ctx->focus == 0);
+
+  /* A press without travel stays a click: the value is untouched. */
+  number = 10.0f;
+  ta_set_focus(ctx, 0);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousemove(ctx, rect.x + 8, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousedown(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 10.0f) < 0.001f);
+  assert(ctx->ui_number_scrub_id == 304);
+  assert(!ctx->ui_number_scrub_active);
+  ta_input_mouseup(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 10.0f) < 0.001f);
+  assert(ctx->ui_number_scrub_id == 0);
+  assert(ctx->focus == 304);
+
+  /* Slow travel keeps the pixels moved before the 3px scrub threshold, and
+  ** Escape during a scrub restores the value from the start of the drag. */
+  number = 10.0f;
+  ta_input_mousemove(ctx, rect.x + 8, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousedown(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousemove(ctx, rect.x + 9, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  ta_input_mousemove(ctx, rect.x + 10, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 10.0f) < 0.001f);
+  ta_input_mousemove(ctx, rect.x + 11, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 11.5f) < 0.001f);
+  ta_input_mousemove(ctx, rect.x + 31, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(fabsf(number - 21.5f) < 0.001f);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  res = frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer),
+    304);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(number - 10.0f) < 0.001f);
+  assert(strcmp(buffer, "10.00") == 0);
+  assert(ctx->focus == 0);
+  ta_input_mouseup(ctx, rect.x + 31, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 304);
+  assert(ctx->ui_number_scrub_id == 0);
 }
 
 static int radio_group_frame(ta_Context *ctx, const ta_Ui *ui,

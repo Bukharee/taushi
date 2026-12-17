@@ -126,6 +126,9 @@ static char number_decimal_separator(char separator)
 /* The left strip of a number field drag-scrubs instead of placing the text
 ** caret. 32px covers the padding/label area of compact property fields. */
 enum { TA_NUMBER_SCRUB_WIDTH = 32 };
+/* Pointer travel before a press becomes a scrub; a click without movement
+** stays a focus/edit gesture. */
+enum { TA_NUMBER_SCRUB_THRESHOLD = 3 };
 
 
 static float number_scrub_multiplier(const ta_Context *ctx)
@@ -134,6 +137,17 @@ static float number_scrub_multiplier(const ta_Context *ctx)
   if (ctx->key_down & TA_KEY_SHIFT) { multiplier *= 0.1f; }
   if (ctx->key_down & TA_KEY_ALT) { multiplier *= 10.0f; }
   return multiplier;
+}
+
+
+static float number_round_precision(float value, int precision)
+{
+  float factor = 1.0f;
+  int digit;
+  if (precision <= 0) { return roundf(value); }
+  if (precision > 6) { precision = 6; }
+  for (digit = 0; digit < precision; digit++) { factor *= 10.0f; }
+  return roundf(value * factor) / factor;
 }
 
 
@@ -330,8 +344,10 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
 
   /* Drag-scrub lives on the left strip so the rest of the field still places
-  ** the text caret. Deltas are consumed per frame, which keeps modifier
-  ** changes immediate and needs no per-frame allocation. */
+  ** the text caret. A short press stays a click; only travel past the scrub
+  ** threshold starts changing the value. An accumulator anchored at the start
+  ** value keeps the drag exact, and modifiers compose per frame without a
+  ** jump when they change mid-drag. */
   scrub_width = property_row
     ? ui->theme->control_md + ui->theme->pad_x - 2
     : TA_NUMBER_SCRUB_WIDTH;
@@ -343,28 +359,58 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (interactive && !ctx->popup_modal &&
       (ctx->mouse_pressed & TA_MOUSE_LEFT) &&
       ta_mouse_over(ctx, scrub_rect)) {
-    scrubbing = 1;
     ctx->ui_number_scrub_id = id;
     ctx->ui_number_scrub_last_x = ctx->mouse_pos.x;
+    ctx->ui_number_scrub_start_x = ctx->mouse_pos.x;
+    ctx->ui_number_scrub_start_value = *value;
+    ctx->ui_number_scrub_accumulator = 0.0f;
+    ctx->ui_number_scrub_active = 0;
+    ctx->ui_number_commit_id = id;
+    ctx->ui_number_commit_value = *value;
+    scrubbing = 1;
   }
   if (scrubbing && !(ctx->mouse_down & TA_MOUSE_LEFT)) {
     ctx->ui_number_scrub_id = 0;
+    ctx->ui_number_scrub_active = 0;
     scrubbing = 0;
   }
-  if (scrubbing) {
+  if (scrubbing && (ctx->mouse_down & TA_MOUSE_LEFT)) {
     int delta_x = ctx->mouse_pos.x - ctx->ui_number_scrub_last_x;
     ctx->ui_number_scrub_last_x = ctx->mouse_pos.x;
-    if (delta_x != 0) {
-      float next = *value + (float) delta_x *
-        (step != 0.0f ? step : 1.0f) * number_scrub_multiplier(ctx);
+    if (!ctx->ui_number_scrub_active) {
+      int travel = ctx->mouse_pos.x - ctx->ui_number_scrub_start_x;
+      if (travel < 0) { travel = -travel; }
+      if (travel >= TA_NUMBER_SCRUB_THRESHOLD) {
+        ctx->ui_number_scrub_active = 1;
+        /* Apply the travel accumulated before the threshold in one step so
+        ** slow drags do not lose the first few pixels. */
+        delta_x = ctx->mouse_pos.x - ctx->ui_number_scrub_start_x;
+      }
+    }
+    if (ctx->ui_number_scrub_active) {
+      float base_step = step != 0.0f ? step : 1.0f;
+      float next;
+      ctx->ui_number_scrub_accumulator +=
+        (float) delta_x * number_scrub_multiplier(ctx);
+      next = ctx->ui_number_scrub_start_value +
+        ctx->ui_number_scrub_accumulator * base_step;
+      if (next < minimum) {
+        next = minimum;
+        ctx->ui_number_scrub_accumulator =
+          (minimum - ctx->ui_number_scrub_start_value) / base_step;
+      }
+      if (next > maximum) {
+        next = maximum;
+        ctx->ui_number_scrub_accumulator =
+          (maximum - ctx->ui_number_scrub_start_value) / base_step;
+      }
+      next = number_round_precision(next, precision);
       if (next < minimum) { next = minimum; }
       if (next > maximum) { next = maximum; }
       if (next != *value) {
         *value = next;
         number_format_value(buffer, capacity, (double) *value, precision,
           decimal_separator);
-        ctx->ui_number_commit_id = id;
-        ctx->ui_number_commit_value = *value;
         res |= TA_RES_CHANGE;
       }
     }
@@ -419,7 +465,9 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       textbox_options, decimal_separator);
   }
 
-  if (gained_focus && ctx->focus == id) {
+  /* Keyboard/programmatic focus selects the whole value so typing replaces
+  ** it. A pointer press in the text area lets the text box place its caret. */
+  if (gained_focus && ctx->focus == id && ctx->focus_visible) {
     ctx->textbox.anchor = 0;
     ctx->textbox.cursor = (uint32_t) strlen(buffer);
   }
@@ -444,6 +492,7 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       decimal_separator);
     if (scrubbing) {
       ctx->ui_number_scrub_id = 0;
+      ctx->ui_number_scrub_active = 0;
       scrubbing = 0;
       ta_set_focus(ctx, 0);
     }

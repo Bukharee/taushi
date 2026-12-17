@@ -717,6 +717,10 @@ struct ta_Context {
   float ui_number_commit_value;
   ta_Id ui_number_scrub_id;
   int ui_number_scrub_last_x;
+  int ui_number_scrub_start_x;
+  float ui_number_scrub_start_value;
+  float ui_number_scrub_accumulator;
+  int ui_number_scrub_active;
   /* Tooltip hover clock. `ui_tooltip_start` is the context time when the
   ** pointer began resting on `ui_tooltip_id`. */
   ta_Id ui_tooltip_id;

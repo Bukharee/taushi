@@ -135,6 +135,13 @@ typedef struct {
   char decimal_separator;
   const char *label;
   const char *suffix;
+  /* Accessibility name when there is no visible label; falls back to `label`. */
+  const char *accessible_label;
+  /* Optional accessibility help text. */
+  const char *description;
+  /* Numeric step exposed to assistive technology. 0 uses `step`, or 1 when
+  ** `step` is also zero. */
+  float accessible_step;
 } ta_UiNumberInputConfig;
 
 /* One row in a menu popup. `value` is the caller's option id; the menu
