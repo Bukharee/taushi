@@ -157,13 +157,17 @@ the component kit for its inspector gallery and control surfaces.
   pointer, keyboard and accessibility contract for custom-drawn cards and
   tiles. `ta_ui_color_input` opens a keyboard-navigable palette popup;
   `ta_ui_toggle_group` is a single segmented control with arrow-key
-  navigation. Tab order is explicit through
+  navigation and a sliding selection pill. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
   with arrow-key selection over its caller-laid-out rows. Tab pills slide
   between items and slider fills ease to new values over short ease-outs when
   `ta_set_time` supplies the clock; direct slider dragging stays 1:1 with the
-  pointer.
+  pointer. Theme motion durations drive the slides; `ta_set_reduced_motion`
+  snaps structural motion and `ta_needs_frame` reports pending transitions.
+  Presses that leave their control are cancelled (re-entering does not
+  activate), pointer shapes are requested through `ta_get_cursor`, and key
+  auto-repeats reach the text edit queue without re-activating controls.
   Select popups and menus use core popup roots, so they draw above panel clips
   and block input underneath while open. An active select option is separate
   from the committed value: Up/Down wrap, Home/End jump, printable input types
@@ -177,7 +181,8 @@ the component kit for its inspector gallery and control surfaces.
   viewport windows around the active row instead of running off screen.
   Tooltips use a non-interactive overlay root
   (`TA_OPT_NOINPUT`) and a caller-provided `ta_set_time` clock: they never take
-  focus or pointer input and hide on leave or input. A host that sleeps while
+  focus or pointer input, hide on leave or input and clamp to the viewport set
+  by `ta_set_screen_bounds`. A host that sleeps while
   idle calls `ta_needs_frame` to keep its animation clock alive until a tooltip
   delay or tab/slider ease finishes. Radius, borders, focus
   rings and shadows are tokens; setting them to zero removes them. A headless
@@ -187,10 +192,15 @@ the component kit for its inspector gallery and control surfaces.
   role, bounds, label, value, parent index and focus/disabled/checked/selected
   state; container helpers group radio sets, tab strips, selects and menus.
   Text fields publish caret and selection, and press, set-value and
-  increment/decrement actions come back through a bounded queue. The macOS host
-  publishes nested `NSAccessibilityElement`s with native container roles,
-  screen frames, focus/value notifications and actions. See
-  `doc/accessibility.md` for coverage and remaining gaps.
+  increment/decrement actions come back through a bounded queue. Nodes also
+  carry descriptions/help, numeric step, invalid/read-only/required flags,
+  active descendants for composites, and live-region announcements. Actions on
+  background controls are ignored while a popup modal is open
+  (`ta_accessibility_suspend` mutes background registration for host modals).
+  The macOS host publishes nested `NSAccessibilityElement`s with native
+  container roles, screen frames, help text, focus/value notifications,
+  announcements and actions. See `doc/accessibility.md` for coverage and
+  remaining gaps.
 - macOS editor mock: top bar, tool rail, asset grid, preview, transport,
   inspector and timeline with hard-coded data. SF Symbols are baked once into an
   atlas; icons draw from the same display list as every other surface.
@@ -226,7 +236,10 @@ the component kit for its inspector gallery and control surfaces.
   icons keep nearest sampling.
 - Current text scope: LTR layout, UTF-8 clusters, style spans, real Core
   Text/HarfBuzz shaping, weight/width/slant descriptors and fixed-budget A8
-  glyph pages. Automatic fallback chains, color-font RGBA pages, variable-axis
+  glyph pages. Glyph cache entries are keyed by quarter-pixel subpixel phase
+  and raster flags, pages/entries recycle least-recently-used when the atlas
+  fills, and `ta_text_ui` uploads only dirty page rectangles instead of
+  recreating textures. CPU glyph bounds round like the GPU painter. Automatic fallback chains, color-font RGBA pages, variable-axis
   animation, bidi and rich-text titles are not complete yet; those stay in the
   text backend/editor rather than leaking into widget code.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,

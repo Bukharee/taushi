@@ -20,7 +20,15 @@ A node carries:
 - label and value strings,
 - focused, disabled, checked, selected and expanded facts,
 - an optional numeric value/range for sliders and numeric fields,
-- optional caret and selection offsets for text fields.
+- optional caret and selection offsets for text fields,
+- a description/help string, numeric step, invalid/read-only/required/busy
+  flags, popup/active-descendant relations, set position/size, and live-region
+  politeness (`TA_ACCESSIBILITY_LIVE_POLITE` / `ASSERTIVE`).
+Additional roles are available for richer hosts: dialog, alert dialog, alert,
+status, progress bar, switch, spin button, combobox, listbox, menu, menu item
+(plus checkable/radio variants), tab panel, toolbar, search field, multiline
+text field, link, static text and color well. The macOS bridge maps them to
+AppKit roles and exposes the description as accessibility help.
 
 Parent links are indices into the fixed node pool, not pointers. Indices are
 stable within a frame: registration only appends, and re-registering an id
@@ -65,7 +73,9 @@ it never corrupts the following frame.
 | `TA_ACCESSIBILITY_ROLE_BUTTON` | core `ta_button_ex`, `ta_ui_button`, icon buttons |
 | `TA_ACCESSIBILITY_ROLE_CHECKBOX` | core `ta_checkbox`, `ta_ui_checkbox` |
 | `TA_ACCESSIBILITY_ROLE_RADIO_BUTTON` | `ta_ui_radio`, `ta_ui_toggle_group`, radio-group rows |
-| `TA_ACCESSIBILITY_ROLE_TEXT_FIELD` | core textbox/number/editor, `ta_ui_text_input`, `ta_ui_number_input`, `ta_ui_text_area` |
+| `TA_ACCESSIBILITY_ROLE_TEXT_FIELD` | core textbox/editor, `ta_ui_text_input`, `ta_ui_text_area` |
+| `TA_ACCESSIBILITY_ROLE_SPIN_BUTTON` | `ta_ui_number_input`, `ta_ui_number_input_ex` (range, step, description) |
+| `TA_ACCESSIBILITY_ROLE_COLOR_WELL` | `ta_ui_color_input` (popup + active palette swatch) |
 | `TA_ACCESSIBILITY_ROLE_SLIDER` | core `ta_slider_ex`, `ta_ui_slider`, `ta_ui_slider_ex` |
 | `TA_ACCESSIBILITY_ROLE_TAB` | `ta_ui_tabs` rows |
 | `TA_ACCESSIBILITY_ROLE_DISCLOSURE` | core `ta_header_ex` |
@@ -123,7 +133,17 @@ matching actions on the next frame:
 - menu: the opener toggles the popup, rows open a submenu or commit an item.
 
 Unconsumed actions are discarded in `ta_end`, so a stale action cannot fire on a
-later frame after the control moved or disappeared.
+later frame after the control moved or disappeared. While a popup modal is
+open, actions aimed at controls drawn behind it are ignored; the popup's own
+controls still receive actions. `ta_accessibility_suspend(context, 1)` mutes
+registration, group scopes and actions while a host modal is open.
+
+Live-region announcements use `ta_accessibility_announce(context, text,
+politeness)`. The fixed queue deduplicates identical text, upgrades politeness
+on duplicates, drops the oldest polite entry when full and is cleared at
+`ta_begin`. Hosts read it after `ta_end` with
+`ta_accessibility_announcement_count`/`_at`; the macOS bridge posts
+`NSAccessibilityAnnouncementRequestedNotification`.
 
 ## macOS bridge
 
@@ -204,17 +224,20 @@ update. If the view has no window yet, frames are zero until the next update.
 - `ROW` and `TABLE` are published and mapped, but there is no table, outline or
   tree-table component with cell/column relationships yet. Menu submenus are
   flattened into one ordered list per menu rather than nested lists.
-- Icon-only buttons and text fields without a placeholder still have no label.
-  A host can re-register the same id with a label after the widget draws, but
-  the portable widget API has no dedicated label parameter yet.
-- Text fields expose their string, caret and selection, but not help text,
-  validation state or units. Accessibility-driven selection replacement and
-  text editing are not wired; only value replacement and focus are.
+- `ta_ui_icon_button_ex` and `ta_ui_text_input_ex` take explicit accessible
+  labels and descriptions; the plain icon-button wrapper without a label is
+  still nameless, and `ta_ui_select`/`ta_ui_menu` only name themselves from a
+  visible label or prefix.
+- Text and number fields expose label, value, caret/selection, description,
+  invalid state and (for numbers) range and step. Accessibility-driven
+  selection replacement and text editing are not wired; only value/focus and
+  increment/decrement are.
 - Checkboxes and tabs expose checked/selected state through generic
   accessibility value and selected state; richer native attributes are not
   tailored per control yet.
-- Popup modality is visual and pointer-enforced; accessibility actions on
-  controls behind an open select or menu popup are not blocked yet.
+- Popup modality is enforced for pointer input and accessibility actions on
+  background controls; keyboard focus is kept on the popup/opener, and Tab
+  traversal is limited to registered controls while the popup is modal.
 - Clipped or scrolled-out controls still register if the widget ran. There is
   no visibility culling specific to accessibility.
 - There is no toolbar component; the demo's hand-drawn toolbar is not grouped.

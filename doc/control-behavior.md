@@ -283,34 +283,53 @@ takes a `ta_UiNumberInputConfig` for locale-aware fields.
 - Up/Down increments by `step`; Shift+Up/Down by 10x; Alt/Option+Up/Down by
   0.1x; Page Up/Page Down by 10x. Modifiers compose: Shift+Page Up is 100x,
   Alt+Page Up is 1x, and Shift+Alt+Up is 1x.
-- On focus, select all so typing replaces the current value.
-- On Enter or blur, parse, clamp to `[min, max]`, format with precision and
-  the configured separator, then write back. Invalid text reverts to the last
-  valid value on blur.
-- Up/Down, Page Up/Page Down and typed edits update the model immediately; the
-  displayed buffer is normalized on commit.
+- Keyboard or programmatic focus selects all so typing replaces the current
+  value. A pointer press in the value area places the caret and supports
+  normal text selection, double/triple click and dragging.
+- On Enter or blur, parse, clamp to `[min, max]`, round half away from zero to
+  the configured precision, format with the configured separator, and write
+  the rounded value back to the model. Invalid text and non-finite values
+  revert to the last valid model value. Inverted bounds collapse to the
+  minimum, negative precision is clamped to zero, and non-positive or
+  non-finite steps fall back to 1.
+- Up/Down, Page Up/Page Down and typed edits update the model immediately;
+  step commands run at their position in the ordered edit queue, so typing
+  and stepping in the same frame keep arrival order. The displayed buffer is
+  normalized on commit.
 - Never allow a model value that is not representable by the configured range.
-- Drag-scrub lives on the left 32px strip (the whole field when it is
-  narrower). Horizontal pointer movement is multiplied by `step` (1 when
-  `step` is 0), with Shift scaling by 0.1x and Alt/Option by 10x; the
-  multipliers compose and the result clamps to `[min, max]`. This is the
-  inverse of the keyboard step modifiers. The model and formatted buffer
-  update while dragging, release ends the scrub, and scrubbing is suppressed
-  while a modal popup is open.
+- Drag-scrub lives on the left 32px strip (the label strip on property rows,
+  or the whole field when it is narrower). A press is a click until pointer
+  travel passes a 3px dead zone; a click without travel leaves the value
+  unchanged. Horizontal travel is accumulated in an anchored accumulator so
+  the drag does not drift, multiplied by `step` (1 when `step` is 0), with
+  Shift scaling by 0.1x and Alt/Option by 10x; the multipliers compose and
+  the result clamps to `[min, max]`. This is the inverse of the keyboard step
+  modifiers. The model and formatted buffer update while dragging, release
+  ends the scrub, and scrubbing is suppressed while a modal popup is open.
 - The value area outside the scrub strip remains a text box: a press there
   places the caret, supports selection and edits the buffer as above. During
   a scrub the text box is non-interactive so the drag cannot start a text
-  selection.
-- Escape restores the last committed model value, discards typed text that has
-  not been committed, reformats the buffer and clears focus.
+  selection. The hovered scrub strip requests a horizontal-resize cursor and
+  the value area a text cursor.
+- Escape restores the model value from the start of the edit or scrub,
+  discards typed text that has not been committed, reformats the buffer and
+  clears focus.
+- Number fields publish the spin-button role with label/description, numeric
+  value, range and step; accessibility set-value validates and finalizes
+  atomically, and increment/decrement step by the configured step. Optional
+  `accessible_label`, `description` and `accessible_step` live on
+  `ta_UiNumberInputConfig`.
 
 ## Button
 
 - Pointer: pressed on mouse down inside, activated on mouse up inside.
   Moving outside cancels; re-entering does not activate.
-- Keyboard: Enter activates the focused button; Space activates on key up.
+- Keyboard: Enter activates the focused button; Space activates on key up and
+  paints the pressed state while held. Auto-repeat keydowns do not activate
+  controls again.
 - Press and release must land on the same control. Dragging outside cancels.
-- Focus ring outside; disabled buttons are skipped by focus traversal.
+- Focus rings use `focus_ring`; disabled controls are skipped by focus
+  traversal and release focus if they become disabled while focused.
 - Icon, label and gap follow theme tokens. Labels clip inside the button.
 - Variants: default, secondary, outline, ghost, danger. Variant changes color,
   not geometry.
@@ -559,7 +578,10 @@ Still a gap for menus:
 | Number field: Page Up/Down, Shift 10x, Alt 0.1x | implemented |
 | Number field: locale decimal separator | implemented |
 | Number field: drag-scrub from left strip, Shift 0.1x, Alt 10x, clamp | implemented |
-| Number field: Escape restores the last committed value | implemented |
+| Number field: 3px scrub dead zone, anchored accumulator, resize cursor | implemented |
+| Number field: rounded/clamped model on commit, step, scrub and a11y set | implemented |
+| Number field: spin-button a11y role with label/help/range/step | implemented |
+| Number field: Escape restores the start value of the edit or scrub | implemented |
 | Button: release semantics and Space activation | implemented |
 | Slider: keyboard control in both variants | implemented |
 | Slider: property variant with filled track, step rounding, hashmarks/thumb and accessible numeric value | implemented |
@@ -569,16 +591,17 @@ Still a gap for menus:
 | Radio button (click/Space) | implemented |
 | Radio group arrow navigation | implemented |
 | Toggle group: pointer, Space/Enter, arrows/Home/End | implemented |
+| Toggle group: sliding selection pill with reduced-motion snap | implemented |
 | Toggle group: disabled segments | gap |
 | Select/dropdown with modal popup, active option and type-ahead | implemented |
 | Menu: modal popup, arrows/Home/End, Enter commit, Escape/outside cancel | implemented |
 | Menu: type-ahead, screen-edge clamping and scroll-to-active | implemented |
 | Menu: caller-owned nested submenus, Right/Left and Escape unwind | implemented |
 | Popup screen-edge clamping and scroll-to-active for long lists | implemented via `ta_set_screen_bounds` |
-| Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip` |
+| Tooltip: delayed non-interactive overlay | implemented via `ta_ui_tooltip`; clamps to screen bounds |
 | Color input: label, uppercase hex, swatch and modal palette | implemented |
 | Color input: free-form hex entry | gap |
-| Color input: palette keyboard traversal and Escape close | gap |
+| Color input: palette keyboard traversal and Escape close | implemented |
 | Color input: disabled state | gap |
 | Flex layout: row/column, wrap, grow/shrink bounds, gaps, justify, align | implemented |
 | Grid layout: fixed/weighted tracks, spans, gaps, in-frame rows | implemented |
@@ -586,7 +609,11 @@ Still a gap for menus:
 | Cursor-driven controls: button and labeled input from a stack row | implemented |
 | Clipping: balanced painter push/pop for partial text/icons and focus rings | implemented |
 | Menu-bar traversal across sibling menus | gap |
-| Accessibility tree | implemented: fixed core tree with parent links, container roles, text selection and increment/decrement; remaining gaps in `doc/accessibility.md` |
+| Accessibility tree | implemented: fixed core tree with parent links, container roles, text selection, descriptions, numeric step, invalid state, modal action gating, live announcements and active descendants; remaining gaps in `doc/accessibility.md` |
+| Modal/accessibility action gating | implemented: background controls are muted while a popup modal is open or accessibility is suspended |
+| Motion tokens and reduced motion | implemented: theme motion durations, `ta_set_reduced_motion`, tab and toggle indicator slides, slider fill ease, `ta_needs_frame` |
+| Pointer/keyboard press model | implemented: cancelled press tracking, cursor requests, key-repeat filtering for activation |
+| Glyph cache | implemented: quarter-pixel subpixel phases, LRU page/entry eviction, dirty-rect texture updates |
 | Native text-field context menu | implemented |
 
 
