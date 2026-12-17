@@ -262,6 +262,13 @@ typedef struct {
   int text_length;
 } ta_EditEvent;
 
+/* Optional handler a numeric field installs around a text box call so step
+** commands are applied at their position in the ordered edit queue, between
+** any surrounding typing or deletion events. It formats the buffer and moves
+** the caret; returning nonzero reports a value change. */
+typedef int (*ta_NumericStepHook)(void *user, int command, int flags,
+  char *buffer, int capacity, uint32_t *cursor, uint32_t *anchor);
+
 
 typedef struct ta_Context ta_Context;
 typedef unsigned ta_Id;
@@ -740,6 +747,8 @@ struct ta_Context {
   int key_released;
   ta_EditEvent edit_events[TA_EDIT_EVENT_CAPACITY];
   int edit_event_count;
+  ta_NumericStepHook numeric_step_hook;
+  void *numeric_step_hook_user;
   ta_Id focus_order[TA_FOCUS_ORDER_CAPACITY];
   int focus_order_count;
   int focus_move;

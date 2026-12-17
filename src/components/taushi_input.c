@@ -172,6 +172,22 @@ static float number_round_precision(float value, int precision)
 }
 
 
+/* One canonical write path for the numeric model: finite, clamped, rounded to
+** the configured precision (half away from zero) and free of negative zero. */
+static float number_finalize(float value, float minimum, float maximum,
+  int precision)
+{
+  if (!isfinite(value)) { value = minimum; }
+  if (value < minimum) { value = minimum; }
+  if (value > maximum) { value = maximum; }
+  value = number_round_precision(value, precision);
+  if (value < minimum) { value = minimum; }
+  if (value > maximum) { value = maximum; }
+  if (value == 0.0f) { value = 0.0f; }
+  return value;
+}
+
+
 static void number_format_value(char *buffer, int capacity, double value,
   int precision, char decimal_separator)
 {
@@ -191,14 +207,30 @@ static int number_parse_value(char *buffer, char decimal_separator,
 {
   char *separator_position = NULL;
   char *end;
+  char *scan = buffer;
   double result;
+  int digits = 0;
+  int decimal_points = 0;
+  if (!buffer || !buffer[0]) { return 0; }
+  if (*scan == '+' || *scan == '-') { scan++; }
+  for (; *scan; scan++) {
+    if (*scan >= '0' && *scan <= '9') {
+      digits++;
+    } else if ((*scan == '.' || *scan == decimal_separator) &&
+        decimal_points == 0) {
+      decimal_points = 1;
+    } else {
+      return 0;
+    }
+  }
+  if (digits == 0) { return 0; }
   if (decimal_separator != '.') {
     separator_position = strchr(buffer, decimal_separator);
     if (separator_position) { *separator_position = '.'; }
   }
   result = strtod(buffer, &end);
   if (separator_position) { *separator_position = decimal_separator; }
-  if (end == buffer || *end != '\0') { return 0; }
+  if (end == buffer || *end != '\0' || !isfinite(result)) { return 0; }
   *parsed = result;
   return 1;
 }
@@ -207,18 +239,73 @@ static int number_parse_value(char *buffer, char decimal_separator,
 /* Shift is a 10x multiplier, Alt/Option a 0.1x multiplier, and Page Up/Down
 ** a 10x multiplier. The multipliers compose, so Shift+Page Up is 100x and
 ** Alt+Page Up is 1x the configured step. */
-static float number_step_for_event(const ta_EditEvent *event, float base_step)
+static float number_step_for_command(int command, int flags, float base_step)
 {
   float multiplier = 1.0f;
-  if (event->command == TA_EDIT_PAGE_INCREMENT ||
-      event->command == TA_EDIT_PAGE_DECREMENT ||
-      event->command == TA_EDIT_MOVE_PAGE_UP ||
-      event->command == TA_EDIT_MOVE_PAGE_DOWN) {
+  if (command == TA_EDIT_PAGE_INCREMENT ||
+      command == TA_EDIT_PAGE_DECREMENT ||
+      command == TA_EDIT_MOVE_PAGE_UP ||
+      command == TA_EDIT_MOVE_PAGE_DOWN) {
     multiplier *= 10.0f;
   }
-  if (event->flags & TA_EDIT_FLAG_SHIFT) { multiplier *= 10.0f; }
-  if (event->flags & TA_EDIT_FLAG_ALT) { multiplier *= 0.1f; }
+  if (flags & TA_EDIT_FLAG_SHIFT) { multiplier *= 10.0f; }
+  if (flags & TA_EDIT_FLAG_ALT) { multiplier *= 0.1f; }
   return base_step * multiplier;
+}
+
+
+typedef struct {
+  ta_Context *context;
+  float *value;
+  float minimum;
+  float maximum;
+  float step;
+  int precision;
+  char decimal_separator;
+  ta_Id id;
+  int changed;
+} ta_NumberStepState;
+
+
+/* Runs at the step command's position in the ordered edit queue, between any
+** surrounding typing or deletion events. Stepping starts from the live draft
+** when it parses, then clamps, rounds and reformats with the caret at the end. */
+static int number_step_hook(void *user, int command, int flags, char *buffer,
+  int capacity, uint32_t *cursor, uint32_t *anchor)
+{
+  ta_NumberStepState *state = (ta_NumberStepState*) user;
+  float base_value = *state->value;
+  double parsed;
+  float delta;
+  float next;
+  if (!state) { return 0; }
+  if (number_parse_value(buffer, state->decimal_separator, &parsed)) {
+    float candidate = (float) parsed;
+    if (candidate < state->minimum) { candidate = state->minimum; }
+    if (candidate > state->maximum) { candidate = state->maximum; }
+    base_value = candidate;
+  }
+  delta = number_step_for_command(command, flags, state->step);
+  if (command == TA_EDIT_INCREMENT || command == TA_EDIT_PAGE_INCREMENT ||
+      command == TA_EDIT_MOVE_UP || command == TA_EDIT_MOVE_PAGE_UP) {
+    next = base_value + delta;
+  } else {
+    next = base_value - delta;
+  }
+  next = number_finalize(next, state->minimum, state->maximum,
+    state->precision);
+  number_format_value(buffer, capacity, (double) next, state->precision,
+    state->decimal_separator);
+  if (cursor) { *cursor = (uint32_t) strlen(buffer); }
+  if (anchor) { *anchor = (uint32_t) strlen(buffer); }
+  state->context->ui_number_commit_id = state->id;
+  state->context->ui_number_commit_value = next;
+  if (next != *state->value) {
+    *state->value = next;
+    state->changed = 1;
+    return 1;
+  }
+  return 0;
 }
 
 
@@ -254,9 +341,11 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int focus;
   int gained_focus;
   int textbox_was_active;
-  int increment_changed = 0;
+  int lost_focus;
   int cancelled = 0;
   int scrubbing = 0;
+  float safe_step;
+  ta_NumberStepState step_state;
   int scrub_width;
   int property_row;
   int hovered;
@@ -278,6 +367,16 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   step = config->step;
   precision = config->precision;
   flags = config->flags;
+  if (!isfinite(minimum)) { minimum = 0.0f; }
+  if (!isfinite(maximum)) { maximum = minimum; }
+  if (minimum > maximum) { maximum = minimum; }
+  if (!isfinite(step) || step < 0.0f) { step = 0.0f; }
+  if (precision < 0) { precision = 0; }
+  if (precision > 9) { precision = 9; }
+  safe_step = step > 0.0f ? step : 1.0f;
+  if (!isfinite(*value)) { *value = minimum; }
+  if (*value < minimum) { *value = minimum; }
+  if (*value > maximum) { *value = maximum; }
   decimal_separator = number_decimal_separator(config->decimal_separator);
   interactive = !(flags & TA_UI_DISABLED);
   focus_before = ctx->focus == id;
@@ -300,19 +399,22 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ctx->ui_number_commit_value = *value;
   }
 
-  /* Accessibility increments are ordered steps, not text replacement. */
+  /* Accessibility set-value is validated and finalized here, before the text
+  ** box can accept an arbitrary string. Invalid requests leave the buffer
+  ** alone; increment/decrement are ordered steps, not text replacement. */
   if (interactive) {
-    int increments = ta_accessibility_consume_increment(ctx, id);
-    int decrements = ta_accessibility_consume_decrement(ctx, id);
-    if (increments != 0 || decrements != 0) {
-      float adjust_step = step != 0.0f ? step : 1.0f;
-      float next = *value + (float) (increments - decrements) * adjust_step;
-      if (next < minimum) { next = minimum; }
-      if (next > maximum) { next = maximum; }
-      if (next != *value) {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_set_value(ctx, id, requested,
+        (int) sizeof(requested))) {
+      float next;
+      if (number_parse_value(requested, decimal_separator, &parsed)) {
+        next = number_finalize((float) parsed, minimum, maximum, precision);
         *value = next;
         number_format_value(buffer, capacity, (double) *value, precision,
           decimal_separator);
+        ta_set_focus(ctx, id);
+        focus = ctx->focus == id;
+        gained_focus = focus && (!focus_before || !textbox_was_active);
         if (ctx->textbox.id == id) {
           ctx->textbox.cursor = (uint32_t) strlen(buffer);
           ctx->textbox.anchor = ctx->textbox.cursor;
@@ -322,44 +424,26 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         res |= TA_RES_CHANGE;
       }
     }
-  }
-
-  if (focus && interactive) {
-    float delta = step != 0.0f ? step : 1.0f;
-    for (event_index = 0; event_index < ctx->edit_event_count; event_index++) {
-      ta_EditEvent *event = &ctx->edit_events[event_index];
-      /* Up/Down reach a field as semantic motion commands because the shared
-      ** key map also feeds the multi-line editor. A number field is a spin box,
-      ** so it reads the same motion as an increment or decrement. Native hosts
-      ** may still send the older increment/page commands directly. */
-      if (event->command == TA_EDIT_INCREMENT ||
-          event->command == TA_EDIT_PAGE_INCREMENT ||
-          event->command == TA_EDIT_MOVE_UP ||
-          event->command == TA_EDIT_MOVE_PAGE_UP) {
-        *value += number_step_for_event(event, delta);
-        event->command = 0;
-        increment_changed = 1;
-      } else if (event->command == TA_EDIT_DECREMENT ||
-          event->command == TA_EDIT_PAGE_DECREMENT ||
-          event->command == TA_EDIT_MOVE_DOWN ||
-          event->command == TA_EDIT_MOVE_PAGE_DOWN) {
-        *value -= number_step_for_event(event, delta);
-        event->command = 0;
-        increment_changed = 1;
+    {
+      int increments = ta_accessibility_consume_increment(ctx, id);
+      int decrements = ta_accessibility_consume_decrement(ctx, id);
+      if (increments != 0 || decrements != 0) {
+        float next = *value +
+          (float) (increments - decrements) * safe_step;
+        next = number_finalize(next, minimum, maximum, precision);
+        if (next != *value) {
+          *value = next;
+          number_format_value(buffer, capacity, (double) *value, precision,
+            decimal_separator);
+          if (ctx->textbox.id == id) {
+            ctx->textbox.cursor = (uint32_t) strlen(buffer);
+            ctx->textbox.anchor = ctx->textbox.cursor;
+          }
+          ctx->ui_number_commit_id = id;
+          ctx->ui_number_commit_value = *value;
+          res |= TA_RES_CHANGE;
+        }
       }
-    }
-    if (increment_changed) {
-      if (*value < minimum) { *value = minimum; }
-      if (*value > maximum) { *value = maximum; }
-      number_format_value(buffer, capacity, (double) *value, precision,
-        decimal_separator);
-      if (ctx->textbox.id == id) {
-        ctx->textbox.cursor = (uint32_t) strlen(buffer);
-        ctx->textbox.anchor = ctx->textbox.cursor;
-      }
-      ctx->ui_number_commit_id = id;
-      ctx->ui_number_commit_value = *value;
-      res |= TA_RES_CHANGE;
     }
   }
 
@@ -408,25 +492,22 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
     if (ctx->ui_number_scrub_active) {
-      float base_step = step != 0.0f ? step : 1.0f;
       float next;
       ctx->ui_number_scrub_accumulator +=
         (float) delta_x * number_scrub_multiplier(ctx);
       next = ctx->ui_number_scrub_start_value +
-        ctx->ui_number_scrub_accumulator * base_step;
+        ctx->ui_number_scrub_accumulator * safe_step;
       if (next < minimum) {
         next = minimum;
         ctx->ui_number_scrub_accumulator =
-          (minimum - ctx->ui_number_scrub_start_value) / base_step;
+          (minimum - ctx->ui_number_scrub_start_value) / safe_step;
       }
       if (next > maximum) {
         next = maximum;
         ctx->ui_number_scrub_accumulator =
-          (maximum - ctx->ui_number_scrub_start_value) / base_step;
+          (maximum - ctx->ui_number_scrub_start_value) / safe_step;
       }
-      next = number_round_precision(next, precision);
-      if (next < minimum) { next = minimum; }
-      if (next > maximum) { next = maximum; }
+      next = number_finalize(next, minimum, maximum, precision);
       if (next != *value) {
         *value = next;
         number_format_value(buffer, capacity, (double) *value, precision,
@@ -441,6 +522,18 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ? TA_CURSOR_HORIZONTAL_RESIZE : TA_CURSOR_TEXT);
   }
   if (scrubbing) { ta_set_cursor(ctx, TA_CURSOR_HORIZONTAL_RESIZE); }
+
+  memset(&step_state, 0, sizeof(step_state));
+  step_state.context = ctx;
+  step_state.value = value;
+  step_state.minimum = minimum;
+  step_state.maximum = maximum;
+  step_state.step = safe_step;
+  step_state.precision = precision;
+  step_state.decimal_separator = decimal_separator;
+  step_state.id = id;
+  ctx->numeric_step_hook = number_step_hook;
+  ctx->numeric_step_hook_user = &step_state;
 
   if (property_row) {
     ta_Font saved_font = ctx->style->font;
@@ -484,6 +577,9 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect,
       textbox_options, decimal_separator);
   }
+  ctx->numeric_step_hook = NULL;
+  ctx->numeric_step_hook_user = NULL;
+  if (step_state.changed) { res |= TA_RES_CHANGE; }
 
   /* Keyboard/programmatic focus selects the whole value so typing replaces
   ** it. A pointer press in the text area lets the text box place its caret. */
@@ -530,10 +626,13 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
 
-  /* Commit on Enter/blur. Invalid intermediate text reverts to the model. */
-  if ((focus_before || gained_focus) && ctx->focus != id) {
-    if (*value < minimum) { *value = minimum; }
-    if (*value > maximum) { *value = maximum; }
+  /* Commit on Enter/blur. Invalid intermediate text reverts to the model and
+  ** the model is rounded to the configured precision and clamped, so the
+  ** formatted buffer and the caller's value agree once editing ends. */
+  lost_focus = (focus_before || gained_focus || textbox_was_active) &&
+    ctx->focus != id;
+  if (lost_focus) {
+    *value = number_finalize(*value, minimum, maximum, precision);
     number_format_value(buffer, capacity, (double) *value, precision,
       decimal_separator);
     ctx->ui_number_commit_id = id;
@@ -866,9 +965,13 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
        TA_KEY_HOME | TA_KEY_END))) {
     float keyboard_step = config->step > 0.0f ? config->step :
       range / 100.0f;
+    float snap_grid = config->step;
     float next = *value;
     if (keyboard_step <= 0.0f) { keyboard_step = 1.0f; }
-    if (ctx->key_down & TA_KEY_SHIFT) { keyboard_step *= 0.1f; }
+    if (ctx->key_down & TA_KEY_SHIFT) {
+      keyboard_step *= 0.1f;
+      snap_grid = keyboard_step;
+    }
     if (ctx->key_down & TA_KEY_ALT) { keyboard_step *= 10.0f; }
     if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
       next -= keyboard_step;
@@ -879,9 +982,10 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (ctx->key_pressed & TA_KEY_HOME) { next = config->minimum; }
     if (ctx->key_pressed & TA_KEY_END) { next = config->maximum; }
     next = tui_clampf(next, config->minimum, config->maximum);
-    if (config->step > 0.0f) {
+    if (snap_grid > 0.0f) {
       next = config->minimum +
-        floorf((next - config->minimum) / config->step + 0.5f) * config->step;
+        floorf((next - config->minimum) / snap_grid + 0.5f) * snap_grid;
+      next = tui_clampf(next, config->minimum, config->maximum);
     }
     if (next != *value) {
       *value = next;
@@ -950,7 +1054,7 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ta_accessibility_node_set_description(node, config->description);
     }
   }
-  return changed;
+  return changed ? TA_RES_CHANGE : 0;
 }
 
 int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -960,6 +1064,11 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int hovered;
   int focused;
   int changed = 0;
+  int interactive;
+  int precision;
+  float minimum;
+  float maximum;
+  float step;
   float range;
   float percentage;
   float window_minimum;
@@ -973,114 +1082,128 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char value_text[32];
   if (!ctx || !ui || !ui->theme || !value || !config) { return 0; }
   t = ui->theme;
-  range = config->maximum - config->minimum;
-  window_minimum = config->minimum;
-  window_maximum = config->maximum;
+  minimum = config->minimum;
+  maximum = config->maximum;
+  if (!isfinite(minimum)) { minimum = 0.0f; }
+  if (!isfinite(maximum)) { maximum = minimum; }
+  if (minimum > maximum) { maximum = minimum; }
+  step = config->step;
+  if (!isfinite(step) || step < 0.0f) { step = 0.0f; }
+  precision = config->precision;
+  if (precision < 0) { precision = 2; }
+  if (precision > 6) { precision = 6; }
+  range = maximum - minimum;
+  window_minimum = minimum;
+  window_maximum = maximum;
   if (config->visible_maximum > config->visible_minimum) {
-    window_minimum = tui_clampf(config->visible_minimum, config->minimum,
-      config->maximum);
-    window_maximum = tui_clampf(config->visible_maximum, config->minimum,
-      config->maximum);
+    window_minimum = tui_clampf(config->visible_minimum, minimum, maximum);
+    window_maximum = tui_clampf(config->visible_maximum, minimum, maximum);
   }
   window_range = window_maximum - window_minimum;
+  interactive = !config->disabled;
+  if (!isfinite(*value)) { *value = minimum; }
+  *value = tui_clampf(*value, minimum, maximum);
   if (!id) { id = ta_get_id(ctx, &value, (int) sizeof(value)); }
-  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
-  hovered = ctx->hover == id;
-  focused = ctx->focus == id;
-  if (hovered || ctx->mouse_pressed_id == id) {
+  ta_update_control(ctx, id, rect,
+    interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+  hovered = interactive && ctx->hover == id;
+  focused = interactive && ctx->focus == id;
+  if (hovered || (interactive && ctx->mouse_pressed_id == id)) {
     ta_set_cursor(ctx, TA_CURSOR_HAND);
   }
-  if (ta_accessibility_consume_press(ctx, id)) {
-    ta_set_focus(ctx, id);
-    focused = 1;
-  }
-  {
-    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
-    if (ta_accessibility_consume_set_value(ctx, id, requested,
-        (int) sizeof(requested))) {
-      float requested_value = (float) strtod(requested, NULL);
-      requested_value = tui_clampf(requested_value, config->minimum,
-        config->maximum);
-      if (config->step > 0.0f) {
-        requested_value = config->minimum +
-          floorf((requested_value - config->minimum) / config->step + 0.5f) *
-          config->step;
-        requested_value = tui_clampf(requested_value, config->minimum,
-          config->maximum);
-      }
-      if (requested_value != *value) {
-        *value = requested_value;
-        changed = 1;
+  if (interactive) {
+    if (ta_accessibility_consume_press(ctx, id)) {
+      ta_set_focus(ctx, id);
+      focused = 1;
+    }
+    {
+      char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+      if (ta_accessibility_consume_set_value(ctx, id, requested,
+          (int) sizeof(requested))) {
+        double parsed;
+        if (number_parse_value(requested, '.', &parsed)) {
+          float requested_value = (float) parsed;
+          requested_value = tui_clampf(requested_value, minimum, maximum);
+          if (step > 0.0f) {
+            requested_value = minimum +
+              floorf((requested_value - minimum) / step + 0.5f) * step;
+            requested_value = tui_clampf(requested_value, minimum, maximum);
+          }
+          if (requested_value != *value) {
+            *value = requested_value;
+            changed = 1;
+          }
+        }
       }
     }
-  }
-  {
-    int increments = ta_accessibility_consume_increment(ctx, id);
-    int decrements = ta_accessibility_consume_decrement(ctx, id);
-    if (increments != 0 || decrements != 0) {
-      float adjust_step = config->step > 0.0f ? config->step :
-        (range > 0.0f ? range / 100.0f : 1.0f);
-      float next = *value + (float) (increments - decrements) * adjust_step;
-      if (config->step > 0.0f) {
-        next = config->minimum +
-          floorf((next - config->minimum) / config->step + 0.5f) *
-          config->step;
+    {
+      int increments = ta_accessibility_consume_increment(ctx, id);
+      int decrements = ta_accessibility_consume_decrement(ctx, id);
+      if (increments != 0 || decrements != 0) {
+        float adjust_step = step > 0.0f ? step :
+          (range > 0.0f ? range / 100.0f : 1.0f);
+        float next = *value + (float) (increments - decrements) * adjust_step;
+        if (step > 0.0f) {
+          next = minimum +
+            floorf((next - minimum) / step + 0.5f) * step;
+        }
+        next = tui_clampf(next, minimum, maximum);
+        if (next != *value) {
+          *value = next;
+          changed = 1;
+        }
       }
-      next = tui_clampf(next, config->minimum, config->maximum);
+    }
+    if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hovered) {
+      ta_set_focus(ctx, id);
+      focused = 1;
+    }
+    if (focused && (ctx->mouse_down & TA_MOUSE_LEFT) &&
+        ctx->mouse_pressed_id == id && rect.w > 0) {
+      float next;
+      percentage = (float) (ctx->mouse_pos.x - rect.x) / (float) rect.w;
+      percentage = tui_clampf(percentage, 0.0f, 1.0f);
+      next = window_minimum + percentage * window_range;
+      if (step > 0.0f) {
+        next = minimum + floorf((next - minimum) / step + 0.5f) * step;
+      }
+      next = tui_clampf(next, minimum, maximum);
       if (next != *value) {
         *value = next;
         changed = 1;
       }
     }
-  }
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hovered) {
-    ta_set_focus(ctx, id);
-    focused = 1;
-  }
-  if (focused && (ctx->mouse_down & TA_MOUSE_LEFT) &&
-      ctx->mouse_pressed_id == id && rect.w > 0) {
-    float next;
-    percentage = (float) (ctx->mouse_pos.x - rect.x) / (float) rect.w;
-    percentage = tui_clampf(percentage, 0.0f, 1.0f);
-    next = window_minimum + percentage * window_range;
-    if (config->step > 0.0f) {
-      next = config->minimum +
-        floorf((next - config->minimum) / config->step + 0.5f) *
-        config->step;
-    }
-    next = tui_clampf(next, config->minimum, config->maximum);
-    if (next != *value) {
-      *value = next;
-      changed = 1;
-    }
-  }
-  if (focused && (ctx->key_pressed &
-      (TA_KEY_LEFT | TA_KEY_RIGHT | TA_KEY_UP | TA_KEY_DOWN |
-       TA_KEY_HOME | TA_KEY_END))) {
-    float keyboard_step = config->step > 0.0f ? config->step :
-      (range > 0.0f ? range / 100.0f : 1.0f);
-    float next = *value;
-    if (keyboard_step <= 0.0f) { keyboard_step = 1.0f; }
-    if (ctx->key_down & TA_KEY_SHIFT) { keyboard_step *= 0.1f; }
-    if (ctx->key_down & TA_KEY_ALT) { keyboard_step *= 10.0f; }
-    if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
-      next -= keyboard_step;
-    }
-    if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_UP)) {
-      next += keyboard_step;
-    }
-    if (ctx->key_pressed & TA_KEY_HOME) { next = config->minimum; }
-    if (ctx->key_pressed & TA_KEY_END) { next = config->maximum; }
-    next = tui_clampf(next, config->minimum, config->maximum);
-    if (config->step > 0.0f) {
-      next = config->minimum +
-        floorf((next - config->minimum) / config->step + 0.5f) *
-        config->step;
-      next = tui_clampf(next, config->minimum, config->maximum);
-    }
-    if (next != *value) {
-      *value = next;
-      changed = 1;
+    if (focused && (ctx->key_pressed &
+        (TA_KEY_LEFT | TA_KEY_RIGHT | TA_KEY_UP | TA_KEY_DOWN |
+         TA_KEY_HOME | TA_KEY_END))) {
+      float keyboard_step = step > 0.0f ? step :
+        (range > 0.0f ? range / 100.0f : 1.0f);
+      float snap_grid = step;
+      float next = *value;
+      if (keyboard_step <= 0.0f) { keyboard_step = 1.0f; }
+      if (ctx->key_down & TA_KEY_SHIFT) {
+        keyboard_step *= 0.1f;
+        snap_grid = keyboard_step;
+      }
+      if (ctx->key_down & TA_KEY_ALT) { keyboard_step *= 10.0f; }
+      if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
+        next -= keyboard_step;
+      }
+      if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_UP)) {
+        next += keyboard_step;
+      }
+      if (ctx->key_pressed & TA_KEY_HOME) { next = minimum; }
+      if (ctx->key_pressed & TA_KEY_END) { next = maximum; }
+      next = tui_clampf(next, minimum, maximum);
+      if (snap_grid > 0.0f) {
+        next = minimum +
+          floorf((next - minimum) / snap_grid + 0.5f) * snap_grid;
+        next = tui_clampf(next, minimum, maximum);
+      }
+      if (next != *value) {
+        *value = next;
+        changed = 1;
+      }
     }
   }
   percentage = window_range > 0.0f
@@ -1120,24 +1243,25 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_round_rect(ctx, ta_rect(thumb_x, thumb_y, thumb_size, thumb_size),
       (float) thumb_size * 0.5f, thumb_color);
   }
-  snprintf(value_text, sizeof(value_text), "%.2f", (double) *value);
+  snprintf(value_text, sizeof(value_text), "%.*f", precision,
+    (double) *value);
   {
-    float scrubber_step = config->step > 0.0f ? config->step :
+    float scrubber_step = step > 0.0f ? step :
       (range > 0.0f ? range / 100.0f : 1.0f);
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, config->label, value_text);
     if (node) {
       node->is_focused = focused;
+      node->is_disabled = config->disabled != 0;
       node->has_numeric_value = 1;
       node->numeric_value = *value;
-      node->numeric_minimum = config->minimum;
-      node->numeric_maximum = config->maximum;
+      node->numeric_minimum = minimum;
+      node->numeric_maximum = maximum;
       node->has_numeric_step = 1;
       node->numeric_step = scrubber_step;
       ta_accessibility_node_set_description(node, config->description);
     }
   }
-  (void) hovered;
   return changed ? TA_RES_CHANGE : 0;
 }
 

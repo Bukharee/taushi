@@ -3065,7 +3065,23 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
           case TA_EDIT_DECREMENT:
           case TA_EDIT_PAGE_INCREMENT:
           case TA_EDIT_PAGE_DECREMENT:
-            /* Number fields consume these; a plain text box ignores them. */
+          case TA_EDIT_MOVE_UP:
+          case TA_EDIT_MOVE_DOWN:
+          case TA_EDIT_MOVE_PAGE_UP:
+          case TA_EDIT_MOVE_PAGE_DOWN:
+            /* A numeric field installs a step hook so stepping happens at
+            ** its ordered position in the edit queue. A plain text box
+            ** ignores these commands. */
+            if (context->numeric_step_hook) {
+              if (context->numeric_step_hook(context->numeric_step_hook_user,
+                  event->command, event->flags, buffer, buffer_size,
+                  &context->textbox.cursor, &context->textbox.anchor)) {
+                length = (uint32_t) strlen(buffer);
+                result |= TA_RES_CHANGE;
+              } else {
+                length = (uint32_t) strlen(buffer);
+              }
+            }
             break;
           default:
             break;

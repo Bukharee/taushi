@@ -871,14 +871,27 @@ static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
 
   ta_input_mousedown(ctx, 110, 94, TA_MOUSE_LEFT);
   begin(ctx);
-  ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
+  res = ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
   end(ctx);
+  assert(res & TA_RES_CHANGE);
   ta_input_mouseup(ctx, 110, 94, TA_MOUSE_LEFT);
   begin(ctx);
   ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
   end(ctx);
   assert(value == 60.0f);
   assert(ctx->focus == 501);
+
+  /* Shift+arrow takes a 0.1x fine step and must not be snapped back to the
+  ** coarse step grid. */
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  res = ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &config, 501);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(value - 61.0f) < 0.001f);
 }
 
 static void test_vertical_gradient(ta_Context *ctx, const ta_Ui *ui) {
@@ -3587,6 +3600,110 @@ static void test_color_input_keyboard(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->ui_popup_owner == 0);
 }
 
+static void test_number_finalize_and_queue(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 240, 200, 28);
+  ta_UiNumberInputConfig config;
+  char buffer[32] = "";
+  float number = 5.0f;
+  int res;
+
+  memset(&config, 0, sizeof(config));
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.step = 1.0f;
+  config.precision = 1;
+  config.decimal_separator = '.';
+
+  /* Click the value area, type more decimals than configured, then commit
+  ** with Enter: the model rounds half away to the configured precision. */
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, rect.x + 120, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_mousedown(ctx, rect.x + 120, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_mouseup(ctx, rect.x + 120, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "1.26");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(strcmp(buffer, "1.26") == 0);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  res = frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer),
+    1301);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res & TA_RES_SUBMIT);
+  assert(fabsf(number - 1.3f) < 0.001f);
+  assert(strcmp(buffer, "1.3") == 0);
+  assert(ctx->focus == 0);
+
+  /* A blur caused by a control drawn earlier in the frame still finalizes
+  ** and formats the number field when it runs later in that frame. */
+  ta_set_focus(ctx, 1301);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "2.34");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(strcmp(buffer, "2.34") == 0);
+  ta_input_mousemove(ctx, 500, 300);
+  ta_input_mousedown(ctx, 500, 300, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_update_control(ctx, 1399, ta_rect(480, 280, 60, 40), TA_OPT_FOCUSABLE);
+  res = ta_ui_number_input_ex(ctx, ui, rect, &number, &config, buffer,
+    sizeof(buffer), 1301);
+  end(ctx);
+  assert((res & TA_RES_SUBMIT) == 0);
+  assert(fabsf(number - 2.3f) < 0.001f);
+  assert(strcmp(buffer, "2.3") == 0);
+  ta_input_mouseup(ctx, 500, 300, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_end(ctx);
+
+  /* Typing and stepping in the same frame run in arrival order. */
+  number = 10.0f;
+  ta_set_focus(ctx, 1301);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_text(ctx, "5");
+  ta_input_keydown(ctx, TA_KEY_UP);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  ta_input_keyup(ctx, TA_KEY_UP);
+  assert(fabsf(number - 6.0f) < 0.001f);
+  assert(strcmp(buffer, "6.0") == 0);
+
+  /* Accessibility SetValue validates and finalizes; garbage leaves the
+  ** buffer and model untouched, a valid value clamps and rounds. */
+  ta_accessibility_request_set_value(ctx, 1301, "abc");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(fabsf(number - 6.0f) < 0.001f);
+  assert(strcmp(buffer, "6.0") == 0);
+  ta_accessibility_request_set_value(ctx, 1301, "1.26");
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(fabsf(number - 1.3f) < 0.001f);
+  assert(strcmp(buffer, "1.3") == 0);
+  assert(ctx->focus == 1301);
+
+  /* Inverted bounds collapse and invalid precision is clamped instead of
+  ** letting non-finite or negative values leak into the model. */
+  config.minimum = 50.0f;
+  config.maximum = 10.0f;
+  config.precision = -3;
+  number = 100.0f;
+  ta_set_focus(ctx, 0);
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(number == 50.0f);
+  assert(strcmp(buffer, "50") == 0);
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.precision = 1;
+  number = INFINITY;
+  frame_number(ctx, ui, rect, &number, &config, buffer, sizeof(buffer), 1301);
+  assert(fabsf(number - 0.0f) < 0.001f);
+  assert(strcmp(buffer, "0.0") == 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -3628,6 +3745,7 @@ int main(void) {
     test_slider_keyboard(ctx, &ui);
     test_number_and_radio(ctx, &ui);
     test_number_scrub(ctx, &ui);
+    test_number_finalize_and_queue(ctx, &ui);
   test_split_helpers();
   test_dock();
   test_stack();
