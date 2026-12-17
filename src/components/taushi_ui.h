@@ -46,7 +46,10 @@ enum {
   TA_UI_BUTTON_SECONDARY,
   TA_UI_BUTTON_OUTLINE,
   TA_UI_BUTTON_GHOST,
-  TA_UI_BUTTON_DANGER
+  TA_UI_BUTTON_DANGER,
+  /* Inset field-like button: transparent at rest, surface hover, raised when
+  ** selected. Intended for compact icon/toggle buttons. */
+  TA_UI_BUTTON_TOGGLE
 };
 
 enum {
@@ -62,7 +65,13 @@ enum {
   TA_UI_PLAIN       = 1u << 2,
   /* Numeric text fields accept an optional sign, digits and one decimal
   ** point. Parse and clamp the buffer at the call site when it is committed. */
-  TA_UI_NUMERIC     = 1u << 3
+  TA_UI_NUMERIC     = 1u << 3,
+  /* Button is in a selected state: it paints the selected surface/text and
+  ** exposes checked/selected state to accessibility. */
+  TA_UI_SELECTED    = 1u << 4,
+  /* Button exposes checked state to accessibility without changing its skin.
+  ** Use for stateful action buttons that only recolor their icon. */
+  TA_UI_CHECKED     = 1u << 5
 };
 
 enum {
@@ -80,16 +89,37 @@ enum {
 };
 
 typedef struct {
+  /* Visible label. NULL for icon-only buttons. */
   const char *label;
   int icon;
   uint16_t variant;
   uint16_t size;
   uint16_t flags;
   ta_Id id;
+  /* Accessibility label when the button has no visible label, or when the
+  ** accessible name should be more descriptive than the visible text. */
+  const char *accessible_label;
+  /* Optional state skin overrides. Alpha 0 means use the theme default. */
+  ta_Color selected_fill;
+  ta_Color icon_tint;
 } ta_UiButtonDesc;
 
+/* Custom-drawn interactive target state passed to a draw callback. */
+enum {
+  TA_UI_STATE_HOVERED  = 1u << 0,
+  TA_UI_STATE_SELECTED = 1u << 1,
+  TA_UI_STATE_FOCUSED  = 1u << 2,
+  TA_UI_STATE_PRESSED  = 1u << 3,
+  TA_UI_STATE_DISABLED = 1u << 4
+};
+
+typedef void (*ta_UiInteractiveDrawFn)(void *user, ta_Context *ctx,
+  const ta_Ui *ui, ta_Rect rect, int state);
+
 /* Number-field configuration. A zero `decimal_separator` means '.', the C
-** locale. Set it to ',' for locales that format decimals with a comma. */
+** locale. Set it to ',' to format decimals with a comma. When `label` is
+** non-NULL the field is drawn as an inset property row: label on the left,
+** value and optional suffix right-aligned, scrub strip over the label. */
 typedef struct {
   float minimum;
   float maximum;
@@ -97,6 +127,8 @@ typedef struct {
   int precision;
   int flags;
   char decimal_separator;
+  const char *label;
+  const char *suffix;
 } ta_UiNumberInputConfig;
 
 /* One row in a menu popup. `value` is the caller's option id; the menu
@@ -212,6 +244,17 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const ta_UiButtonDesc *desc);
 int ta_ui_icon_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int icon, int variant, int flags, ta_Id id);
+/* Icon button with an accessibility label. Same behavior as ta_ui_button with
+** an icon-only descriptor. */
+int ta_ui_icon_button_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  int icon, int variant, int flags, ta_Id id, const char *accessible_label);
+/* Custom-drawn single-target control with the same pointer, keyboard, focus,
+** and accessibility contract as a button. The callback draws the visual
+** content; this wrapper handles hover/press/focus state, Enter/Space and
+** accessibility press activation, the focus ring and the button node. */
+int ta_ui_interactive(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  ta_Id id, const char *label, const char *value, int selected, int flags,
+  float focus_radius, ta_UiInteractiveDrawFn draw, void *user);
 int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
 /* Themed multi-line editor. Draws the theme field frame and focus ring, then
@@ -313,9 +356,26 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 ** stable while the same target is hovered. */
 void ta_ui_tooltip(ta_Context *ctx, const ta_Ui *ui, ta_Rect target,
   const char *text, ta_Id id, double delay);
+/* Section header customization. Zero-initialized options use the default
+** label font, chevron icons and theme padding. `open_icon`/`closed_icon` can
+** select host icons (for example plus/minus); `hover_bleed` extends the hover
+** surface past the row edges; `label_always_bright` keeps the title in the
+** primary text color. */
+typedef struct {
+  ta_Font font;
+  int open_icon;
+  int closed_icon;
+  int hover_bleed;
+  int label_always_bright;
+  int icon_inset;
+  int icon_size;
+} ta_UiSectionHeaderOptions;
 /* Publishes a heading node that keeps the disclosure state and press action. */
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *title, int *open, ta_Id id);
+int ta_ui_section_header_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *title, int *open, ta_Id id,
+  const ta_UiSectionHeaderOptions *options);
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *text, ta_Color bg, ta_Color fg);
 

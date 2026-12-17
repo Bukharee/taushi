@@ -676,6 +676,7 @@ struct ta_Context {
   ** the committed caller value, plus a shared fixed type-ahead prefix. Only
   ** one popup is open at a time, so one prefix buffer serves both. */
   int ui_select_active;
+  int ui_color_active;
   int ui_type_ahead_frame;
   char ui_type_ahead[TA_TYPE_AHEAD_CAPACITY];
   /* First visible row of an open popup list, when the list is taller than the

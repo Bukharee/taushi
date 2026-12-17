@@ -265,36 +265,62 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return changed;
 }
 
-int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
-  const char *title, int *open, ta_Id id)
+int ta_ui_section_header_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *title, int *open, ta_Id id,
+  const ta_UiSectionHeaderOptions *options)
 {
   const ta_UiTheme *t;
+  ta_Font font;
   int hover;
   int changed = 0;
+  int open_icon;
+  int closed_icon;
+  int icon_inset;
+  int icon_size;
+  int hover_bleed;
+  ta_Rect hover_rect;
   if (!ctx || !ui || !ui->theme || !title) { return 0; }
   t = ui->theme;
   if (!id) { id = ta_get_id(ctx, title, (int) strlen(title)); }
+  font = options && options->font ? options->font : ui->fonts.label;
+  open_icon = options && options->open_icon > 0
+    ? options->open_icon : TA_UI_ICON_CHEVRON_DOWN;
+  closed_icon = options && options->closed_icon > 0
+    ? options->closed_icon : TA_UI_ICON_CHEVRON_RIGHT;
+  icon_inset = options && options->icon_inset > 0
+    ? options->icon_inset : t->pad_x;
+  icon_size = options && options->icon_size > 0
+    ? options->icon_size : t->icon_size - 2;
+  hover_bleed = options ? options->hover_bleed : 0;
+  if (icon_size < 6) { icon_size = 6; }
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
   if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_xs, t->focus_width,
-      t->border_strong);
+      t->focus_ring);
   }
+  hover_rect = hover_bleed > 0
+    ? ta_rect(rect.x - hover_bleed, rect.y + 1,
+        rect.w + hover_bleed * 2, rect.h - 2)
+    : tui_inset(rect, 1);
   if (hover) {
-    ta_ui_round_rect(ctx, tui_inset(rect, 1), (float) t->radius_xs,
+    ta_ui_round_rect(ctx, hover_rect, (float) t->radius_xs,
       t->surface_hover);
   }
   {
-    ta_Rect lr = tui_inset(rect, t->pad_x);
-    ta_ui_label(ctx, ui, ui->fonts.label, lr, title,
-      hover ? t->text : t->text_muted, TA_UI_TEXT_LEFT);
+    int label_width = rect.w - t->pad_x - icon_inset - icon_size -
+      t->pad_x / 2;
+    ta_Rect label_rect = ta_rect(rect.x + t->pad_x, rect.y,
+      label_width > 0 ? label_width : 0, rect.h);
+    int bright = options && options->label_always_bright;
+    ta_ui_label(ctx, ui, font, label_rect, title,
+      bright || hover ? t->text : t->text_muted, TA_UI_TEXT_LEFT);
   }
   {
-    int s = t->icon_size - 2;
-    ta_Rect ir = ta_rect(rect.x + rect.w - t->pad_x - s,
-      rect.y + (rect.h - s) / 2, s, s);
-    ta_ui_icon(ctx, ui, (open && *open) ? TA_UI_ICON_CHEVRON_DOWN
-      : TA_UI_ICON_CHEVRON_RIGHT, ir, t->text_muted);
+    ta_Rect ir = ta_rect(rect.x + rect.w - icon_inset - icon_size,
+      rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
+    ta_ui_icon(ctx, ui, (open && *open) ? open_icon : closed_icon, ir,
+      t->text_muted);
   }
   if (open &&
       (ta_accessibility_consume_press(ctx, id) ||
@@ -315,6 +341,12 @@ int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   return changed;
+}
+
+int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *title, int *open, ta_Id id)
+{
+  return ta_ui_section_header_ex(ctx, ui, rect, title, open, id, NULL);
 }
 
 void ta_ui_badge(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

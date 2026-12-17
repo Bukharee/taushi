@@ -192,6 +192,8 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   config.precision = precision;
   config.flags = flags;
   config.decimal_separator = '.';
+  config.label = NULL;
+  config.suffix = NULL;
   return ta_ui_number_input_ex(ctx, ui, rect, value, &config, buffer, capacity,
     id);
 }
@@ -216,6 +218,10 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int cancelled = 0;
   int scrubbing = 0;
   int scrub_width;
+  int property_row;
+  int hovered;
+  int suffix_width = 0;
+  const char *suffix;
   ta_Rect scrub_rect;
   int res = 0;
   int textbox_options;
@@ -225,6 +231,8 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       !config) {
     return 0;
   }
+  property_row = config->label && config->label[0];
+  suffix = config->suffix;
   minimum = config->minimum;
   maximum = config->maximum;
   step = config->step;
@@ -237,6 +245,7 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_HOLDFOCUS |
     (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT));
   focus = ctx->focus == id;
+  hovered = ctx->hover == id;
   gained_focus = focus && (!focus_before || !textbox_was_active);
 
   /* Format the model value when this field is not the active editor. */
@@ -317,8 +326,11 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   /* Drag-scrub lives on the left strip so the rest of the field still places
   ** the text caret. Deltas are consumed per frame, which keeps modifier
   ** changes immediate and needs no per-frame allocation. */
-  scrub_width = rect.w < TA_NUMBER_SCRUB_WIDTH
-    ? rect.w : TA_NUMBER_SCRUB_WIDTH;
+  scrub_width = property_row
+    ? ui->theme->control_md + ui->theme->pad_x - 2
+    : TA_NUMBER_SCRUB_WIDTH;
+  if (scrub_width < 0) { scrub_width = 0; }
+  if (rect.w < scrub_width) { scrub_width = rect.w; }
   scrub_rect = ta_rect(rect.x, rect.y, scrub_width, rect.h);
   scrubbing = interactive && !ctx->popup_modal &&
     ctx->ui_number_scrub_id == id;
@@ -352,13 +364,48 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
 
-  text_input_frame(ctx, ui, rect, id, flags);
-  textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC |
-    (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
-  /* Suppress the textbox on a scrub press so it cannot start a selection. */
-  if (scrubbing) { textbox_options |= TA_OPT_NOINTERACT; }
-  res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect, textbox_options,
-    decimal_separator);
+  if (property_row) {
+    ta_Font saved_font = ctx->style->font;
+    int saved_padding = ctx->style->padding;
+    ta_Color transparent = ui->theme->border;
+    transparent.a = 0;
+    suffix_width = suffix && suffix[0]
+      ? ctx->text_width(ui->fonts.mono, suffix, (int) strlen(suffix)) : 0;
+    if (focus && ui->theme->focus_width > 0) {
+      ta_ui_focus_outline(ctx, rect, (float) ui->theme->radius_md,
+        ui->theme->focus_width, ui->theme->border_strong);
+    }
+    ta_ui_frame(ctx, ui, rect,
+      (!interactive ? ui->theme->input :
+        hovered || scrubbing ? ui->theme->input_hover : ui->theme->input),
+      transparent, (float) ui->theme->radius_md, 0);
+    ta_ui_label(ctx, ui, ui->fonts.label,
+      ta_rect(rect.x + ui->theme->pad_x, rect.y, rect.w / 2, rect.h),
+      config->label, ui->theme->text_muted, TA_UI_TEXT_LEFT);
+    textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC | TA_OPT_ALIGNRIGHT |
+      (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+    if (scrubbing) { textbox_options |= TA_OPT_NOINTERACT; }
+    ctx->style->font = ui->fonts.mono;
+    ctx->style->padding = ui->theme->pad_x + suffix_width;
+    res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect,
+      textbox_options, decimal_separator);
+    ctx->style->font = saved_font;
+    ctx->style->padding = saved_padding;
+    if (suffix_width > 0) {
+      ta_ui_label(ctx, ui, ui->fonts.mono,
+        ta_rect(rect.x + rect.w - ui->theme->pad_x - suffix_width,
+          rect.y, suffix_width + 1, rect.h), suffix, ui->theme->text,
+        TA_UI_TEXT_RIGHT);
+    }
+  } else {
+    text_input_frame(ctx, ui, rect, id, flags);
+    textbox_options = TA_OPT_NOFRAME | TA_OPT_NUMERIC |
+      (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+    /* Suppress the textbox on a scrub press so it cannot start a selection. */
+    if (scrubbing) { textbox_options |= TA_OPT_NOINTERACT; }
+    res |= ta_textbox_raw_ex(ctx, buffer, capacity, id, rect,
+      textbox_options, decimal_separator);
+  }
 
   if (gained_focus && ctx->focus == id) {
     ctx->textbox.anchor = 0;
@@ -413,7 +460,8 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect,
+      property_row ? config->label : NULL, buffer);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_disabled = (flags & TA_UI_DISABLED) != 0;
@@ -1044,6 +1092,21 @@ static void color_input_close(ta_Context *ctx, ta_Id id) {
   ta_set_focus(ctx, id);
 }
 
+static int color_hex_matches(const char *first, const char *second)
+{
+  int index;
+  if (!first || !second) { return 0; }
+  for (index = 0; index < 7; index++) {
+    unsigned char a = (unsigned char) first[index];
+    unsigned char b = (unsigned char) second[index];
+    if (a >= 'a' && a <= 'f') { a = (unsigned char) (a - 'a' + 'A'); }
+    if (b >= 'a' && b <= 'f') { b = (unsigned char) (b - 'a' + 'A'); }
+    if (a != b) { return 0; }
+    if (!a) { return 1; }
+  }
+  return 1;
+}
+
 int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, char *hex, int capacity, ta_Id id)
 {
@@ -1051,9 +1114,13 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     "#FFFFFF", "#000000", "#2569AD", "#00A355",
     "#F49500", "#FF6467", "#A855F7", "#14B8A6"
   };
+  static const char *const palette_labels[8] = {
+    "White", "Black", "Blue", "Green", "Orange", "Red", "Purple", "Teal"
+  };
   const ta_UiTheme *t;
   int hovered;
   int focused;
+  int was_open;
   int changed = 0;
   int swatch_size;
   ta_Rect swatch;
@@ -1062,13 +1129,69 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (!ctx || !ui || !ui->theme || !hex || capacity < 10) { return 0; }
   t = ui->theme;
   if (!id) { id = ta_get_id(ctx, &hex, (int) sizeof(hex)); }
+  was_open = ctx->ui_popup_owner == id;
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE |
-    (ctx->ui_popup_owner == id ? TA_OPT_POPUP_CHILD : 0));
+    (was_open ? TA_OPT_POPUP_CHILD : 0));
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
   swatch_size = t->control_md - t->pad_x * 3 / 2;
   swatch = ta_rect(rect.x + rect.w - t->pad_x - swatch_size,
     rect.y + (rect.h - swatch_size) / 2, swatch_size, swatch_size);
+
+  if (was_open) {
+    ta_Rect popup_rect = color_input_popup_rect(ctx, t, rect);
+    int requested_press = ta_accessibility_consume_press(ctx, id);
+    int close_requested = 0;
+    int commit_requested = 0;
+    ctx->ui_popup_frame = ctx->frame;
+    ctx->popup_modal = 1;
+    if (ctx->ui_color_active < 0) { ctx->ui_color_active = 0; }
+    if (ctx->ui_color_active >= 8) { ctx->ui_color_active = 7; }
+    if (ctx->key_pressed & TA_KEY_ESCAPE) {
+      close_requested = 1;
+    } else if (ctx->key_pressed & TA_KEY_RETURN ||
+        ctx->key_released & TA_KEY_SPACE) {
+      commit_requested = 1;
+    } else {
+      int active = ctx->ui_color_active;
+      if (ctx->key_pressed & TA_KEY_LEFT) {
+        if (active % 4 > 0) { active--; }
+      }
+      if (ctx->key_pressed & TA_KEY_RIGHT) {
+        if (active % 4 < 3) { active++; }
+      }
+      if (ctx->key_pressed & TA_KEY_UP) {
+        if (active >= 4) { active -= 4; }
+      }
+      if (ctx->key_pressed & TA_KEY_DOWN) {
+        if (active < 4) { active += 4; }
+      }
+      if (ctx->key_pressed & TA_KEY_HOME) { active = 0; }
+      if (ctx->key_pressed & TA_KEY_END) { active = 7; }
+      ctx->ui_color_active = active;
+    }
+    if (ctx->mouse_pressed &&
+        !(ctx->mouse_pos.x >= popup_rect.x &&
+          ctx->mouse_pos.y >= popup_rect.y &&
+          ctx->mouse_pos.x < popup_rect.x + popup_rect.w &&
+          ctx->mouse_pos.y < popup_rect.y + popup_rect.h)) {
+      close_requested = 1;
+      ctx->mouse_pressed_id = 0;
+    }
+    if (close_requested) {
+      color_input_close(ctx, id);
+    } else if (commit_requested) {
+      snprintf(hex, (size_t) capacity, "%s", palette[ctx->ui_color_active]);
+      changed = 1;
+      color_input_close(ctx, id);
+    } else if (requested_press) {
+      commit_requested = 1;
+      snprintf(hex, (size_t) capacity, "%s", palette[ctx->ui_color_active]);
+      changed = 1;
+      color_input_close(ctx, id);
+    }
+  }
+
   ta_ui_frame(ctx, ui, rect, hovered ? t->input_hover : t->input,
     tui_with_alpha(t->border, 0), (float) t->radius_md, 0);
   ta_ui_label(ctx, ui, ui->fonts.label,
@@ -1096,12 +1219,22 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
       t->focus_ring);
   }
-  if ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
-      ctx->mouse_pressed_id == id && ctx->ui_popup_owner != id) {
+  if (ctx->ui_popup_owner != id &&
+      !(ctx->popup_modal && ctx->ui_popup_frame == ctx->frame) &&
+      (ta_accessibility_consume_press(ctx, id) ||
+       ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
+        ctx->mouse_pressed_id == id) ||
+       (focused && ((ctx->key_released & TA_KEY_SPACE) ||
+        (ctx->key_pressed & TA_KEY_RETURN))))) {
     ta_Rect popup_rect = color_input_popup_rect(ctx, t, rect);
+    int active = 0;
     ta_push_id(ctx, &id, (int) sizeof(id));
     ta_open_popup_at(ctx, "!color", popup_rect);
     ta_pop_id(ctx);
+    for (index = 0; index < 8; index++) {
+      if (color_hex_matches(hex, palette[index])) { active = index; break; }
+    }
+    ctx->ui_color_active = active;
     ctx->ui_popup_owner = id;
     ctx->popup_modal = 1;
     ctx->ui_popup_frame = ctx->frame;
@@ -1119,28 +1252,52 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       color_input_close(ctx, id);
     } else {
       ta_Rect swatches[8];
+      int closed = 0;
       ctx->popup_modal = 1;
       color_palette_layout(t, popup_rect, swatches, 8);
-      for (index = 0; index < 8; index++) {
+      ta_accessibility_open_group(ctx,
+        tui_accessibility_group_id(ctx, id, "!color-list"),
+        TA_ACCESSIBILITY_ROLE_LIST, popup_rect, label);
+      for (index = 0; index < 8 && !closed; index++) {
         ta_Rect item = swatches[index];
         ta_Id item_id;
+        int item_hovered;
+        int item_requested;
+        if (index == ctx->ui_color_active) {
+          /* Focus ring tracks the keyboard-active swatch. */
+        }
         ta_push_id(ctx, &id, (int) sizeof(id));
         item_id = ta_get_id(ctx, &index, (int) sizeof(index));
         ta_pop_id(ctx);
         ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
+        item_hovered = ctx->hover == item_id;
+        if (item_hovered) { ctx->ui_color_active = index; }
         ta_ui_round_rect(ctx, item, (float) t->radius_xs,
           color_input_parse(palette[index], ta_color(255, 255, 255, 255)));
-        if (ctx->hover == item_id) {
+        if (item_hovered || index == ctx->ui_color_active) {
           ta_ui_focus_outline(ctx, item, (float) t->radius_xs,
             t->focus_width, t->focus_ring);
         }
-        if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-            ctx->hover == item_id) {
+        item_requested = ta_accessibility_consume_press(ctx, item_id);
+        if (item_requested ||
+            ((ctx->mouse_released & TA_MOUSE_LEFT) &&
+             ctx->mouse_pressed_id == item_id && item_hovered)) {
           snprintf(hex, (size_t) capacity, "%s", palette[index]);
           changed = 1;
           color_input_close(ctx, id);
+          closed = 1;
+        }
+        {
+          ta_AccessibilityNode *node = ta_accessibility_register(ctx,
+            item_id, TA_ACCESSIBILITY_ROLE_OPTION, item,
+            palette_labels[index], palette[index]);
+          if (node) {
+            node->is_focused = item_hovered;
+            node->is_selected = index == ctx->ui_color_active;
+          }
         }
       }
+      ta_accessibility_close_group(ctx);
       ta_end_window(ctx);
     }
   }

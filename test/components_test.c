@@ -1426,6 +1426,7 @@ static void test_number_scrub(ta_Context *ctx, const ta_Ui *ui) {
   float number = 5.0f;
   int res;
 
+  memset(&config, 0, sizeof(config));
   config.minimum = 0.0f;
   config.maximum = 100.0f;
   config.step = 0.5f;
@@ -2101,6 +2102,7 @@ static void test_number_steps_and_locale(ta_Context *ctx, const ta_Ui *ui) {
   float number = 20.0f;
   int res;
 
+  memset(&config, 0, sizeof(config));
   config.minimum = 0.0f;
   config.maximum = 100.0f;
   config.step = 0.5f;
@@ -3026,6 +3028,314 @@ static void test_icon_dispatch(ta_Context *ctx, const ta_Ui *ui) {
   assert(last_icon_rect.x == 4 && last_icon_rect.w == 14);
 }
 
+static int interactive_state;
+static int interactive_draws;
+
+static void interactive_draw(void *user, ta_Context *ctx, const ta_Ui *ui,
+  ta_Rect rect, int state)
+{
+  (void) user;
+  (void) ctx;
+  (void) ui;
+  (void) rect;
+  interactive_state = state;
+  interactive_draws++;
+}
+
+static void test_button_extensions(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 40, 24, 24);
+  ta_UiButtonDesc desc;
+  const ta_AccessibilityNode *node;
+  int result;
+
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Visible";
+  desc.accessible_label = "Descriptive name";
+  desc.id = 910;
+  desc.flags = TA_UI_SELECTED;
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  node = ta_accessibility_find_node(ctx, 910);
+  assert(node && strcmp(node->label, "Descriptive name") == 0);
+  assert(node->is_selected && node->is_checked);
+
+  desc.flags = TA_UI_CHECKED;
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  node = ta_accessibility_find_node(ctx, 910);
+  assert(node && node->is_checked && !node->is_selected);
+
+  /* Icon button with an accessible label. */
+  begin(ctx);
+  result = ta_ui_icon_button_ex(ctx, ui, rect, 77, TA_UI_BUTTON_GHOST, 0,
+    911, "Icon action");
+  end(ctx);
+  assert(result == 0);
+  node = ta_accessibility_find_node(ctx, 911);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(strcmp(node->label, "Icon action") == 0);
+  assert(!node->is_disabled);
+
+  ta_set_focus(ctx, 911);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  result = ta_ui_icon_button_ex(ctx, ui, rect, 77, TA_UI_BUTTON_GHOST, 0,
+    911, "Icon action");
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(result & TA_RES_ACTIVE);
+
+  /* Disabled buttons are not focusable and drop stale focus. */
+  ta_set_focus(ctx, 912);
+  begin(ctx);
+  result = ta_ui_icon_button_ex(ctx, ui, rect, 77, TA_UI_BUTTON_GHOST,
+    TA_UI_DISABLED, 912, "Disabled");
+  end(ctx);
+  assert(result == 0);
+  assert(ctx->focus == 0);
+  node = ta_accessibility_find_node(ctx, 912);
+  assert(node && node->is_disabled);
+}
+
+static void test_interactive_control(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 120, 120, 80);
+  const ta_AccessibilityNode *node;
+  int result;
+
+  interactive_state = 0;
+  interactive_draws = 0;
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_focus(ctx, 0);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 1, 0,
+    8.0f, interactive_draw, NULL);
+  end(ctx);
+  assert(result == 0);
+  assert(interactive_draws == 1);
+  assert((interactive_state & TA_UI_STATE_SELECTED) != 0);
+  node = ta_accessibility_find_node(ctx, 950);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(strcmp(node->label, "Card") == 0);
+  assert(strcmp(node->value, "detail") == 0);
+  assert(node->is_selected && node->is_checked);
+
+  /* Pointer press and release on the same target activates. */
+  ta_input_mousemove(ctx, 60, 160);
+  begin(ctx);
+  ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0, 8.0f,
+    interactive_draw, NULL);
+  end(ctx);
+  assert((interactive_state & TA_UI_STATE_HOVERED) != 0);
+  ta_input_mousedown(ctx, 60, 160, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0, 8.0f,
+    interactive_draw, NULL);
+  end(ctx);
+  assert((interactive_state & TA_UI_STATE_PRESSED) != 0);
+  ta_input_mouseup(ctx, 60, 160, TA_MOUSE_LEFT);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0,
+    8.0f, interactive_draw, NULL);
+  end(ctx);
+  assert(result & TA_RES_ACTIVE);
+
+  /* Keyboard and accessibility actions activate the same target. */
+  ta_set_focus(ctx, 950);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0,
+    8.0f, interactive_draw, NULL);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(result & TA_RES_ACTIVE);
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0,
+    8.0f, interactive_draw, NULL);
+  end(ctx);
+  assert(result & TA_RES_ACTIVE);
+  ta_accessibility_request_press(ctx, 950);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0, 0,
+    8.0f, interactive_draw, NULL);
+  end(ctx);
+  assert(result & TA_RES_ACTIVE);
+
+  /* Disabled targets clear focus and ignore input. */
+  ta_set_focus(ctx, 950);
+  begin(ctx);
+  result = ta_ui_interactive(ctx, ui, rect, 950, "Card", "detail", 0,
+    TA_UI_DISABLED, 8.0f, interactive_draw, NULL);
+  end(ctx);
+  assert(result == 0);
+  assert(ctx->focus == 0);
+  assert((interactive_state & TA_UI_STATE_DISABLED) != 0);
+  node = ta_accessibility_find_node(ctx, 950);
+  assert(node && node->is_disabled);
+}
+
+static void test_section_header_options(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(10, 80, 200, 28);
+  ta_UiSectionHeaderOptions options;
+  int open = 1;
+  int changed;
+  memset(&options, 0, sizeof(options));
+  options.font = &font_marker;
+  options.open_icon = 2001;
+  options.closed_icon = 2002;
+  options.hover_bleed = 6;
+  options.label_always_bright = 1;
+  options.icon_inset = 10;
+  options.icon_size = 12;
+  icon_count = 0;
+  ta_input_mousemove(ctx, 50, 94);
+  begin(ctx);
+  changed = ta_ui_section_header_ex(ctx, ui, rect, "Section", &open, 920,
+    &options);
+  end(ctx);
+  assert(changed == 0);
+  assert(last_icon == 2001);
+  ta_input_mousedown(ctx, 50, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_section_header_ex(ctx, ui, rect, "Section", &open, 920, &options);
+  end(ctx);
+  ta_input_mouseup(ctx, 50, 94, TA_MOUSE_LEFT);
+  begin(ctx);
+  changed = ta_ui_section_header_ex(ctx, ui, rect, "Section", &open, 920,
+    &options);
+  end(ctx);
+  assert(changed == 1 && open == 0);
+  begin(ctx);
+  ta_ui_section_header_ex(ctx, ui, rect, "Section", &open, 920, &options);
+  end(ctx);
+  assert(last_icon == 2002);
+}
+
+static void test_number_property_row(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 240, 200, 28);
+  ta_UiNumberInputConfig config;
+  char buffer[32] = "";
+  float value = 12.0f;
+  const ta_AccessibilityNode *node;
+  int res;
+
+  memset(&config, 0, sizeof(config));
+  config.minimum = 0.0f;
+  config.maximum = 600.0f;
+  config.step = 1.0f;
+  config.precision = 0;
+  config.decimal_separator = '.';
+  config.label = "Width";
+  config.suffix = "%";
+
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  assert(strcmp(buffer, "12") == 0);
+  node = ta_accessibility_find_node(ctx, 960);
+  assert(node && strcmp(node->label, "Width") == 0);
+  assert(node->has_numeric_value && node->numeric_value == 12.0f);
+  assert(node->numeric_maximum == 600.0f);
+
+  /* Scrubbing over the label strip changes the value. */
+  ta_input_mousemove(ctx, rect.x + 8, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  ta_input_mousedown(ctx, rect.x + 8, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  ta_input_mousemove(ctx, rect.x + 16, rect.y + rect.h / 2);
+  res = frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer),
+    960);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(value - 20.0f) < 0.001f);
+  ta_input_mouseup(ctx, rect.x + 16, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+
+  /* Accessibility label and numeric range survive editing. */
+  ta_input_mousemove(ctx, rect.x + 150, rect.y + rect.h / 2);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  ta_input_mousedown(ctx, rect.x + 150, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  res = frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer),
+    960);
+  ta_input_mouseup(ctx, rect.x + 150, rect.y + rect.h / 2, TA_MOUSE_LEFT);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  assert(ctx->focus == 960);
+  node = ta_accessibility_find_node(ctx, 960);
+  assert(node && strcmp(node->label, "Width") == 0);
+  assert(node->has_numeric_value);
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer), 960);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_text(ctx, "33");
+  res = frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer),
+    960);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(value - 33.0f) < 0.001f);
+  node = ta_accessibility_find_node(ctx, 960);
+  assert(node && strcmp(node->label, "Width") == 0);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  res = frame_number(ctx, ui, rect, &value, &config, buffer, sizeof(buffer),
+    960);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(res & TA_RES_SUBMIT);
+  assert(strcmp(buffer, "33") == 0);
+  assert(ctx->focus == 0);
+}
+
+static void test_color_input_keyboard(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 200, 200, 28);
+  char hex[10] = "#FFFFFF";
+  int changed;
+  ta_set_focus(ctx, 970);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == 970);
+
+  /* Arrow keys move the active swatch; Enter commits it. */
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(ctx->ui_color_active == 1);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  changed = ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(changed == 1);
+  assert(strcmp(hex, "#000000") == 0);
+  assert(ctx->ui_popup_owner == 0);
+
+  /* Escape closes without changing the value. */
+  ta_set_focus(ctx, 970);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  begin(ctx);
+  ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  assert(ctx->ui_popup_owner == 970);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  begin(ctx);
+  changed = ta_ui_color_input(ctx, ui, rect, "Color", hex, sizeof(hex), 970);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(changed == 0);
+  assert(strcmp(hex, "#000000") == 0);
+  assert(ctx->ui_popup_owner == 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -3096,6 +3406,11 @@ int main(void) {
   test_menu_submenu(ctx, &ui);
   test_tooltip(ctx, &ui);
   test_icon_dispatch(ctx, &ui);
+  test_button_extensions(ctx, &ui);
+  test_interactive_control(ctx, &ui);
+  test_section_header_options(ctx, &ui);
+  test_number_property_row(ctx, &ui);
+  test_color_input_keyboard(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
     " slider, number, radio, radio group, select, input, icons\n");
