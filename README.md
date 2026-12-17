@@ -149,9 +149,15 @@ the component kit for its inspector gallery and control surfaces.
   drag-scrub from the left strip and step with Up/Down, Page Up/Page Down (10x)
   and an Alt/Option fine step, and can format with a locale decimal separator
   through `ta_ui_number_input_ex`. `ta_ui_slider_ex` draws a filled track with
-  optional hashmarks and a thumb and honors focus/keyboard step changes.
-  `ta_ui_color_input` opens a palette popup; `ta_ui_toggle_group` is a single
-  segmented control with arrow-key navigation. Tab order is explicit through
+  optional hashmarks and a thumb and honors focus/keyboard step changes;
+  `ta_ui_scrubber` provides the bare slider surface (including a visible
+  sub-range for scrollable surfaces and a hidden-track mode for custom
+  rulers), and `ta_ui_vertical_gradient` batches multi-stop gradients into a
+  few rounded-rect commands. `ta_ui_interactive` is the reusable focus,
+  pointer, keyboard and accessibility contract for custom-drawn cards and
+  tiles. `ta_ui_color_input` opens a keyboard-navigable palette popup;
+  `ta_ui_toggle_group` is a single segmented control with arrow-key
+  navigation. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
   with arrow-key selection over its caller-laid-out rows. Tab pills slide
