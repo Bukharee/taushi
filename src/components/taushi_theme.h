@@ -69,6 +69,11 @@ typedef struct {
   int pad_y;
   int gap;
   int icon_size;
+
+  /* Motion durations in seconds. Zero duration snaps immediately. */
+  float motion_fast;      /* hover/press feedback (0.10) */
+  float motion_control;   /* tabs, segmented indicators, toggles (0.18) */
+  float motion_overlay;   /* popups, dialogs, tooltips (0.24) */
 } ta_UiTheme;
 
 /* Neutral defaults. Rounded, but without the editor's green accent. */

@@ -115,7 +115,7 @@ static ta_Rect tab_rect(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 
 static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, const ta_Rect *rects, int count, const void *key,
-  int active)
+  int active, double duration)
 {
   ta_TabMotionState *state = tab_motion_get(ctx, key);
   ta_Rect target = tab_rect(ctx, ui, rect, labels, rects, active);
@@ -124,15 +124,16 @@ static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   double elapsed;
   float t;
   if (!state) { return target; }
-  if (state->count != count) {
+  if (state->count != count || duration <= 0.0 || ctx->reduced_motion) {
     state->count = count;
     state->to_index = active;
     state->from_rect = target;
     state->current_rect = target;
     state->start_time = ctx->time;
-    state->duration = 0.14;
+    state->duration = duration > 0.0 ? duration : 0.0;
     return target;
   }
+  state->duration = duration;
   previous_target = tab_rect(ctx, ui, rect, labels, rects, state->to_index);
   if (ctx->time <= 0.0 || state->duration <= 0.0) {
     t = 1.0f;
@@ -197,7 +198,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   {
     ta_Rect pill = tab_motion_update(ctx, ui, rect, labels, rects, count, active,
-      *active);
+      *active, (double) t->motion_control);
     ta_Color shadow = t->shadow;
     shadow.a = 22;
     ta_draw_rect(ctx, ta_rect(pill.x + 5, pill.y + pill.h,

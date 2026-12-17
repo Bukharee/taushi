@@ -285,6 +285,17 @@ void ta_set_time(ta_Context *context, double seconds) {
 }
 
 
+void ta_set_reduced_motion(ta_Context *context, int reduced) {
+  if (!context) { return; }
+  context->reduced_motion = reduced ? 1 : 0;
+}
+
+
+int ta_get_reduced_motion(const ta_Context *context) {
+  return context ? context->reduced_motion : 0;
+}
+
+
 int ta_needs_frame(const ta_Context *context) {
   int index;
   if (!context) { return 0; }
@@ -302,6 +313,14 @@ int ta_needs_frame(const ta_Context *context) {
     if (context->time < context->slider_motions[index].start_time +
         context->slider_motions[index].duration) {
       return 1;
+    }
+  }
+  if (!context->reduced_motion) {
+    for (index = 0; index < context->toggle_motion_count; index++) {
+      if (context->time < context->toggle_motions[index].start_time +
+          context->toggle_motions[index].duration) {
+        return 1;
+      }
     }
   }
   return 0;

@@ -3710,6 +3710,74 @@ static void test_number_finalize_and_queue(ta_Context *ctx, const ta_Ui *ui) {
   assert(strcmp(buffer, "0.0") == 0);
 }
 
+static ta_ToggleMotionState *find_toggle_motion(ta_Context *ctx,
+  const void *key)
+{
+  int index;
+  for (index = 0; index < ctx->toggle_motion_count; index++) {
+    if (ctx->toggle_motions[index].key == key) {
+      return &ctx->toggle_motions[index];
+    }
+  }
+  return NULL;
+}
+
+static void test_toggle_group_motion(ta_Context *ctx, const ta_Ui *ui) {
+  static int selected;
+  const char *const labels[3] = { "Left", "Center", "Right" };
+  ta_Rect rect = ta_rect(0, 160, 200, 28);
+  ta_ToggleMotionState *state;
+  ta_Rect start;
+  int mid_x;
+  int end_x;
+
+  selected = 0;
+  ta_set_time(ctx, 3.0);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 1501);
+  end(ctx);
+  state = find_toggle_motion(ctx, &selected);
+  assert(state && state->to_index == 0);
+  start = state->current_rect;
+
+  selected = 1;
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 1501);
+  end(ctx);
+  assert(state->to_index == 1);
+  assert(state->current_rect.x == start.x);
+  assert(ta_needs_frame(ctx));
+
+  ta_set_time(ctx, 3.09);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 1501);
+  end(ctx);
+  mid_x = state->current_rect.x;
+  assert(mid_x > start.x);
+
+  ta_set_time(ctx, 3.2);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 1501);
+  end(ctx);
+  end_x = state->current_rect.x;
+  assert(end_x > mid_x);
+  assert(!ta_needs_frame(ctx));
+
+  /* Reduced motion snaps the pill to the new segment without requesting
+  ** another frame. */
+  selected = 2;
+  ta_set_time(ctx, 3.3);
+  ta_set_reduced_motion(ctx, 1);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 1501);
+  end(ctx);
+  assert(state->to_index == 2);
+  assert(state->current_rect.x > end_x);
+  assert(!ta_needs_frame(ctx));
+  ta_set_reduced_motion(ctx, 0);
+  ta_set_time(ctx, 0.0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -3766,6 +3834,7 @@ int main(void) {
   test_scrubber(ctx, &ui);
   test_toggle_group(ctx, &ui);
   test_toggle_group_fills_cluster(ctx, &ui);
+  test_toggle_group_motion(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_long_list(ctx, &ui);

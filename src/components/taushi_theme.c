@@ -208,6 +208,9 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->pad_y = 6;
   t->gap = 8;
   t->icon_size = 16;
+  t->motion_fast = 0.10f;
+  t->motion_control = 0.18f;
+  t->motion_overlay = 0.24f;
 }
 
 void ta_ui_theme_areator_dark(ta_UiTheme *t) {
@@ -260,6 +263,9 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->pad_y = 6;
   t->gap = 8;
   t->icon_size = 14;
+  t->motion_fast = 0.10f;
+  t->motion_control = 0.18f;
+  t->motion_overlay = 0.24f;
 }
 
 void ta_ui_theme_apply(ta_Context *ctx, const ta_UiTheme *t) {

@@ -184,6 +184,7 @@ enum {
 #define TA_ACCESSIBILITY_GROUP_DEPTH 16
 #define TA_TAB_MOTION_CAPACITY 8
 #define TA_SLIDER_MOTION_CAPACITY 16
+#define TA_TOGGLE_MOTION_CAPACITY 8
 
 typedef struct {
   const void *key;
@@ -203,6 +204,16 @@ typedef struct {
   double start_time;
   double duration;
 } ta_SliderMotionState;
+
+typedef struct {
+  const void *key;
+  int to_index;
+  int count;
+  ta_Rect from_rect;
+  ta_Rect current_rect;
+  double start_time;
+  double duration;
+} ta_ToggleMotionState;
 
 /*
 ** Ordered semantic edit commands. Hosts translate platform key bindings into
@@ -765,6 +776,11 @@ struct ta_Context {
   int tab_motion_count;
   ta_SliderMotionState slider_motions[TA_SLIDER_MOTION_CAPACITY];
   int slider_motion_count;
+  ta_ToggleMotionState toggle_motions[TA_TOGGLE_MOTION_CAPACITY];
+  int toggle_motion_count;
+  /* Host opt-in reduced motion: structural motion snaps instead of sliding.
+  ** Tooltip delays still apply; only travel/scale animation is suppressed. */
+  int reduced_motion;
   /* Themed popup lists (select and menu): keyboard-active row, distinct from
   ** the committed caller value, plus a shared fixed type-ahead prefix. Only
   ** one popup is open at a time, so one prefix buffer serves both. */
@@ -834,6 +850,10 @@ void ta_end(ta_Context *context);
 /* Set the current frame time in seconds. Hosts call this once per frame from
 ** their own clock; headless tests advance it explicitly. */
 void ta_set_time(ta_Context *context, double seconds);
+/* Tell the component kit to snap sliding indicators and similar travel
+** instead of animating them. Pointer-driven values are never delayed. */
+void ta_set_reduced_motion(ta_Context *context, int reduced);
+int ta_get_reduced_motion(const ta_Context *context);
 /* True when a time-driven UI transition is still pending: a tooltip delay, a
 ** tab/slider ease, or another component's motion state. A host that sleeps
 ** when nothing paints should keep its animation timer alive while this

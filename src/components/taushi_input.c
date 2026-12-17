@@ -859,7 +859,7 @@ static float slider_motion_pct(ta_Context *ctx, const void *key,
     state->start_time = ctx->time;
     return target;
   }
-  if (snap || ctx->time <= 0.0) {
+  if (snap || ctx->time <= 0.0 || ctx->reduced_motion) {
     state->from_pct = target;
     state->to_pct = target;
     state->current_pct = target;

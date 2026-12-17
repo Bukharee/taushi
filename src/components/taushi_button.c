@@ -274,6 +274,68 @@ int ta_ui_interactive(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return activated ? TA_RES_ACTIVE : 0;
 }
 
+static ta_ToggleMotionState *toggle_motion_get(ta_Context *ctx,
+  const void *key)
+{
+  int index;
+  for (index = 0; index < ctx->toggle_motion_count; index++) {
+    if (ctx->toggle_motions[index].key == key) {
+      return &ctx->toggle_motions[index];
+    }
+  }
+  if (ctx->toggle_motion_count < TA_TOGGLE_MOTION_CAPACITY) {
+    ta_ToggleMotionState *state =
+      &ctx->toggle_motions[ctx->toggle_motion_count++];
+    memset(state, 0, sizeof(*state));
+    state->key = key;
+    return state;
+  }
+  return NULL;
+}
+
+static ta_Rect toggle_motion_rect(ta_Context *ctx, const void *key,
+  const ta_Rect *targets, int count, int selected, double duration)
+{
+  ta_ToggleMotionState *state;
+  ta_Rect target;
+  float t;
+  double elapsed;
+  if (!targets || count <= 0 || selected < 0 || selected >= count) {
+    return ta_rect(0, 0, 0, 0);
+  }
+  target = targets[selected];
+  state = toggle_motion_get(ctx, key);
+  if (!state) { return target; }
+  if (state->count != count || state->duration <= 0.0 ||
+      ctx->time <= 0.0 || ctx->reduced_motion) {
+    state->count = count;
+    state->to_index = selected;
+    state->from_rect = target;
+    state->current_rect = target;
+    state->start_time = ctx->time;
+    state->duration = duration;
+    return target;
+  }
+  state->duration = duration;
+  if (state->to_index != selected) {
+    state->from_rect = state->current_rect;
+    state->to_index = selected;
+    state->start_time = ctx->time;
+  }
+  elapsed = ctx->time - state->start_time;
+  t = (float) (elapsed / state->duration);
+  if (t < 0.0f) { t = 0.0f; }
+  if (t > 1.0f) { t = 1.0f; }
+  t = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+  state->current_rect = ta_rect(
+    state->from_rect.x + (int) ((target.x - state->from_rect.x) * t),
+    state->from_rect.y + (int) ((target.y - state->from_rect.y) * t),
+    state->from_rect.w + (int) ((target.w - state->from_rect.w) * t),
+    state->from_rect.h + (int) ((target.h - state->from_rect.h) * t));
+  if (t >= 1.0f) { state->current_rect = target; }
+  return state->current_rect;
+}
+
 int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const char *const *labels, int count, int *selected,
   ta_Id id)
@@ -345,28 +407,12 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             cluster.w / count, cluster.h);
       ta_Id segment_id = base_id ^
         ((ta_Id) (index + 1) * 0x9e3779b9u);
-      int hovered;
       if (index < TA_MAX_WIDTHS) {
         segment_ids[index] = segment_id;
         segment_rects[index] = segment;
       }
       ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
-      hovered = ctx->hover == segment_id;
-      if (hovered) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
-      if (*selected == index) {
-        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
-          t->surface_pressed);
-      } else if (hovered) {
-        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
-          t->surface_hover);
-      }
-      ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
-        *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
-      if (ctx->focus == segment_id && ctx->focus_visible &&
-          t->focus_width > 0) {
-        ta_ui_focus_outline(ctx, tui_inset(segment, 2),
-          (float) t->radius_sm, t->focus_width, t->focus_ring);
-      }
+      if (ctx->hover == segment_id) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
       if (ta_accessibility_consume_press(ctx, segment_id) ||
           (ta_control_released(ctx, segment_id, segment) &&
            *selected != index)) {
@@ -398,6 +444,45 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             ((ta_Id) (next + 1) * 0x9e3779b9u));
           changed = 1;
         }
+      }
+    }
+    /* Hover surfaces first, then the sliding selected pill, then labels and
+    ** focus rings so the selected indicator never hides either. */
+    for (index = 0; index < count; index++) {
+      ta_Rect segment = solved
+        ? segments[index]
+        : ta_rect(cluster.x + cluster.w * index / count, cluster.y,
+            cluster.w / count, cluster.h);
+      ta_Id segment_id = base_id ^
+        ((ta_Id) (index + 1) * 0x9e3779b9u);
+      if (*selected != index && ctx->hover == segment_id) {
+        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+          t->surface_hover);
+      }
+    }
+    if (solved) {
+      ta_Rect pill = toggle_motion_rect(ctx, selected, segment_rects, count,
+        *selected, (double) t->motion_control);
+      ta_ui_round_rect(ctx, tui_inset(pill, 2), (float) t->radius_sm,
+        t->surface_pressed);
+    }
+    for (index = 0; index < count; index++) {
+      ta_Rect segment = solved
+        ? segments[index]
+        : ta_rect(cluster.x + cluster.w * index / count, cluster.y,
+            cluster.w / count, cluster.h);
+      ta_Id segment_id = base_id ^
+        ((ta_Id) (index + 1) * 0x9e3779b9u);
+      if (!solved && *selected == index) {
+        ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
+          t->surface_pressed);
+      }
+      ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
+        *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
+      if (ctx->focus == segment_id && ctx->focus_visible &&
+          t->focus_width > 0) {
+        ta_ui_focus_outline(ctx, tui_inset(segment, 2),
+          (float) t->radius_sm, t->focus_width, t->focus_ring);
       }
     }
   }
