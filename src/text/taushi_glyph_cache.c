@@ -24,6 +24,7 @@ typedef struct {
 
 typedef struct {
   unsigned char *pixels;
+  uint32_t format;
   uint32_t x;
   uint32_t y;
   uint32_t shelf;
@@ -49,6 +50,7 @@ struct ta_GlyphCache {
   uint32_t entry_mask;
   TaGlyphPage *pages;
   unsigned char *page_pixels;
+  unsigned char *color_page_pixels;
   unsigned char *scratch;
   uint32_t pages_used;
   int packer;
@@ -75,17 +77,20 @@ static ta_GlyphCacheConfig normalize_config(const ta_GlyphCacheConfig *in) {
   if (in) {
     c = *in;
   } else {
+    memset(&c, 0, sizeof(c));
     c.glyph_capacity = TA_GLYPH_CACHE_DEFAULT_GLYPHS;
     c.page_capacity = TA_GLYPH_CACHE_DEFAULT_PAGES;
     c.page_width = TA_GLYPH_CACHE_DEFAULT_PAGE_SIZE;
     c.page_height = TA_GLYPH_CACHE_DEFAULT_PAGE_SIZE;
     c.scratch_pixels = TA_GLYPH_CACHE_DEFAULT_SCRATCH;
   }
+  if (c.color_page_capacity == 0) { c.color_page_capacity = 1; }
   return c;
 }
 
 static int config_valid(const ta_GlyphCacheConfig *c) {
   return c->glyph_capacity > 0 && c->page_capacity > 0 &&
+    c->color_page_capacity > 0 &&
     c->page_width > 2 && c->page_height > 2 &&
     c->scratch_pixels > 0;
 }
@@ -129,9 +134,14 @@ size_t ta_glyph_cache_memory_required(const ta_GlyphCacheConfig *config) {
   pixels = (size_t) c.page_width * c.page_height;
   n += align_size(sizeof(ta_GlyphCache));
   n += align_size(sizeof(TaGlyphEntry) * (size_t) next_pow2(c.glyph_capacity));
-  n += align_size(sizeof(TaGlyphPage) * (size_t) c.page_capacity);
+  n += align_size(sizeof(TaGlyphPage) *
+    (size_t) (c.page_capacity + c.color_page_capacity));
   n += align_size(pixels * (size_t) c.page_capacity);
-  n += align_size((size_t) c.scratch_pixels);
+  n += align_size(pixels * 4u * (size_t) c.color_page_capacity);
+  /* Scratch is sized in pixels and holds up to four bytes per pixel so an
+  ** RGBA8 color glyph fits. A8 rasterization still uses scratch_pixels as its
+  ** byte budget to keep the documented single-glyph limit. */
+  n += align_size((size_t) c.scratch_pixels * 4u);
   return n;
 }
 
@@ -156,12 +166,15 @@ ta_GlyphCache *ta_glyph_cache_create(ta_MemoryArena *arena,
   cache->entry_mask = entries - 1;
   cache->last_error = TA_TEXT_OK;
   cache->entries = ta_push_array(arena, TaGlyphEntry, entries);
-  cache->pages = ta_push_array(arena, TaGlyphPage, c.page_capacity);
+  cache->pages = ta_push_array(arena, TaGlyphPage,
+    c.page_capacity + c.color_page_capacity);
   pixels = (size_t) c.page_width * c.page_height;
   cache->page_pixels = ta_push_bytes(arena, pixels * (size_t) c.page_capacity);
-  cache->scratch = ta_push_bytes(arena, c.scratch_pixels);
+  cache->color_page_pixels = ta_push_bytes(arena,
+    pixels * 4u * (size_t) c.color_page_capacity);
+  cache->scratch = ta_push_bytes(arena, (size_t) c.scratch_pixels * 4u);
   if (!cache->entries || !cache->pages || !cache->page_pixels ||
-      !cache->scratch) {
+      !cache->color_page_pixels || !cache->scratch) {
     ta_arena_set_pos(arena, before);
     return NULL;
   }
@@ -218,7 +231,9 @@ int ta_glyph_cache_page_info(const ta_GlyphCache *cache, uint32_t page,
   p = &cache->pages[page];
   out->width = cache->config.page_width;
   out->height = cache->config.page_height;
-  out->pitch = cache->config.page_width;
+  out->format = p->format;
+  out->pitch = cache->config.page_width *
+    (p->format == TA_GLYPH_FORMAT_RGBA8 ? 4u : 1u);
   out->pixels = p->pixels;
   out->revision = p->revision;
   out->dirty = p->dirty;
@@ -348,7 +363,9 @@ static int pack_into_page(ta_GlyphCache *cache, uint32_t page_index,
   return 1;
 }
 
-static int evict_page(ta_GlyphCache *cache, uint32_t *out_page) {
+static int evict_page(ta_GlyphCache *cache, uint32_t format,
+  uint32_t *out_page)
+{
   uint32_t index;
   uint32_t chosen = 0xffffffffu;
   uint32_t oldest_used = 0xffffffffu;
@@ -356,6 +373,7 @@ static int evict_page(ta_GlyphCache *cache, uint32_t *out_page) {
   size_t pixels;
   for (index = 0; index < cache->pages_used; index++) {
     TaGlyphPage *candidate = &cache->pages[index];
+    if (candidate->format != format) { continue; }
     if (cache->frame > 0 && candidate->touched_frame == cache->frame) {
       continue;
     }
@@ -374,6 +392,7 @@ static int evict_page(ta_GlyphCache *cache, uint32_t *out_page) {
     }
   }
   pixels = (size_t) cache->config.page_width * cache->config.page_height;
+  if (format == TA_GLYPH_FORMAT_RGBA8) { pixels *= 4u; }
   memset(page->pixels, 0, pixels);
   reset_page_space(cache, page);
   page->revision++;
@@ -392,15 +411,20 @@ static int evict_page(ta_GlyphCache *cache, uint32_t *out_page) {
 }
 
 static int pack_glyph(ta_GlyphCache *cache, uint32_t w, uint32_t h,
-  uint32_t *out_page, uint32_t *out_x, uint32_t *out_y)
+  uint32_t format, uint32_t *out_page, uint32_t *out_x, uint32_t *out_y)
 {
   uint32_t i;
+  uint32_t same_format = 0;
+  size_t pixels = (size_t) cache->config.page_width *
+    cache->config.page_height;
   if (w + TA_GLYPH_PAD * 2 > cache->config.page_width ||
       h + TA_GLYPH_PAD * 2 > cache->config.page_height) {
     return 0;
   }
   for (i = 0; i < cache->pages_used; i++) {
     TaGlyphPage *page = &cache->pages[i];
+    if (page->format != format) { continue; }
+    same_format++;
     if (pack_into_page(cache, i, w, h, out_x, out_y)) {
       page->last_used = tick(cache);
       page->touched_frame = cache->frame;
@@ -408,12 +432,19 @@ static int pack_glyph(ta_GlyphCache *cache, uint32_t w, uint32_t h,
       return 1;
     }
   }
-  if (cache->pages_used < cache->config.page_capacity) {
+  if ((format == TA_GLYPH_FORMAT_RGBA8 &&
+       same_format < cache->config.color_page_capacity) ||
+      (format != TA_GLYPH_FORMAT_RGBA8 &&
+       same_format < cache->config.page_capacity)) {
     TaGlyphPage *page = &cache->pages[cache->pages_used];
     memset(page, 0, sizeof(*page));
-    page->pixels = cache->page_pixels +
-      (size_t) cache->pages_used * cache->config.page_width *
-      cache->config.page_height;
+    page->format = format;
+    if (format == TA_GLYPH_FORMAT_RGBA8) {
+      page->pixels = cache->color_page_pixels + (size_t) same_format *
+        pixels * 4u;
+    } else {
+      page->pixels = cache->page_pixels + (size_t) same_format * pixels;
+    }
     page->revision = 1;
     reset_page_space(cache, page);
     if (!pack_into_page(cache, cache->pages_used, w, h, out_x, out_y)) {
@@ -425,10 +456,10 @@ static int pack_glyph(ta_GlyphCache *cache, uint32_t w, uint32_t h,
     cache->pages_used++;
     return 1;
   }
-  /* Full: recycle the coldest page that was not written this frame. */
+  /* Full for this format: recycle the coldest page not written this frame. */
   {
     uint32_t page_index = 0;
-    if (evict_page(cache, &page_index)) {
+    if (evict_page(cache, format, &page_index)) {
       if (pack_into_page(cache, page_index, w, h, out_x, out_y)) {
         *out_page = page_index;
         return 1;
@@ -456,23 +487,36 @@ static int rasterize(ta_GlyphCache *cache, ta_FontFaceId face,
   out->pixel_capacity = cache->config.scratch_pixels;
   res = ta_text_engine_rasterize_glyph(cache->engine, face, &desc, out);
   if (res == TA_TEXT_ERROR_OVERFLOW) {
-    size_t need = (size_t) out->pitch * out->height;
-    if (need > 0 && need <= cache->config.scratch_pixels) {
+    size_t scratch_bytes = (size_t) cache->config.scratch_pixels * 4u;
+    size_t required = (size_t) out->width * out->height *
+      (out->format == TA_GLYPH_FORMAT_RGBA8 ? 4u : 1u);
+    if (required > 0 && required <= scratch_bytes &&
+        (out->format == TA_GLYPH_FORMAT_RGBA8 ||
+         required <= cache->config.scratch_pixels)) {
+      uint32_t need_format = out->format;
       memset(out, 0, sizeof(*out));
       out->pixels = cache->scratch;
-      out->pixel_capacity = cache->config.scratch_pixels;
+      out->pixel_capacity = need_format == TA_GLYPH_FORMAT_RGBA8
+        ? (uint32_t) scratch_bytes : cache->config.scratch_pixels;
       res = ta_text_engine_rasterize_glyph(cache->engine, face, &desc, out);
     }
   }
   if (res != TA_TEXT_OK) { return res; }
-  if (out->format != TA_GLYPH_FORMAT_A8) {
+  if (out->format != TA_GLYPH_FORMAT_A8 &&
+      out->format != TA_GLYPH_FORMAT_RGBA8) {
     return TA_TEXT_ERROR_BACKEND;
   }
   if (out->width == 0 || out->height == 0) {
     out->pitch = 0;
     return TA_TEXT_OK;
   }
-  if (!out->pixels || out->pitch < out->width ||
+  if (out->format == TA_GLYPH_FORMAT_RGBA8) {
+    size_t scratch_bytes = (size_t) cache->config.scratch_pixels * 4u;
+    if (!out->pixels || (size_t) out->pitch < (size_t) out->width * 4u ||
+        (size_t) out->pitch * out->height > scratch_bytes) {
+      return TA_TEXT_ERROR_BACKEND;
+    }
+  } else if (!out->pixels || out->pitch < out->width ||
       (size_t) out->pitch * out->height > cache->config.scratch_pixels) {
     return TA_TEXT_ERROR_BACKEND;
   }
@@ -547,16 +591,22 @@ int ta_glyph_cache_get_subpixel(ta_GlyphCache *cache, ta_FontFaceId face,
   out->advance = bitmap.advance;
   out->width = bitmap.width;
   out->height = bitmap.height;
+  out->format = bitmap.format;
   if (bitmap.width > 0 && bitmap.height > 0) {
-    if (!pack_glyph(cache, bitmap.width, bitmap.height, &page_index, &x, &y)) {
+    uint32_t bytes_per_pixel =
+      bitmap.format == TA_GLYPH_FORMAT_RGBA8 ? 4u : 1u;
+    if (!pack_glyph(cache, bitmap.width, bitmap.height, bitmap.format,
+        &page_index, &x, &y)) {
       cache->last_error = TA_TEXT_ERROR_CAPACITY;
       cache->stats.failures++;
       return TA_TEXT_ERROR_CAPACITY;
     }
     page = &cache->pages[page_index];
     for (row = 0; row < bitmap.height; row++) {
-      memcpy(page->pixels + (size_t) (y + row) * cache->config.page_width + x,
-        bitmap.pixels + (size_t) row * bitmap.pitch, bitmap.width);
+      unsigned char *destination = page->pixels +
+        ((size_t) (y + row) * cache->config.page_width + x) * bytes_per_pixel;
+      memcpy(destination, bitmap.pixels + (size_t) row * bitmap.pitch,
+        (size_t) bitmap.width * bytes_per_pixel);
     }
     mark_dirty(page, (int32_t) x, (int32_t) y,
       (int32_t) bitmap.width, (int32_t) bitmap.height);

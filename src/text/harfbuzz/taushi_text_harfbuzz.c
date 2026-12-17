@@ -459,6 +459,50 @@ static void ta_hb_copy_mono(const FT_Bitmap *bitmap, uint8_t *pixels,
   }
 }
 
+static void ta_hb_copy_bgra(const FT_Bitmap *bitmap, uint8_t *pixels,
+  uint32_t width, uint32_t height)
+{
+  ptrdiff_t stride = (ptrdiff_t) bitmap->pitch;
+  uint32_t y;
+  for (y = 0; y < height; y++) {
+    const uint8_t *source;
+    uint8_t *row = pixels + (size_t) y * width * 4u;
+    uint32_t x;
+    if (stride >= 0) {
+      source = bitmap->buffer + (ptrdiff_t) y * stride;
+    } else {
+      source = bitmap->buffer + (ptrdiff_t) (height - 1 - y) * (-stride);
+    }
+    for (x = 0; x < width; x++) {
+      uint32_t blue = source[x * 4u + 0u];
+      uint32_t green = source[x * 4u + 1u];
+      uint32_t red = source[x * 4u + 2u];
+      uint32_t alpha = source[x * 4u + 3u];
+      if (alpha == 0) {
+        row[x * 4u + 0u] = 0;
+        row[x * 4u + 1u] = 0;
+        row[x * 4u + 2u] = 0;
+        row[x * 4u + 3u] = 0;
+        continue;
+      }
+      /* FreeType color bitmaps are premultiplied BGRA; Taushi textures carry
+      ** straight RGBA so tinting and alpha blending stay consistent. */
+      if (alpha < 255u) {
+        red = (red * 255u + alpha / 2u) / alpha;
+        green = (green * 255u + alpha / 2u) / alpha;
+        blue = (blue * 255u + alpha / 2u) / alpha;
+        if (red > 255u) { red = 255u; }
+        if (green > 255u) { green = 255u; }
+        if (blue > 255u) { blue = 255u; }
+      }
+      row[x * 4u + 0u] = (uint8_t) red;
+      row[x * 4u + 1u] = (uint8_t) green;
+      row[x * 4u + 2u] = (uint8_t) blue;
+      row[x * 4u + 3u] = (uint8_t) alpha;
+    }
+  }
+}
+
 static int ta_hb_rasterize(void *user, void *face_pointer,
   const ta_GlyphRasterDesc *desc, ta_GlyphBitmap *out)
 {
@@ -500,7 +544,7 @@ static int ta_hb_rasterize(void *user, void *face_pointer,
     FT_Int32 load_flags = FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL |
       FT_LOAD_COLOR;
     if (desc->flags & TA_GLYPH_RASTER_UNHINTED) {
-      load_flags = FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_COLOR;
+      load_flags = FT_LOAD_NO_HINTING | FT_LOAD_COLOR;
     } else if (desc->flags & TA_GLYPH_RASTER_LIGHT_HINT) {
       load_flags = FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR;
     }
@@ -543,11 +587,19 @@ static int ta_hb_rasterize(void *user, void *face_pointer,
     return TA_TEXT_OK;
   }
   if (bitmap->pixel_mode == FT_PIXEL_MODE_BGRA) {
-    /* Color glyphs are not faked as coverage. */
-    out->width = 0;
-    out->height = 0;
-    out->pitch = 0;
-    return TA_TEXT_ERROR_BACKEND;
+    out->format = TA_GLYPH_FORMAT_RGBA8;
+    out->pitch = width * 4u;
+    if ((size_t) height != 0 &&
+        (size_t) width > SIZE_MAX / ((size_t) height * 4u)) {
+      return TA_TEXT_ERROR_OVERFLOW;
+    }
+    required = (size_t) width * (size_t) height * 4u;
+    if (required > (size_t) out->pixel_capacity || !out->pixels) {
+      return TA_TEXT_ERROR_OVERFLOW;
+    }
+    if (!bitmap->buffer) { return TA_TEXT_ERROR_BACKEND; }
+    ta_hb_copy_bgra(bitmap, out->pixels, width, height);
+    return TA_TEXT_OK;
   }
   if (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY &&
       bitmap->pixel_mode != FT_PIXEL_MODE_MONO) {

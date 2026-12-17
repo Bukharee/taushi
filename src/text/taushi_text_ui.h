@@ -33,7 +33,7 @@ typedef struct {
   ta_FontFaceId face;
   float size;                  /* logical points */
   float scale;                 /* device pixels per point */
-  uint32_t page_capacity;      /* >= ta_glyph_cache page capacity in use */
+  uint32_t page_capacity;      /* total textures: A8 pages + color pages */
 } ta_TextUiConfig;
 
 ta_TextUi *ta_text_ui_create(ta_MemoryArena *arena,

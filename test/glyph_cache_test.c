@@ -70,6 +70,29 @@ static int mock_rasterize(void *user, void *face,
   uint32_t row, col;
   (void) user;
   (void) face;
+  if (desc->glyph == 0x1F600u) {
+    out->width = 4;
+    out->height = 3;
+    out->pitch = 16;
+    out->bearing_x = 0;
+    out->bearing_y = 3;
+    out->advance = 5.0f;
+    out->format = TA_GLYPH_FORMAT_RGBA8;
+    if ((size_t) out->pitch * out->height > out->pixel_capacity ||
+        !out->pixels) {
+      return TA_TEXT_ERROR_OVERFLOW;
+    }
+    for (row = 0; row < out->height; row++) {
+      for (col = 0; col < out->width; col++) {
+        unsigned char *pixel = out->pixels + row * out->pitch + col * 4;
+        pixel[0] = (unsigned char) (10 + col);
+        pixel[1] = (unsigned char) (20 + row);
+        pixel[2] = 30;
+        pixel[3] = 255;
+      }
+    }
+    return TA_TEXT_OK;
+  }
   if (desc->glyph == ' ') { w = 0; h = 0; }
   else if (desc->glyph == 'B') { w = 8; h = 8; }
   else if (desc->glyph == 'C') { w = 8; h = 8; }
@@ -287,6 +310,44 @@ int main(void) {
     assert(info.dirty && info.dirty_x == 0 && info.dirty_y == 0 &&
       info.dirty_w == (int32_t) evict_config.page_width &&
       info.dirty_h == (int32_t) evict_config.page_height);
+  }
+
+  {
+    /* Color glyphs use separate RGBA8 pages and never alias A8 masks. */
+    ta_GlyphCache *color_cache;
+    ta_GlyphQuad mono, color, color_again;
+    ta_GlyphPageInfo mono_info, color_info;
+    color_cache = ta_glyph_cache_create(&arena, engine, &cache_config);
+    assert(color_cache);
+    assert(ta_glyph_cache_get(color_cache, face, 'A', 10.0f, 2.0f,
+      &mono) == TA_TEXT_OK);
+    assert(mono.format == TA_GLYPH_FORMAT_A8);
+    assert(ta_glyph_cache_get(color_cache, face, 0x1F600u, 10.0f, 2.0f,
+      &color) == TA_TEXT_OK);
+    assert(color.format == TA_GLYPH_FORMAT_RGBA8);
+    assert(color.page != mono.page);
+    assert(color.width == 4 && color.height == 3);
+    assert(color.u1 > color.u0 && color.v1 > color.v0);
+    assert(ta_glyph_cache_page_count(color_cache) == 2);
+    assert(ta_glyph_cache_page_info(color_cache, mono.page, &mono_info));
+    assert(ta_glyph_cache_page_info(color_cache, color.page, &color_info));
+    assert(mono_info.format == TA_GLYPH_FORMAT_A8);
+    assert(mono_info.pitch == 20);
+    assert(color_info.format == TA_GLYPH_FORMAT_RGBA8);
+    assert(color_info.pitch == 80);
+    {
+      int px = (int) ((color.u0 + color.u1) * 0.5f * 20.0f);
+      int py = (int) ((color.v0 + color.v1) * 0.5f * 20.0f);
+      const unsigned char *pixel = color_info.pixels +
+        (size_t) py * color_info.pitch + (size_t) px * 4;
+      assert(pixel[0] >= 10 && pixel[0] < 14);
+      assert(pixel[1] >= 20 && pixel[1] < 23);
+      assert(pixel[2] == 30 && pixel[3] == 255);
+    }
+    assert(ta_glyph_cache_get(color_cache, face, 0x1F600u, 10.0f, 2.0f,
+      &color_again) == TA_TEXT_OK);
+    assert(memcmp(&color, &color_again, sizeof(color)) == 0);
+    assert(ta_glyph_cache_stats(color_cache)->hits == 1);
   }
 
   printf("glyph cache ok: hits=%u misses=%u pages=%u entries=%u peak=%zu\n",

@@ -19,12 +19,12 @@
 ** dirty page rectangles to its backend textures; the frame path only reads
 ** UVs and revisions.
 **
-** Pages are A8 coverage in this version. Color-font/RGBA pages are a separate
-** backend capability, not silently converted to alpha.
+** Pages are A8 coverage for outline glyphs and RGBA8 for color glyphs
+** (BGRA/COLR/bitmap glyphs from the backend). Color glyphs live in a separate
+** fixed color-page budget and are never converted to alpha.
 **
-** There is no eviction yet: the application sizes the cache for its working
-** set. If the budget is exhausted, glyph_cache_get fails explicitly instead of
-** overwriting a glyph the GPU may still be sampling.
+** Pages and entries are recycled LRU when the fixed budget is exhausted;
+** pages written in the current frame are protected.
 */
 
 #define TA_GLYPH_PAGE_NONE 0xffffffffu
@@ -36,7 +36,9 @@ typedef struct {
   uint32_t page_capacity;
   uint32_t page_width;
   uint32_t page_height;
-  uint32_t scratch_pixels;   /* largest single rasterized glyph */
+  uint32_t scratch_pixels;   /* largest single rasterized glyph, in pixels */
+  /* Number of RGBA8 color pages. 0 selects the default of one page. */
+  uint32_t color_page_capacity;
 } ta_GlyphCacheConfig;
 
 #define TA_GLYPH_CACHE_DEFAULT_GLYPHS       2048
@@ -57,13 +59,15 @@ typedef struct {
   float advance;             /* device pixels */
   uint32_t width;
   uint32_t height;
+  uint32_t format;           /* TA_GLYPH_FORMAT_A8 or RGBA8 */
 } ta_GlyphQuad;
 
 typedef struct {
   uint32_t width;
   uint32_t height;
-  uint32_t pitch;
-  const unsigned char *pixels; /* A8 */
+  uint32_t pitch;            /* page_width * bytes per pixel */
+  uint32_t format;           /* TA_GLYPH_FORMAT_A8 or RGBA8 */
+  const unsigned char *pixels;
   uint32_t revision;
   int dirty;
   int32_t dirty_x;

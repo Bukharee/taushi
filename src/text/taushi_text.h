@@ -168,6 +168,9 @@ typedef struct {
   float x;                  /* pen x, including line alignment and offsets */
   float y;                  /* baseline y within the layout */
   float advance;            /* x advance after tracking */
+  /* Face that produced this glyph. Equals the style face unless a missing
+  ** glyph was supplied by a fallback face. */
+  ta_FontFaceId face;
 } ta_TextGlyph;
 
 typedef struct {
@@ -245,6 +248,7 @@ typedef struct {
 #define TA_TEXT_DEFAULT_STYLES        8
 #define TA_TEXT_DEFAULT_TEXT_BYTES    1024
 #define TA_TEXT_DEFAULT_FACES         16
+#define TA_TEXT_FALLBACK_CAPACITY     8
 
 /*============================================================================
 ** engine
@@ -271,6 +275,18 @@ ta_FontFaceId ta_text_face_create(ta_TextEngine *engine,
   const ta_FontDesc *desc);
 int ta_text_face_metrics(ta_TextEngine *engine, ta_FontFaceId face,
   float size, ta_FontMetrics *out);
+
+/*
+** Install an ordered fallback face chain (tried in order when the primary
+** face shapes a cluster as .notdef glyph 0). The engine copies the IDs.
+** Existing cached layouts are rebuilt against the new chain. Pass count = 0
+** to clear the chain. Returns TA_TEXT_OK or an error code.
+*/
+int ta_text_engine_set_fallbacks(ta_TextEngine *engine,
+  const ta_FontFaceId *faces, uint32_t count);
+uint32_t ta_text_engine_fallback_count(const ta_TextEngine *engine);
+ta_FontFaceId ta_text_engine_fallback_at(const ta_TextEngine *engine,
+  uint32_t index);
 
 /*
 ** Mark all cached layouts as unused. Call once at the start of a frame so the

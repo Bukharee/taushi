@@ -199,7 +199,8 @@ static int ensure_page(ta_TextUi *ui, uint32_t page) {
   memset(&desc, 0, sizeof(desc));
   desc.width = (int) info.width;
   desc.height = (int) info.height;
-  desc.format = TA_TEXTURE_R8;
+  desc.format = info.format == TA_GLYPH_FORMAT_RGBA8
+    ? TA_TEXTURE_RGBA8 : TA_TEXTURE_R8;
   desc.flags = TA_TEXTURE_SMOOTH;
   desc.native = (void*) info.pixels;
   if (!ui->backend->vt->create_texture(ui->backend, &desc, &texture)) {
@@ -232,6 +233,7 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
   uint32_t current_page = TA_GLYPH_PAGE_NONE;
   ta_TextureId current_texture = 0;
   uint32_t current_revision = 0;
+  ta_Color current_color = color;
   ta_Rect expanded = bounds;
   uint32_t i;
   (void) font;
@@ -253,9 +255,10 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
 
   for (i = 0; i < layout->glyph_count; i++) {
     const ta_TextGlyph *glyph = &layout->glyphs[i];
+    ta_FontFaceId glyph_face = glyph->face ? glyph->face : ui->face;
     ta_GlyphQuad quad;
     ta_Glyph *out;
-    int res = ta_glyph_cache_get(ui->glyphs, ui->face, glyph->glyph,
+    int res = ta_glyph_cache_get(ui->glyphs, glyph_face, glyph->glyph,
       ui->style.size, ui->scale, &quad);
     if (res != TA_TEXT_OK) {
       ui->last_error = res;
@@ -267,8 +270,8 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
     }
     if (quad.page != current_page) {
       if (pending_count > 0) {
-        ta_push_glyphs(ctx, expanded, current_texture, color, pending,
-          (int) pending_count);
+        ta_push_glyphs(ctx, expanded, current_texture, current_color,
+          pending, (int) pending_count);
         ta_texture_used(ctx, current_texture, current_revision);
         pending_count = 0;
       }
@@ -276,6 +279,8 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
       current_page = quad.page;
       current_texture = ui->page_textures[quad.page];
       current_revision = ui->page_revisions[quad.page];
+      current_color = quad.format == TA_GLYPH_FORMAT_RGBA8
+        ? ta_color(255, 255, 255, 255) : color;
     }
     out = &pending[pending_count++];
     /* Snap quad edges once here, in device pixels, so the CPU reference
@@ -295,14 +300,14 @@ static int draw_text_cb(void *user, ta_Context *ctx, ta_Font font,
     out->u1 = quad.u1;
     out->v1 = quad.v1;
     if (pending_count == (uint32_t) (sizeof(pending) / sizeof(pending[0]))) {
-      ta_push_glyphs(ctx, expanded, current_texture, color, pending,
+      ta_push_glyphs(ctx, expanded, current_texture, current_color, pending,
         (int) pending_count);
       ta_texture_used(ctx, current_texture, current_revision);
       pending_count = 0;
     }
   }
   if (pending_count > 0) {
-    ta_push_glyphs(ctx, expanded, current_texture, color, pending,
+    ta_push_glyphs(ctx, expanded, current_texture, current_color, pending,
       (int) pending_count);
     ta_texture_used(ctx, current_texture, current_revision);
   }
@@ -327,7 +332,9 @@ int ta_text_ui_prewarm_ascii(ta_TextUi *ui) {
   if (!layout) { ui->last_error = TA_TEXT_ERROR_INVALID; return 0; }
   for (i = 0; i < layout->glyph_count; i++) {
     ta_GlyphQuad quad;
-    int res = ta_glyph_cache_get(ui->glyphs, ui->face,
+    ta_FontFaceId glyph_face = layout->glyphs[i].face
+      ? layout->glyphs[i].face : ui->face;
+    int res = ta_glyph_cache_get(ui->glyphs, glyph_face,
       layout->glyphs[i].glyph, ui->style.size, ui->scale, &quad);
     if (res != TA_TEXT_OK) {
       ui->last_error = res;

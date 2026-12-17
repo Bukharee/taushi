@@ -66,9 +66,14 @@ struct ta_TextEngine {
   ta_TextEngineStats stats;
   ta_ShapedGlyph *scratch;
   uint16_t *scratch_styles;
+  ta_FontFaceId *scratch_faces;
+  ta_ShapedGlyph *fallback_scratch;
   uint32_t scratch_capacity;
   ta_FontMetrics *style_metrics;
   float *style_line_heights;
+  ta_FontFaceId fallbacks[TA_TEXT_FALLBACK_CAPACITY];
+  uint32_t fallback_count;
+  uint32_t fallback_generation;
 };
 
 typedef struct {
@@ -134,6 +139,8 @@ size_t ta_text_engine_memory_required(const ta_TextEngineConfig *config) {
   n += align_size(sizeof(TaLayoutSlot) * (size_t) c.layout_capacity);
   n += align_size(sizeof(ta_ShapedGlyph) * (size_t) c.glyphs_per_layout);
   n += align_size(sizeof(uint16_t) * (size_t) c.glyphs_per_layout);
+  n += align_size(sizeof(ta_FontFaceId) * (size_t) c.glyphs_per_layout);
+  n += align_size(sizeof(ta_ShapedGlyph) * (size_t) c.glyphs_per_layout);
   n += align_size(sizeof(ta_FontMetrics) * (size_t) c.styles_per_layout);
   n += align_size(sizeof(float) * (size_t) c.styles_per_layout);
   for (i = 0; i < c.layout_capacity; i++) {
@@ -183,13 +190,18 @@ ta_TextEngine *ta_text_engine_create(ta_MemoryArena *arena,
   engine->layout_capacity = c.layout_capacity;
   engine->scratch = ta_push_array(arena, ta_ShapedGlyph, c.glyphs_per_layout);
   engine->scratch_styles = ta_push_array(arena, uint16_t, c.glyphs_per_layout);
+  engine->scratch_faces = ta_push_array(arena, ta_FontFaceId,
+    c.glyphs_per_layout);
+  engine->fallback_scratch = ta_push_array(arena, ta_ShapedGlyph,
+    c.glyphs_per_layout);
   engine->scratch_capacity = c.glyphs_per_layout;
   engine->style_metrics = ta_push_array(arena, ta_FontMetrics,
     c.styles_per_layout);
   engine->style_line_heights = ta_push_array(arena, float,
     c.styles_per_layout);
   if (!engine->faces || !engine->layouts || !engine->scratch ||
-      !engine->scratch_styles || !engine->style_metrics ||
+      !engine->scratch_styles || !engine->scratch_faces ||
+      !engine->fallback_scratch || !engine->style_metrics ||
       !engine->style_line_heights) {
     ta_arena_set_pos(arena, before);
     return NULL;
@@ -312,6 +324,49 @@ int ta_text_face_metrics(ta_TextEngine *engine, ta_FontFaceId face_id,
     engine->last_error = res;
   }
   return res;
+}
+
+int ta_text_engine_set_fallbacks(ta_TextEngine *engine,
+  const ta_FontFaceId *faces, uint32_t count)
+{
+  ta_FontFaceId accepted[TA_TEXT_FALLBACK_CAPACITY];
+  uint32_t accepted_count = 0;
+  uint32_t i;
+  if (!engine || count > TA_TEXT_FALLBACK_CAPACITY ||
+      (count > 0 && !faces)) {
+    return TA_TEXT_ERROR_INVALID;
+  }
+  for (i = 0; i < count; i++) {
+    uint32_t existing;
+    int duplicate = 0;
+    if (faces[i] == 0 || !face_slot(engine, faces[i])) {
+      return TA_TEXT_ERROR_INVALID;
+    }
+    for (existing = 0; existing < accepted_count; existing++) {
+      if (accepted[existing] == faces[i]) { duplicate = 1; break; }
+    }
+    if (!duplicate) { accepted[accepted_count++] = faces[i]; }
+  }
+  for (i = 0; i < accepted_count; i++) {
+    engine->fallbacks[i] = accepted[i];
+  }
+  engine->fallback_count = accepted_count;
+  engine->fallback_generation++;
+  if (engine->fallback_generation == 0) {
+    engine->fallback_generation = 1;
+  }
+  return TA_TEXT_OK;
+}
+
+uint32_t ta_text_engine_fallback_count(const ta_TextEngine *engine) {
+  return engine ? engine->fallback_count : 0;
+}
+
+ta_FontFaceId ta_text_engine_fallback_at(const ta_TextEngine *engine,
+  uint32_t index)
+{
+  if (!engine || index >= engine->fallback_count) { return 0; }
+  return engine->fallbacks[index];
 }
 
 int ta_text_engine_rasterize_glyph(ta_TextEngine *engine,
@@ -538,14 +593,18 @@ static int shape_token(ta_TextEngine *engine, TaLayoutSlot *slot,
   while (cursor < end) {
     uint16_t style_index = style_at(slot, cursor);
     uint32_t chunk_end = next_style_boundary(slot, cursor, end);
+    uint32_t chunk_length;
     ta_TextRun run;
-    uint32_t count = 0;
-    float advance = 0.0f;
+    uint32_t primary_count = 0;
+    float primary_advance = 0.0f;
+    uint32_t out_start;
+    uint32_t out_index;
     uint32_t i;
     int res;
     if (chunk_end <= cursor) { chunk_end = end; }
+    chunk_length = chunk_end - cursor;
     run.text = slot->text + cursor;
-    run.length = chunk_end - cursor;
+    run.length = chunk_length;
     run.style = slot->styles[style_index];
     run.script = 0;
     run.language = 0;
@@ -553,26 +612,104 @@ static int shape_token(ta_TextEngine *engine, TaLayoutSlot *slot,
       TaFaceSlot *face = face_slot(engine, run.style.face);
       if (!face) { return TA_TEXT_ERROR_MISSING_FACE; }
       res = engine->backend->vt->shape(engine->backend->user,
-        face->backend_face, &run, &engine->scratch[used],
-        engine->scratch_capacity - used, &count, &advance);
+        face->backend_face, &run, engine->fallback_scratch,
+        engine->scratch_capacity, &primary_count, &primary_advance);
     }
     if (res == TA_TEXT_ERROR_OVERFLOW) {
       return TA_TEXT_ERROR_OVERFLOW;
     }
     if (res != TA_TEXT_OK) { return res; }
-    if (count > engine->scratch_capacity - used) {
+    if (primary_count > engine->scratch_capacity) {
       return TA_TEXT_ERROR_OVERFLOW;
     }
-    for (i = 0; i < count; i++) {
-      ta_ShapedGlyph *g = &engine->scratch[used + i];
-      g->cluster += cursor;
+    (void) primary_advance;
+    out_start = used;
+    out_index = used;
+    i = 0;
+    while (i < primary_count) {
+      uint32_t cluster = engine->fallback_scratch[i].cluster;
+      uint32_t group_end_index = i + 1;
+      uint32_t group_end = chunk_length;
+      int missing = 0;
+      uint32_t k;
+      while (group_end_index < primary_count &&
+          engine->fallback_scratch[group_end_index].cluster == cluster) {
+        group_end_index++;
+      }
+      for (k = group_end_index; k < primary_count; k++) {
+        if (engine->fallback_scratch[k].cluster > cluster) {
+          group_end = engine->fallback_scratch[k].cluster;
+          break;
+        }
+      }
+      if (cluster > chunk_length) { cluster = chunk_length; }
+      if (group_end > chunk_length) { group_end = chunk_length; }
+      if (group_end < cluster) { group_end = cluster; }
+      for (k = i; k < group_end_index; k++) {
+        if (engine->fallback_scratch[k].glyph == 0) { missing = 1; break; }
+      }
+      if (missing && group_end > cluster) {
+        uint32_t fallback_index;
+        int accepted = 0;
+        for (fallback_index = 0; fallback_index < engine->fallback_count;
+            fallback_index++) {
+          ta_FontFaceId fallback_face = engine->fallbacks[fallback_index];
+          TaFaceSlot *fallback_slot;
+          ta_TextRun fallback_run = run;
+          uint32_t fallback_count = 0;
+          float fallback_advance = 0.0f;
+          uint32_t remaining = engine->scratch_capacity - out_index;
+          int fallback_ok = 1;
+          if (fallback_face == run.style.face || remaining == 0) { continue; }
+          fallback_slot = face_slot(engine, fallback_face);
+          if (!fallback_slot) { continue; }
+          fallback_run.text = slot->text + cursor + cluster;
+          fallback_run.length = group_end - cluster;
+          fallback_run.style.face = fallback_face;
+          res = engine->backend->vt->shape(engine->backend->user,
+            fallback_slot->backend_face, &fallback_run,
+            &engine->scratch[out_index], remaining, &fallback_count,
+            &fallback_advance);
+          if (res != TA_TEXT_OK || fallback_count == 0 ||
+              fallback_count > remaining) {
+            continue;
+          }
+          for (k = 0; k < fallback_count; k++) {
+            if (engine->scratch[out_index + k].glyph == 0) {
+              fallback_ok = 0;
+              break;
+            }
+          }
+          if (!fallback_ok) { continue; }
+          for (k = 0; k < fallback_count; k++) {
+            engine->scratch[out_index + k].cluster += cursor + cluster;
+            engine->scratch_faces[out_index + k] = fallback_face;
+          }
+          out_index += fallback_count;
+          accepted = 1;
+          break;
+        }
+        if (accepted) { i = group_end_index; continue; }
+      }
+      if (out_index + (group_end_index - i) > engine->scratch_capacity) {
+        return TA_TEXT_ERROR_OVERFLOW;
+      }
+      for (k = i; k < group_end_index; k++) {
+        engine->scratch[out_index] = engine->fallback_scratch[k];
+        engine->scratch[out_index].cluster += cursor;
+        engine->scratch_faces[out_index] = run.style.face;
+        out_index++;
+      }
+      i = group_end_index;
+    }
+    for (i = out_start; i < out_index; i++) {
+      ta_ShapedGlyph *g = &engine->scratch[i];
       g->advance_x += run.style.tracking;
-      engine->scratch_styles[used + i] = style_index;
+      engine->scratch_styles[i] = style_index;
       width += g->advance_x;
     }
-    used += count;
+    used = out_index;
     cursor = chunk_end;
-    (void) advance;
   }
   *out_count = used;
   *out_width = width;
@@ -697,6 +834,7 @@ static int place_glyphs(TaBuild *b, uint32_t count, uint8_t is_space,
     dst->x = b->line_pen + src->offset_x;
     dst->y = 0.0f;
     dst->advance = src->advance_x;
+    dst->face = b->engine->scratch_faces[i];
     b->line_pen += src->advance_x;
     line_style_metrics(b, dst->style);
   }
@@ -899,6 +1037,8 @@ ta_TextLayoutId ta_text_layout_get(ta_TextEngine *engine,
     return TA_TEXT_LAYOUT_NONE;
   }
   key = layout_hash(desc);
+  key = hash_bytes(key, &engine->fallback_generation,
+    sizeof(engine->fallback_generation));
   for (i = 0; i < engine->layout_capacity; i++) {
     slot = &engine->layouts[i];
     if (slot_matches(slot, desc, key)) {

@@ -8,6 +8,7 @@
 
 typedef struct {
   float unit;
+  int kind;
 } MockFace;
 
 typedef struct {
@@ -28,8 +29,15 @@ static int mock_create_face(void *user, const ta_FontDesc *desc,
   }
   face = &b->faces[b->face_count++];
   face->unit = 6.0f;
+  face->kind = 0;
   if (desc->family && strcmp(desc->family, "wide") == 0) {
     face->unit = 10.0f;
+  } else if (desc->family && strcmp(desc->family, "fallback1") == 0) {
+    face->kind = 1;
+  } else if (desc->family && strcmp(desc->family, "fallback2") == 0) {
+    face->kind = 2;
+  } else if (desc->family && strcmp(desc->family, "empty") == 0) {
+    face->kind = 3;
   }
   *out_face = face;
   return TA_TEXT_OK;
@@ -73,7 +81,17 @@ static int mock_shape(void *user, void *face_ptr, const ta_TextRun *run,
     }
     if (glyphs && count < glyph_capacity) {
       ta_ShapedGlyph *g = &glyphs[count];
-      g->glyph = cp.codepoint;
+      if (face->kind == 0 && cp.codepoint == 0x2603) {
+        g->glyph = 0;
+      } else if (face->kind == 1) {
+        g->glyph = 0x1000u + cp.codepoint;
+      } else if (face->kind == 2) {
+        g->glyph = 0x2000u + cp.codepoint;
+      } else if (face->kind == 3) {
+        g->glyph = 0;
+      } else {
+        g->glyph = cp.codepoint;
+      }
       g->cluster = (uint32_t) offset;
       g->advance_x = advance;
       g->advance_y = 0.0f;
@@ -129,7 +147,7 @@ int main(void) {
   ta_TextEngineConfig config;
   ta_TextEngine *engine;
   ta_FontDesc font_desc;
-  ta_FontFaceId normal, wide;
+  ta_FontFaceId normal, wide, fallback1, fallback2;
   ta_TextStyle base;
   ta_TextLayoutDesc desc;
   ta_TextLayoutId id, id2, ids[4];
@@ -169,6 +187,12 @@ int main(void) {
   font_desc.family = "wide";
   wide = ta_text_face_create(engine, &font_desc);
   assert(wide != TA_FONT_FACE_NONE);
+  font_desc.family = "fallback1";
+  fallback1 = ta_text_face_create(engine, &font_desc);
+  assert(fallback1 != TA_FONT_FACE_NONE);
+  font_desc.family = "fallback2";
+  fallback2 = ta_text_face_create(engine, &font_desc);
+  assert(fallback2 != TA_FONT_FACE_NONE);
 
   base = style_for(normal, 10.0f);
   arena_before = ta_arena_pos(&arena);
@@ -422,6 +446,56 @@ int main(void) {
   desc.base_style.features = TA_TEXT_FEATURE_DEFAULT;
   id = get_layout(engine, &desc);
   assert(id != TA_TEXT_LAYOUT_NONE);
+
+  {
+    ta_FontFaceId chain[3];
+    uint32_t built_before;
+    assert(ta_text_engine_set_fallbacks(engine, NULL, 1) ==
+      TA_TEXT_ERROR_INVALID);
+    assert(ta_text_engine_set_fallbacks(engine, &fallback1, 1) ==
+      TA_TEXT_OK);
+    assert(ta_text_engine_fallback_count(engine) == 1);
+    assert(ta_text_engine_fallback_at(engine, 0) == fallback1);
+    assert(ta_text_engine_fallback_at(engine, 1) == 0);
+    chain[0] = fallback1;
+    chain[1] = fallback1;
+    chain[2] = fallback2;
+    assert(ta_text_engine_set_fallbacks(engine, chain, 3) == TA_TEXT_OK);
+    assert(ta_text_engine_fallback_count(engine) == 2);
+    assert(ta_text_engine_fallback_at(engine, 1) == fallback2);
+    desc = desc_for("\xE2\x98\x83!", base);
+    built_before = ta_text_engine_stats(engine)->layouts_built;
+    id = get_layout(engine, &desc);
+    assert(id != TA_TEXT_LAYOUT_NONE);
+    layout = ta_text_layout_ptr(engine, id);
+    assert(layout && layout->glyph_count == 2);
+    assert(layout->glyphs[0].glyph == 0x1000u + 0x2603u);
+    assert(layout->glyphs[0].face == fallback1);
+    assert(layout->glyphs[0].cluster == 0);
+    assert(layout->glyphs[1].glyph == '!');
+    assert(layout->glyphs[1].face == normal);
+    assert(layout->glyphs[1].cluster == 3);
+    assert(ta_text_engine_set_fallbacks(engine, &fallback2, 1) ==
+      TA_TEXT_OK);
+    id = get_layout(engine, &desc);
+    assert(id != TA_TEXT_LAYOUT_NONE);
+    layout = ta_text_layout_ptr(engine, id);
+    assert(layout && layout->glyphs[0].glyph == 0x2000u + 0x2603u);
+    assert(layout->glyphs[0].face == fallback2);
+    assert(ta_text_engine_stats(engine)->layouts_built > built_before);
+    assert(ta_text_engine_set_fallbacks(engine, NULL, 0) == TA_TEXT_OK);
+    assert(ta_text_engine_fallback_count(engine) == 0);
+    id = get_layout(engine, &desc);
+    assert(id != TA_TEXT_LAYOUT_NONE);
+    layout = ta_text_layout_ptr(engine, id);
+    assert(layout && layout->glyphs[0].glyph == 0);
+    assert(layout->glyphs[0].face == normal);
+    {
+      ta_FontFaceId invalid = 9999;
+      assert(ta_text_engine_set_fallbacks(engine, &invalid, 1) ==
+        TA_TEXT_ERROR_INVALID);
+    }
+  }
 
   {
     ta_TextEngineConfig small_config;

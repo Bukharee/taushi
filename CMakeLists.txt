@@ -379,6 +379,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(glyph_cache_test PRIVATE taushi_text)
   add_test(NAME glyph_cache_test COMMAND glyph_cache_test)
 
+  taushi_test(text_ui_mock_test test/text_ui_mock_test.c)
+  target_link_libraries(text_ui_mock_test PRIVATE taushi_cpu taushi_text_ui)
+  add_test(NAME text_ui_mock_test COMMAND text_ui_mock_test)
+
   taushi_test(skyline_test test/skyline_test.c)
   target_link_libraries(skyline_test PRIVATE taushi_text)
   add_test(NAME skyline_test COMMAND skyline_test)

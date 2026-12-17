@@ -157,7 +157,20 @@ the component kit for its inspector gallery and control surfaces.
   pointer, keyboard and accessibility contract for custom-drawn cards and
   tiles. `ta_ui_color_input` opens a keyboard-navigable palette popup;
   `ta_ui_toggle_group` is a single segmented control with arrow-key
-  navigation and a sliding selection pill. Tab order is explicit through
+  navigation and a sliding selection pill. Sliders, selects, toggle-group
+  segments and scrubbers support disabled states; `ta_ui_text_input_ex` adds
+  secure password masking (`TA_UI_PASSWORD`) and optional clear/copy action
+  buttons (`TA_UI_CLEAR_BUTTON`, `TA_UI_COPY_BUTTON`, with copy suppressed on
+  secure fields) around the accessible textbox core. Overlay primitives cover
+  the remaining app chrome: `ta_ui_modal_begin`/`ta_ui_modal_end` provide a
+  scrim, titled card, close button, dialog accessibility group, background
+  input suspension, initial focus, Tab focus trap and focus restore (with
+  `ta_ui_modal_dismiss` for body actions); `ta_ui_scrollbar` implements
+  vertical/horizontal overlay scrollbars with wider hit strips, hover/drag
+  widening, grab-offset dragging, track paging, keyboard and accessibility
+  actions, and fade-out frame requests; `ta_ui_toasts` queues a fixed-capacity
+  deduplicating toast region with expiry, hover pause, enter/exit animation,
+  optional action buttons and live-region announcements. Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
   with arrow-key selection over its caller-laid-out rows. Tab pills slide
@@ -239,9 +252,14 @@ the component kit for its inspector gallery and control surfaces.
   glyph pages. Glyph cache entries are keyed by quarter-pixel subpixel phase
   and raster flags, pages/entries recycle least-recently-used when the atlas
   fills, and `ta_text_ui` uploads only dirty page rectangles instead of
-  recreating textures. CPU glyph bounds round like the GPU painter. Automatic fallback chains, color-font RGBA pages, variable-axis
-  animation, bidi and rich-text titles are not complete yet; those stay in the
-  text backend/editor rather than leaking into widget code.
+  recreating textures. Color glyphs (FreeType BGRA/COLR/bitmap strikes rasterize
+  as straight RGBA8) use a separate fixed RGBA8 page budget and RGBA textures
+  rendered untinted; each layout glyph records its resolved face, and
+  `ta_text_engine_set_fallbacks` installs an ordered fallback chain that
+  re-shapes `.notdef` clusters while keeping layout output fixed-budget. CPU
+  glyph bounds round like the GPU painter. Variable-axis animation, bidi and
+  rich-text titles are not complete yet; those stay in the text
+  backend/editor rather than leaking into widget code.
 - Tile-hash damage cache with clip-aware hashing, glyph/texture dependencies,
   2D dirty-rectangle merging, explicit invalidation and resize support. A
   whole-frame digest skips hashing and painting entirely when the command
