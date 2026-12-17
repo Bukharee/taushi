@@ -85,6 +85,84 @@ void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   cmd->p0 = radius;
 }
 
+static ta_Color gradient_sample(const ta_Color *stops, int stop_count,
+  float amount)
+{
+  float scaled;
+  int index;
+  float local;
+  ta_Color from;
+  ta_Color to;
+  ta_Color result;
+  if (amount < 0.0f) { amount = 0.0f; }
+  if (amount > 1.0f) { amount = 1.0f; }
+  if (stop_count <= 1) { return stops[0]; }
+  scaled = amount * (float) (stop_count - 1);
+  index = (int) scaled;
+  if (index >= stop_count - 1) {
+    index = stop_count - 2;
+    local = 1.0f;
+  } else {
+    local = scaled - (float) index;
+  }
+  from = stops[index];
+  to = stops[index + 1];
+  result.r = (unsigned char) ((float) from.r +
+    ((float) to.r - (float) from.r) * local + 0.5f);
+  result.g = (unsigned char) ((float) from.g +
+    ((float) to.g - (float) from.g) * local + 0.5f);
+  result.b = (unsigned char) ((float) from.b +
+    ((float) to.b - (float) from.b) * local + 0.5f);
+  result.a = (unsigned char) ((float) from.a +
+    ((float) to.a - (float) from.a) * local + 0.5f);
+  return result;
+}
+
+void ta_ui_vertical_gradient(ta_Context *ctx, ta_Rect rect, float radius,
+  const ta_Color *stops, int stop_count)
+{
+  int row = 0;
+  float max_radius;
+  if (!ctx || rect.w <= 0 || rect.h <= 0 || !stops || stop_count <= 0) {
+    return;
+  }
+  max_radius = (float) (rect.w < rect.h ? rect.w : rect.h) * 0.5f;
+  if (radius > max_radius) { radius = max_radius; }
+  if (radius < 0.0f) { radius = 0.0f; }
+  if (stop_count == 1) {
+    ta_ui_round_rect(ctx, rect, radius, stops[0]);
+    return;
+  }
+  while (row < rect.h) {
+    float y_center = (float) row + 0.5f;
+    int corner_band = y_center < radius ||
+      y_center > (float) rect.h - radius;
+    int span = corner_band ? 1 : 4;
+    int y0 = rect.y + row;
+    int y1 = y0 + span;
+    float distance;
+    float inset = 0.0f;
+    ta_Rect band;
+    if (span > rect.h - row) { span = rect.h - row; y1 = rect.y + rect.h; }
+    y_center = (float) row + (float) span * 0.5f;
+    distance = y_center;
+    if ((float) rect.h - y_center < distance) {
+      distance = (float) rect.h - y_center;
+    }
+    if (radius > 0.0f && distance < radius) {
+      float delta = radius - distance;
+      inset = radius - sqrtf(radius * radius - delta * delta);
+    }
+    band = ta_rect(rect.x + (int) (inset + 0.5f), y0,
+      rect.w - (int) (inset * 2.0f + 0.5f), y1 - y0);
+    if (band.w < 1) { band.w = 1; }
+    ta_ui_round_rect(ctx, band, 0.0f,
+      gradient_sample(stops, stop_count,
+        ((float) row + (float) span * 0.5f) / (float) rect.h));
+    row += span;
+  }
+}
+
 static ta_Rect focus_intersect(ta_Rect first, ta_Rect second)
 {
   int x0 = ta_max(first.x, second.x);

@@ -230,6 +230,11 @@ int ta_ui_stack_form_input(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);
+/* Vertical multi-stop gradient banded into a few rounded-rect commands.
+** Stops are evenly spaced from top to bottom; radius rounds the silhouette
+** and may be zero for a plain gradient fill. */
+void ta_ui_vertical_gradient(ta_Context *ctx, ta_Rect rect, float radius,
+  const ta_Color *stops, int stop_count);
 /* Focus rings are outlines, not a filled rect behind the control. A filled
 ** ring under a translucent field tints the whole value surface. */
 void ta_ui_focus_outline(ta_Context *ctx, ta_Rect rect, float radius,

@@ -282,6 +282,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int label_width = 0;
   ta_Rect cluster;
   ta_Id base_id;
+  ta_Id focused_segment;
   ta_Id segment_ids[TA_MAX_WIDTHS];
   if (!ctx || !ui || !ui->theme || !labels || count <= 0 || !selected) {
     return 0;
@@ -314,6 +315,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   ta_ui_round_rect(ctx, cluster, (float) t->radius_sm, t->surface_raised);
   base_id = id ? id : ta_get_id(ctx, &selected, (int) sizeof(selected));
+  focused_segment = ctx->focus;
   {
     /* Equal-width segments: flex grows every slot, so remainders spread over
     ** the prefix sums instead of leaving a ragged last segment. Longer groups
@@ -365,7 +367,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           changed = 1;
         }
       }
-      if (ctx->focus == segment_id) {
+      if (focused_segment == segment_id) {
         int next = index;
         if ((ctx->key_released & TA_KEY_SPACE) ||
             (ctx->key_pressed & TA_KEY_RETURN)) {

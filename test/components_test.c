@@ -746,6 +746,30 @@ static void test_toggle_group(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
   assert(changed == 1);
   assert(selected == 2);
+
+  /* Keyboard arrows move between segments while a segment owns focus. */
+  selected = 2;
+  ta_input_mousemove(ctx, 60, 174);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 502);
+  end(ctx);
+  ta_input_mousedown(ctx, 60, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 502);
+  end(ctx);
+  ta_input_mouseup(ctx, 60, 174, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 502);
+  end(ctx);
+  assert(selected == 0);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  changed = ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3,
+    &selected, 502);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(changed == 1);
+  assert(selected == 1);
 }
 
 /* Equal slots must tile the cluster exactly. A width that does not divide by
@@ -829,6 +853,28 @@ static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
   assert(value == 60.0f);
   assert(ctx->focus == 501);
+}
+
+static void test_vertical_gradient(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Color stops[2] = {
+    { 255, 0, 0, 255 }, { 0, 0, 255, 255 }
+  };
+  int before;
+  (void) ui;
+  begin(ctx);
+  before = ctx->command_count;
+  ta_ui_vertical_gradient(ctx, ta_rect(0, 0, 100, 100), 8.0f, stops, 2);
+  end(ctx);
+  assert(ctx->command_count > before);
+  assert(ctx->command_count - before <= 45);
+  assert(ctx->commands[before].color.r > ctx->commands[before].color.b);
+  assert(ctx->commands[ctx->command_count - 1].color.b >
+    ctx->commands[ctx->command_count - 1].color.r);
+  begin(ctx);
+  before = ctx->command_count;
+  ta_ui_vertical_gradient(ctx, ta_rect(0, 0, 100, 100), 0.0f, stops, 0);
+  end(ctx);
+  assert(ctx->command_count == before);
 }
 
 static void test_scrubber(ta_Context *ctx, const ta_Ui *ui) {
@@ -3512,6 +3558,7 @@ int main(void) {
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
+  test_vertical_gradient(ctx, &ui);
   test_scrubber(ctx, &ui);
   test_toggle_group(ctx, &ui);
   test_toggle_group_fills_cluster(ctx, &ui);
