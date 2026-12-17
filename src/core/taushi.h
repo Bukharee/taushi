@@ -176,6 +176,8 @@ enum {
 #define TA_ACCESSIBILITY_NODE_CAPACITY 256
 #define TA_ACCESSIBILITY_LABEL_CAPACITY 128
 #define TA_ACCESSIBILITY_VALUE_CAPACITY 128
+#define TA_ACCESSIBILITY_DESCRIPTION_CAPACITY 128
+#define TA_ACCESSIBILITY_ANNOUNCEMENT_CAPACITY 4
 #define TA_ACCESSIBILITY_ACTION_CAPACITY 8
 /* Open container nodes tracked per frame. Deeper nesting is reported as
 ** truncated instead of overflowing the fixed stack. */
@@ -288,7 +290,36 @@ enum {
   TA_ACCESSIBILITY_ROLE_LIST,
   TA_ACCESSIBILITY_ROLE_TABLE,
   TA_ACCESSIBILITY_ROLE_TAB_GROUP,
-  TA_ACCESSIBILITY_ROLE_HEADING
+  TA_ACCESSIBILITY_ROLE_HEADING,
+  /* Additional roles for richer host surfaces. Existing widget roles above
+  ** stay stable so hosts and tests can rely on them. */
+  TA_ACCESSIBILITY_ROLE_DIALOG,
+  TA_ACCESSIBILITY_ROLE_ALERT_DIALOG,
+  TA_ACCESSIBILITY_ROLE_ALERT,
+  TA_ACCESSIBILITY_ROLE_STATUS,
+  TA_ACCESSIBILITY_ROLE_PROGRESS_BAR,
+  TA_ACCESSIBILITY_ROLE_SWITCH,
+  TA_ACCESSIBILITY_ROLE_SPIN_BUTTON,
+  TA_ACCESSIBILITY_ROLE_COMBOBOX,
+  TA_ACCESSIBILITY_ROLE_LISTBOX,
+  TA_ACCESSIBILITY_ROLE_MENU,
+  TA_ACCESSIBILITY_ROLE_MENU_ITEM,
+  TA_ACCESSIBILITY_ROLE_MENU_ITEM_CHECKBOX,
+  TA_ACCESSIBILITY_ROLE_MENU_ITEM_RADIO,
+  TA_ACCESSIBILITY_ROLE_TAB_PANEL,
+  TA_ACCESSIBILITY_ROLE_TOOLBAR,
+  TA_ACCESSIBILITY_ROLE_SEARCH_FIELD,
+  TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD,
+  TA_ACCESSIBILITY_ROLE_LINK,
+  TA_ACCESSIBILITY_ROLE_STATIC_TEXT,
+  TA_ACCESSIBILITY_ROLE_COLOR_WELL
+};
+
+/* Live-region politeness for nodes and announcements. */
+enum {
+  TA_ACCESSIBILITY_LIVE_OFF = 0,
+  TA_ACCESSIBILITY_LIVE_POLITE,
+  TA_ACCESSIBILITY_LIVE_ASSERTIVE
 };
 
 /*
@@ -322,7 +353,32 @@ typedef struct {
   int text_caret;
   int text_selection_start;
   int text_selection_end;
+  /* Help text exposed as the platform description/help attribute. */
+  char description[TA_ACCESSIBILITY_DESCRIPTION_CAPACITY];
+  /* Numeric step for sliders, scrubbers and spin buttons. */
+  int has_numeric_step;
+  double numeric_step;
+  /* State flags and relations. */
+  int is_read_only;
+  int is_invalid;
+  int is_required;
+  int is_busy;
+  int is_modal;
+  int is_mixed;
+  int has_popup;
+  int live;
+  int has_active_descendant;
+  ta_Id active_descendant;
+  int position_in_set;
+  int size_of_set;
 } ta_AccessibilityNode;
+
+/* One live-region announcement queued for the host. Announcements are cleared
+** at ta_begin() and stay readable after ta_end(). */
+typedef struct {
+  char text[TA_ACCESSIBILITY_LABEL_CAPACITY];
+  int politeness;
+} ta_AccessibilityAnnouncement;
 
 /* A host action waiting for the next frame to consume. */
 typedef struct {
@@ -658,6 +714,13 @@ struct ta_Context {
   int accessibility_group_depth;
   int accessibility_group_overflow;
   int accessibility_suspended;
+  ta_AccessibilityAnnouncement
+    accessibility_announcements[TA_ACCESSIBILITY_ANNOUNCEMENT_CAPACITY];
+  int accessibility_announcement_count;
+  /* Ids drawn behind a modal popup this frame. Accessibility actions on
+  ** these ids are ignored until the popup closes. */
+  ta_Id accessibility_blocked_ids[TA_FOCUS_ORDER_CAPACITY];
+  int accessibility_blocked_count;
 
   /* input state */
   ta_Vec2 mouse_pos;
@@ -874,6 +937,17 @@ ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
 ** drawn behind a host modal. Existing nodes are left untouched; closing the
 ** modal and clearing the flag resumes normal publication. */
 void ta_accessibility_suspend(ta_Context *context, int suspended);
+/* Copy UTF-8 help text into a node field without splitting a code point. */
+void ta_accessibility_node_set_description(ta_AccessibilityNode *node,
+  const char *description);
+/* Queue a live-region announcement for the host. Identical repeated text is
+** deduplicated; the queue is fixed-capacity and drops the oldest entry when
+** full. Politeness is TA_ACCESSIBILITY_LIVE_POLITE or ASSERTIVE. */
+void ta_accessibility_announce(ta_Context *context, const char *text,
+  int politeness);
+int ta_accessibility_announcement_count(const ta_Context *context);
+const ta_AccessibilityAnnouncement* ta_accessibility_announcement_at(
+  const ta_Context *context, int index);
 void ta_accessibility_close_group(ta_Context *context);
 int ta_accessibility_group_depth(const ta_Context *context);
 int ta_accessibility_node_index(const ta_Context *context, ta_Id id);

@@ -106,6 +106,41 @@ static NSAccessibilityRole accessibility_role_for_node(
         return NSAccessibilityHeadingRole;
       }
       return NSAccessibilityStaticTextRole;
+    case TA_ACCESSIBILITY_ROLE_DIALOG:
+    case TA_ACCESSIBILITY_ROLE_ALERT_DIALOG:
+      return NSAccessibilityGroupRole;
+    case TA_ACCESSIBILITY_ROLE_ALERT:
+    case TA_ACCESSIBILITY_ROLE_STATUS:
+    case TA_ACCESSIBILITY_ROLE_STATIC_TEXT:
+      return NSAccessibilityStaticTextRole;
+    case TA_ACCESSIBILITY_ROLE_PROGRESS_BAR:
+      return NSAccessibilityProgressIndicatorRole;
+    case TA_ACCESSIBILITY_ROLE_SWITCH:
+      return NSAccessibilityCheckBoxRole;
+    case TA_ACCESSIBILITY_ROLE_SPIN_BUTTON:
+      return NSAccessibilityIncrementorRole;
+    case TA_ACCESSIBILITY_ROLE_COMBOBOX:
+      return NSAccessibilityPopUpButtonRole;
+    case TA_ACCESSIBILITY_ROLE_LISTBOX:
+      return NSAccessibilityListRole;
+    case TA_ACCESSIBILITY_ROLE_MENU:
+      return NSAccessibilityMenuRole;
+    case TA_ACCESSIBILITY_ROLE_MENU_ITEM:
+    case TA_ACCESSIBILITY_ROLE_MENU_ITEM_CHECKBOX:
+    case TA_ACCESSIBILITY_ROLE_MENU_ITEM_RADIO:
+      return NSAccessibilityMenuItemRole;
+    case TA_ACCESSIBILITY_ROLE_TAB_PANEL:
+      return NSAccessibilityGroupRole;
+    case TA_ACCESSIBILITY_ROLE_TOOLBAR:
+      return NSAccessibilityToolbarRole;
+    case TA_ACCESSIBILITY_ROLE_SEARCH_FIELD:
+      return NSAccessibilitySearchFieldRole;
+    case TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD:
+      return NSAccessibilityTextAreaRole;
+    case TA_ACCESSIBILITY_ROLE_LINK:
+      return NSAccessibilityLinkRole;
+    case TA_ACCESSIBILITY_ROLE_COLOR_WELL:
+      return NSAccessibilityColorWellRole;
     default:
       return NSAccessibilityUnknownRole;
   }
@@ -115,12 +150,17 @@ static BOOL node_is_toggle(const ta_AccessibilityNode *node) {
   return node->role == TA_ACCESSIBILITY_ROLE_CHECKBOX ||
     node->role == TA_ACCESSIBILITY_ROLE_RADIO_BUTTON ||
     node->role == TA_ACCESSIBILITY_ROLE_TAB ||
-    node->role == TA_ACCESSIBILITY_ROLE_OPTION;
+    node->role == TA_ACCESSIBILITY_ROLE_OPTION ||
+    node->role == TA_ACCESSIBILITY_ROLE_SWITCH ||
+    node->role == TA_ACCESSIBILITY_ROLE_MENU_ITEM_CHECKBOX ||
+    node->role == TA_ACCESSIBILITY_ROLE_MENU_ITEM_RADIO;
 }
 
 static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
-  return node->role == TA_ACCESSIBILITY_ROLE_SLIDER &&
-    node->has_numeric_value;
+  return node->has_numeric_value &&
+    (node->role == TA_ACCESSIBILITY_ROLE_SLIDER ||
+     node->role == TA_ACCESSIBILITY_ROLE_SPIN_BUTTON ||
+     node->role == TA_ACCESSIBILITY_ROLE_PROGRESS_BAR);
 }
 
 
@@ -299,6 +339,16 @@ enum {
   }
   self.accessibilityEnabled = node->is_disabled == 0;
   self.accessibilityFocused = node->is_focused != 0;
+  if (node->description[0]) {
+    NSString *help = [NSString stringWithUTF8String:node->description];
+    if (!help) {
+      help = [[NSString alloc] initWithBytes:node->description
+        length:strlen(node->description) encoding:NSUTF8StringEncoding];
+    }
+    self.accessibilityHelp = help;
+  } else {
+    self.accessibilityHelp = nil;
+  }
   self.accessibilityFrame = frame;
 
   /* Recompute the selected range and substring only when the value or the
@@ -358,7 +408,9 @@ enum {
   if (selector == @selector(accessibilityPerformIncrement) ||
       selector == @selector(accessibilityPerformDecrement)) {
     return self.accessibilityRole == NSAccessibilitySliderRole ||
-      (self.accessibilityRole == NSAccessibilityTextFieldRole &&
+      self.accessibilityRole == NSAccessibilityIncrementorRole ||
+      ((self.accessibilityRole == NSAccessibilityTextFieldRole ||
+        self.accessibilityRole == NSAccessibilityIncrementorRole) &&
        _has_numeric_value);
   }
   return [super isAccessibilitySelectorAllowed:selector];
@@ -622,6 +674,31 @@ enum {
     NSAccessibilityPostNotification(
       focused_element ? (id) focused_element : (id) _view,
       NSAccessibilityFocusedUIElementChangedNotification);
+  }
+
+  /* Announcements queued during the frame are posted once per update. */
+  {
+    int announcement_count = ta_accessibility_announcement_count(_context);
+    int announcement_index;
+    for (announcement_index = 0; announcement_index < announcement_count;
+        announcement_index++) {
+      const ta_AccessibilityAnnouncement *announcement =
+        ta_accessibility_announcement_at(_context, announcement_index);
+      NSString *text;
+      NSDictionary *info;
+      if (!announcement) { continue; }
+      text = [NSString stringWithUTF8String:announcement->text];
+      if (!text) { continue; }
+      info = @{
+        NSAccessibilityAnnouncementKey: text,
+        NSAccessibilityPriorityKey:
+          announcement->politeness == TA_ACCESSIBILITY_LIVE_ASSERTIVE
+            ? @(NSAccessibilityPriorityHigh)
+            : @(NSAccessibilityPriorityMedium)
+      };
+      NSAccessibilityPostNotificationWithUserInfo(_view,
+        NSAccessibilityAnnouncementRequestedNotification, info);
+    }
   }
 }
 

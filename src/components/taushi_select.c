@@ -10,6 +10,34 @@
 static int select_visible_rows(ta_Context *context, const ta_UiTheme *theme,
   int count);
 
+/* Option ids are scoped by the select owner so two selects with the same
+** option labels never share hover, focus or accessibility identity. */
+static ta_Id select_option_id(ta_Context *context, ta_Id owner,
+  const char *label)
+{
+  ta_Id item_id;
+  ta_push_id(context, &owner, (int) sizeof(owner));
+  item_id = ta_get_id(context, label, (int) strlen(label));
+  ta_pop_id(context);
+  return item_id;
+}
+
+static void select_fill_node(ta_Context *context, ta_AccessibilityNode *node,
+  ta_Id id, const char *const *labels, int count, int focus)
+{
+  if (!node) { return; }
+  node->is_focused = focus;
+  node->has_popup = 1;
+  node->is_expanded = context->ui_popup_owner == id;
+  if (node->is_expanded && labels && count > 0) {
+    int active = context->ui_select_active;
+    if (active < 0) { active = 0; }
+    if (active >= count) { active = count - 1; }
+    node->has_active_descendant = 1;
+    node->active_descendant = select_option_id(context, id, labels[active]);
+  }
+}
+
 static ta_Rect select_popup_rect(ta_Context *context, const ta_UiTheme *theme,
   ta_Rect anchor, int count)
 {
@@ -262,10 +290,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       ? labels[*selected] : "";
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
-    if (node) {
-      node->is_focused = focus;
-      node->is_expanded = context->ui_popup_owner == id;
-    }
+    select_fill_node(context, node, id, labels, count, focus);
   }
 
   if (context->ui_popup_owner == id && !opened) {
@@ -296,9 +321,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
         /* Rows outside the visible window keep their layout advance so the
         ** visible rows stay pixel-aligned, but draw and hit-test nothing. */
         if (i < first || i >= last) { continue; }
-        ta_push_id(context, &id, (int) sizeof(id));
         item_id = ta_get_id(context, labels[i], (int) strlen(labels[i]));
-        ta_pop_id(context);
         ta_update_control(context, item_id, item, TA_OPT_POPUP_CHILD);
         item_hover = context->hover == item_id;
         if (item_hover) { ta_set_cursor(context, TA_CURSOR_HAND); }
@@ -331,8 +354,10 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
           ta_AccessibilityNode *node = ta_accessibility_register(context,
             item_id, TA_ACCESSIBILITY_ROLE_OPTION, item, labels[i], NULL);
           if (node) {
-            node->is_focused = context->focus == item_id;
+            node->is_focused = i == context->ui_select_active;
             node->is_selected = i == *selected;
+            node->position_in_set = i + 1;
+            node->size_of_set = count;
           }
         }
       }
@@ -346,10 +371,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       ? labels[*selected] : "";
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
-    if (node) {
-      node->is_focused = focus;
-      node->is_expanded = context->ui_popup_owner == id;
-    }
+    select_fill_node(context, node, id, labels, count, focus);
   }
   return changed;
 }

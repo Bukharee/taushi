@@ -111,13 +111,31 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   node->text_caret = 0;
   node->text_selection_start = 0;
   node->text_selection_end = 0;
+  node->description[0] = '\0';
+  node->has_numeric_step = 0;
+  node->numeric_step = 0.0;
+  node->is_read_only = 0;
+  node->is_invalid = 0;
+  node->is_required = 0;
+  node->is_busy = 0;
+  node->is_modal = 0;
+  node->is_mixed = 0;
+  node->has_popup = 0;
+  node->live = TA_ACCESSIBILITY_LIVE_OFF;
+  node->has_active_descendant = 0;
+  node->active_descendant = 0;
+  node->position_in_set = 0;
+  node->size_of_set = 0;
   /*
   ** The focused text box already owns the authoritative caret and anchor.
   ** Publishing them here keeps every text field registration in sync,
   ** including the second registration some components perform after drawing.
   */
-  if (role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD && context->focus == id &&
-      context->textbox.id == id) {
+  if ((role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD ||
+      role == TA_ACCESSIBILITY_ROLE_SPIN_BUTTON ||
+      role == TA_ACCESSIBILITY_ROLE_SEARCH_FIELD ||
+      role == TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD) &&
+      context->focus == id && context->textbox.id == id) {
     uint32_t cursor = context->textbox.cursor;
     uint32_t anchor = context->textbox.anchor;
     node->has_text_selection = 1;
@@ -221,6 +239,24 @@ int ta_accessibility_is_truncated(const ta_Context *context) {
 }
 
 
+void ta_accessibility_node_set_description(ta_AccessibilityNode *node,
+  const char *description)
+{
+  if (!node) { return; }
+  copy_text(node->description, (int) sizeof(node->description), description);
+}
+
+
+static int action_allowed(const ta_Context *context, ta_Id id) {
+  int index;
+  if (!context || context->accessibility_suspended) { return 0; }
+  for (index = 0; index < context->accessibility_blocked_count; index++) {
+    if (context->accessibility_blocked_ids[index] == id) { return 0; }
+  }
+  return 1;
+}
+
+
 static ta_AccessibilityAction *find_action(ta_Context *context, ta_Id id,
   int kind)
 {
@@ -247,7 +283,7 @@ static void remove_action(ta_Context *context, int index) {
 
 void ta_accessibility_request_press(ta_Context *context, ta_Id id) {
   ta_AccessibilityAction *action;
-  if (!context) { return; }
+  if (!context || context->accessibility_suspended) { return; }
   action = find_action(context, id, TA_ACCESSIBILITY_ACTION_PRESS);
   if (action) { return; }
   if (context->accessibility_action_count >=
@@ -265,7 +301,7 @@ void ta_accessibility_request_press(ta_Context *context, ta_Id id) {
 
 int ta_accessibility_consume_press(ta_Context *context, ta_Id id) {
   int index;
-  if (!context) { return 0; }
+  if (!context || !action_allowed(context, id)) { return 0; }
   for (index = 0; index < context->accessibility_action_count; index++) {
     ta_AccessibilityAction *action = &context->accessibility_actions[index];
     if (action->id == id && action->kind == TA_ACCESSIBILITY_ACTION_PRESS) {
@@ -279,7 +315,7 @@ int ta_accessibility_consume_press(ta_Context *context, ta_Id id) {
 
 static void request_repeating_action(ta_Context *context, ta_Id id, int kind) {
   ta_AccessibilityAction *action;
-  if (!context) { return; }
+  if (!context || context->accessibility_suspended) { return; }
   action = find_action(context, id, kind);
   if (action) {
     action->repeat_count++;
@@ -299,7 +335,7 @@ static void request_repeating_action(ta_Context *context, ta_Id id, int kind) {
 
 static int consume_repeating_action(ta_Context *context, ta_Id id, int kind) {
   int index;
-  if (!context) { return 0; }
+  if (!context || !action_allowed(context, id)) { return 0; }
   for (index = 0; index < context->accessibility_action_count; index++) {
     ta_AccessibilityAction *action = &context->accessibility_actions[index];
     if (action->id == id && action->kind == kind) {
@@ -339,7 +375,7 @@ void ta_accessibility_request_set_value(ta_Context *context, ta_Id id,
   const char *value)
 {
   ta_AccessibilityAction *action;
-  if (!context || !value) { return; }
+  if (!context || !value || context->accessibility_suspended) { return; }
   action = find_action(context, id, TA_ACCESSIBILITY_ACTION_SET_VALUE);
   if (!action) {
     if (context->accessibility_action_count >=
@@ -361,6 +397,7 @@ int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
 {
   int index;
   if (!context || !value || capacity <= 0) { return 0; }
+  if (!action_allowed(context, id)) { return 0; }
   for (index = 0; index < context->accessibility_action_count; index++) {
     ta_AccessibilityAction *action = &context->accessibility_actions[index];
     if (action->id == id &&
@@ -375,4 +412,60 @@ int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
 
 void ta_accessibility_suspend(ta_Context *context, int suspended) {
   if (context) { context->accessibility_suspended = suspended ? 1 : 0; }
+}
+
+
+void ta_accessibility_announce(ta_Context *context, const char *text,
+  int politeness)
+{
+  int index;
+  ta_AccessibilityAnnouncement *announcement;
+  if (!context || !text || !text[0]) { return; }
+  if (politeness != TA_ACCESSIBILITY_LIVE_ASSERTIVE) {
+    politeness = TA_ACCESSIBILITY_LIVE_POLITE;
+  }
+  for (index = 0; index < context->accessibility_announcement_count; index++) {
+    if (strcmp(context->accessibility_announcements[index].text, text) == 0) {
+      if (politeness > context->accessibility_announcements[index].politeness) {
+        context->accessibility_announcements[index].politeness = politeness;
+      }
+      return;
+    }
+  }
+  if (context->accessibility_announcement_count >=
+      TA_ACCESSIBILITY_ANNOUNCEMENT_CAPACITY) {
+    int drop = 0;
+    for (index = 0; index < context->accessibility_announcement_count; index++) {
+      if (context->accessibility_announcements[index].politeness ==
+          TA_ACCESSIBILITY_LIVE_POLITE) { drop = index; break; }
+    }
+    if (drop + 1 < context->accessibility_announcement_count) {
+      memmove(&context->accessibility_announcements[drop],
+        &context->accessibility_announcements[drop + 1],
+        (size_t) (context->accessibility_announcement_count - drop - 1) *
+          sizeof(context->accessibility_announcements[0]));
+    }
+    context->accessibility_announcement_count =
+      TA_ACCESSIBILITY_ANNOUNCEMENT_CAPACITY - 1;
+  }
+  announcement = &context->accessibility_announcements[
+    context->accessibility_announcement_count++];
+  copy_text(announcement->text, (int) sizeof(announcement->text), text);
+  announcement->politeness = politeness;
+}
+
+
+int ta_accessibility_announcement_count(const ta_Context *context) {
+  return context ? context->accessibility_announcement_count : 0;
+}
+
+
+const ta_AccessibilityAnnouncement* ta_accessibility_announcement_at(
+  const ta_Context *context, int index)
+{
+  if (!context || index < 0 ||
+      index >= context->accessibility_announcement_count) {
+    return NULL;
+  }
+  return &context->accessibility_announcements[index];
 }

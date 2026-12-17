@@ -327,6 +327,8 @@ void ta_begin(ta_Context *context) {
   context->accessibility_parent = -1;
   context->accessibility_group_depth = 0;
   context->accessibility_group_overflow = 0;
+  context->accessibility_announcement_count = 0;
+  context->accessibility_blocked_count = 0;
   context->scroll_target = NULL;
   context->textbox_caret_rect = ta_rect(0, 0, 0, 0);
   context->hover_root = context->next_hover_root;
@@ -1706,7 +1708,19 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
     return;
   }
   if (context->focus == id) { context->updated_focus = 1; }
-  if (context->popup_modal && !(options & TA_OPT_POPUP_CHILD)) { return; }
+  if (context->popup_modal && !(options & TA_OPT_POPUP_CHILD)) {
+    int index;
+    int seen = 0;
+    for (index = 0; index < context->accessibility_blocked_count; index++) {
+      if (context->accessibility_blocked_ids[index] == id) { seen = 1; break; }
+    }
+    if (!seen && context->accessibility_blocked_count <
+        TA_FOCUS_ORDER_CAPACITY) {
+      context->accessibility_blocked_ids[
+        context->accessibility_blocked_count++] = id;
+    }
+    return;
+  }
   if ((options & TA_OPT_FOCUSABLE) &&
       context->focus_order_count < TA_FOCUS_ORDER_CAPACITY) {
     for (i = 0; i < context->focus_order_count; i++) {

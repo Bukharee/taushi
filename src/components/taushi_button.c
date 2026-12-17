@@ -399,14 +399,23 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if (id) {
     ta_AccessibilityNode *node;
-    ta_accessibility_open_group(ctx,
+    ta_AccessibilityNode *group_node;
+    ta_Id active_segment_id = (*selected >= 0 && *selected < TA_MAX_WIDTHS)
+      ? segment_ids[*selected] : 0;
+    group_node = ta_accessibility_open_group(ctx,
       tui_accessibility_group_id(ctx, id, "!toggle-group"),
       TA_ACCESSIBILITY_ROLE_GROUP, rect, NULL);
+    if (group_node) {
+      group_node->has_active_descendant = 1;
+      group_node->active_descendant = active_segment_id;
+    }
     node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, rect, label, labels[*selected]);
     if (node) {
       node->is_selected = 1;
       node->is_checked = 1;
+      node->has_active_descendant = 1;
+      node->active_descendant = active_segment_id;
     }
     for (index = 0; index < count && index < TA_MAX_WIDTHS; index++) {
       ta_Rect segment = ta_rect(cluster.x + cluster.w * index / count,
@@ -417,6 +426,8 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         node->is_selected = index == *selected;
         node->is_checked = index == *selected;
         node->is_focused = ctx->focus == segment_ids[index];
+        node->position_in_set = index + 1;
+        node->size_of_set = count;
       }
     }
     ta_accessibility_close_group(ctx);

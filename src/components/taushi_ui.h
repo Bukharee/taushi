@@ -75,7 +75,9 @@ enum {
   TA_UI_SELECTED    = 1u << 4,
   /* Button exposes checked state to accessibility without changing its skin.
   ** Use for stateful action buttons that only recolor their icon. */
-  TA_UI_CHECKED     = 1u << 5
+  TA_UI_CHECKED     = 1u << 5,
+  /* Field value is invalid: paint an error border and publish invalid state. */
+  TA_UI_INVALID     = 1u << 6
 };
 
 enum {
@@ -273,8 +275,21 @@ int ta_ui_icon_button_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_interactive(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Id id, const char *label, const char *value, int selected, int flags,
   float focus_radius, ta_UiInteractiveDrawFn draw, void *user);
+/* Single-line field options. `accessible_label` names the control when there
+** is no visible label (falling back to the placeholder); `description` is
+** published as accessibility help. */
+typedef struct {
+  const char *placeholder;
+  const char *accessible_label;
+  const char *description;
+  int flags;
+} ta_UiTextInputConfig;
+
 int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
+int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id,
+  const ta_UiTextInputConfig *config);
 /* Themed multi-line editor. Draws the theme field frame and focus ring, then
 ** hands editing and text rendering to ta_text_editor_ex. `state` is the
 ** caller-owned ta_TextEditorState described in taushi.h; zero it once and
@@ -333,6 +348,8 @@ typedef struct {
   const char *suffix;
   int precision;
   int flags;
+  /* Optional accessibility help text. */
+  const char *description;
 } ta_UiSliderConfig;
 /* Bare slider/scrubber for custom surfaces such as a playback progress bar,
 ** a timeline zoom control or a ruler. It has no label/value text inside the
@@ -354,6 +371,10 @@ typedef struct {
   float visible_minimum;
   float visible_maximum;
   uint16_t flags;
+  const char *description;
+  /* Value precision for the accessibility text; negative uses 2 decimals. */
+  int precision;
+  int disabled;
 } ta_UiScrubberConfig;
 
 enum {

@@ -247,9 +247,15 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
   }
-  ta_accessibility_open_group(ctx,
-    tab_id(ctx, active, "!tab-group"),
-    TA_ACCESSIBILITY_ROLE_TAB_GROUP, rect, NULL);
+  {
+    ta_AccessibilityNode *group_node = ta_accessibility_open_group(ctx,
+      tab_id(ctx, active, "!tab-group"),
+      TA_ACCESSIBILITY_ROLE_TAB_GROUP, rect, NULL);
+    if (group_node) {
+      group_node->has_active_descendant = 1;
+      group_node->active_descendant = tab_id(ctx, active, labels[*active]);
+    }
+  }
   for (i = 0; i < count; i++) {
     ta_Id id = tab_id(ctx, active, labels[i]);
     ta_AccessibilityNode *node;
@@ -257,8 +263,11 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     node = ta_accessibility_register(ctx, id, TA_ACCESSIBILITY_ROLE_TAB, item,
       labels[i], NULL);
     if (node) {
-      node->is_focused = ctx->focus == id;
+      node->is_focused = ctx->focus == id ||
+        (ctx->focus == tab_id(ctx, active, labels[*active]) && i == *active);
       node->is_selected = i == *active;
+      node->position_in_set = i + 1;
+      node->size_of_set = count;
     }
   }
   ta_accessibility_close_group(ctx);

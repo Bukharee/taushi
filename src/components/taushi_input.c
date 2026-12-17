@@ -16,14 +16,15 @@ static void text_input_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const ta_UiTheme *t = ui->theme;
   int focus = ctx->focus == id;
   int hover = ctx->hover == id;
+  int invalid = (flags & TA_UI_INVALID) != 0;
   ta_Color fill = hover ? t->input_hover : t->input;
   ta_Color border = (flags & TA_UI_PLAIN)
-    ? tui_with_alpha(t->border, 0) : t->border;
+    ? tui_with_alpha(t->border, 0) : invalid ? t->danger : t->border;
   /* Focus is a ring around the field, not a tinted fill. A tinted field
   ** changes the perceived value area and reads as selection, not focus. */
   if (focus && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->focus_ring);
+      invalid ? t->danger : t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
@@ -36,10 +37,15 @@ static int textbox_options_for_flags(int flags)
     ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0);
 }
 
-int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
-  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags)
+int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id,
+  const ta_UiTextInputConfig *config)
 {
   const ta_UiTheme *t;
+  const char *placeholder = config ? config->placeholder : NULL;
+  const char *accessible_label = config ? config->accessible_label : NULL;
+  const char *description = config ? config->description : NULL;
+  int flags = config ? config->flags : 0;
   int res;
   int textbox_options;
   if (!ctx || !ui || !ui->theme || !buffer || capacity <= 0) { return 0; }
@@ -56,17 +62,32 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
     ta_Rect pr = tui_inset_x(rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,
-      t->text_muted, TA_UI_TEXT_LEFT);
+      (flags & TA_UI_INVALID) ? t->danger : t->text_muted, TA_UI_TEXT_LEFT);
   }
   {
+    const char *node_label = accessible_label && accessible_label[0]
+      ? accessible_label : placeholder;
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, placeholder, buffer);
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, node_label, buffer);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+      node->is_invalid = (flags & TA_UI_INVALID) != 0;
+      ta_accessibility_node_set_description(node, description);
     }
   }
   return res;
+}
+
+
+int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags)
+{
+  ta_UiTextInputConfig config;
+  memset(&config, 0, sizeof(config));
+  config.placeholder = placeholder;
+  config.flags = flags;
+  return ta_ui_text_input_ex(ctx, ui, rect, buffer, capacity, id, &config);
 }
 
 int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -206,14 +227,13 @@ int ta_ui_number_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id, int flags)
 {
   ta_UiNumberInputConfig config;
+  memset(&config, 0, sizeof(config));
   config.minimum = minimum;
   config.maximum = maximum;
   config.step = step;
   config.precision = precision;
   config.flags = flags;
   config.decimal_separator = '.';
-  config.label = NULL;
-  config.suffix = NULL;
   return ta_ui_number_input_ex(ctx, ui, rect, value, &config, buffer, capacity,
     id);
 }
@@ -520,16 +540,24 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ctx->ui_number_commit_value = *value;
   }
   {
+    const char *node_label = config->accessible_label &&
+      config->accessible_label[0] ? config->accessible_label :
+      (property_row ? config->label : NULL);
+    float node_step = config->accessible_step > 0.0f
+      ? config->accessible_step : (step > 0.0f ? step : 1.0f);
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect,
-      property_row ? config->label : NULL, buffer);
+      TA_ACCESSIBILITY_ROLE_SPIN_BUTTON, rect, node_label, buffer);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+      node->is_invalid = (flags & TA_UI_INVALID) != 0;
       node->has_numeric_value = 1;
       node->numeric_value = *value;
       node->numeric_minimum = minimum;
       node->numeric_maximum = maximum;
+      node->has_numeric_step = 1;
+      node->numeric_step = node_step;
+      ta_accessibility_node_set_description(node, config->description);
     }
   }
   return res;
@@ -907,6 +935,8 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       t->focus_ring);
   }
   {
+    float slider_step = config->step > 0.0f ? config->step :
+      (range > 0.0f ? range / 100.0f : 1.0f);
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, label, text);
     if (node) {
@@ -915,6 +945,9 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       node->numeric_value = *value;
       node->numeric_minimum = config->minimum;
       node->numeric_maximum = config->maximum;
+      node->has_numeric_step = 1;
+      node->numeric_step = slider_step;
+      ta_accessibility_node_set_description(node, config->description);
     }
   }
   return changed;
@@ -1089,6 +1122,8 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   snprintf(value_text, sizeof(value_text), "%.2f", (double) *value);
   {
+    float scrubber_step = config->step > 0.0f ? config->step :
+      (range > 0.0f ? range / 100.0f : 1.0f);
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, config->label, value_text);
     if (node) {
@@ -1097,6 +1132,9 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       node->numeric_value = *value;
       node->numeric_minimum = config->minimum;
       node->numeric_maximum = config->maximum;
+      node->has_numeric_step = 1;
+      node->numeric_step = scrubber_step;
+      ta_accessibility_node_set_description(node, config->description);
     }
   }
   (void) hovered;
@@ -1212,6 +1250,7 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, buf, t->text,
     TA_UI_TEXT_LEFT);
   {
+    float slider_step = max > min ? (max - min) / 100.0f : 1.0f;
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, label, buf);
     if (node) {
@@ -1220,6 +1259,8 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       node->numeric_value = *value;
       node->numeric_minimum = min;
       node->numeric_maximum = max;
+      node->has_numeric_step = 1;
+      node->numeric_step = slider_step;
     }
   }
   return res;
@@ -1505,9 +1546,11 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     } else {
       ta_Rect swatches[8];
       int closed = 0;
+      ta_AccessibilityNode *list_node;
+      ta_Id active_item_id = 0;
       ctx->popup_modal = 1;
       color_palette_layout(t, popup_rect, swatches, 8);
-      ta_accessibility_open_group(ctx,
+      list_node = ta_accessibility_open_group(ctx,
         tui_accessibility_group_id(ctx, id, "!color-list"),
         TA_ACCESSIBILITY_ROLE_LIST, popup_rect, label);
       for (index = 0; index < 8 && !closed; index++) {
@@ -1515,15 +1558,16 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         ta_Id item_id;
         int item_hovered;
         int item_requested;
-        if (index == ctx->ui_color_active) {
-          /* Focus ring tracks the keyboard-active swatch. */
-        }
         ta_push_id(ctx, &id, (int) sizeof(id));
         item_id = ta_get_id(ctx, &index, (int) sizeof(index));
         ta_pop_id(ctx);
         ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
         item_hovered = ctx->hover == item_id;
-        if (item_hovered) { ctx->ui_color_active = index; }
+        if (item_hovered) {
+          ctx->ui_color_active = index;
+          ta_set_cursor(ctx, TA_CURSOR_HAND);
+        }
+        if (index == ctx->ui_color_active) { active_item_id = item_id; }
         ta_ui_round_rect(ctx, item, (float) t->radius_xs,
           color_input_parse(palette[index], ta_color(255, 255, 255, 255)));
         if (item_hovered || index == ctx->ui_color_active) {
@@ -1542,10 +1586,16 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             item_id, TA_ACCESSIBILITY_ROLE_OPTION, item,
             palette_labels[index], palette[index]);
           if (node) {
-            node->is_focused = item_hovered;
+            node->is_focused = index == ctx->ui_color_active;
             node->is_selected = index == ctx->ui_color_active;
+            node->position_in_set = index + 1;
+            node->size_of_set = 8;
           }
         }
+      }
+      if (list_node) {
+        list_node->has_active_descendant = 1;
+        list_node->active_descendant = active_item_id;
       }
       ta_accessibility_close_group(ctx);
       ta_end_window(ctx);
@@ -1553,10 +1603,22 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_BUTTON, rect, label, upper);
+      TA_ACCESSIBILITY_ROLE_COLOR_WELL, rect, label, upper);
     if (node) {
       node->is_focused = focused;
+      node->has_popup = 1;
       node->is_expanded = ctx->ui_popup_owner == id;
+      if (ctx->ui_popup_owner == id) {
+        ta_Id active_item = 0;
+        int active_index = ctx->ui_color_active;
+        if (active_index < 0) { active_index = 0; }
+        if (active_index > 7) { active_index = 7; }
+        ta_push_id(ctx, &id, (int) sizeof(id));
+        active_item = ta_get_id(ctx, &active_index, (int) sizeof(active_index));
+        ta_pop_id(ctx);
+        node->has_active_descendant = 1;
+        node->active_descendant = active_item;
+      }
     }
   }
   return changed;

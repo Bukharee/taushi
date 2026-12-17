@@ -720,6 +720,11 @@ static void test_component_actions(ta_Context *ctx, const ta_Ui *ui) {
   render_component_panel(ctx, ui, &state);
   render_component_panel(ctx, ui, &state);
   assert(ctx->ui_popup_owner == 701);
+  /* A press aimed at a background button is ignored while the popup modal is
+  ** open; the popup's own options still receive actions. */
+  ta_accessibility_request_press(ctx, 501);
+  render_component_panel(ctx, ui, &state);
+  assert(state.button_result == 0);
   option_node = find_label(ctx, "Three");
   assert(option_node && option_node->role == TA_ACCESSIBILITY_ROLE_OPTION);
   ta_accessibility_request_press(ctx, option_node->id);
@@ -975,6 +980,161 @@ static void test_component_widgets(ta_Context *ctx, const ta_Ui *ui) {
   ta_set_focus(ctx, 0);
 }
 
+static void test_node_extensions(ta_Context *ctx, const ta_Ui *ui) {
+  char text[32] = "Ada";
+  char number_text[32] = "";
+  float number = 12.5f;
+  float slider = 30.0f;
+  ta_UiTextInputConfig text_config;
+  ta_UiNumberInputConfig number_config;
+  ta_UiSliderConfig slider_config;
+  const ta_AccessibilityNode *node;
+
+  memset(&text_config, 0, sizeof(text_config));
+  text_config.placeholder = "name";
+  text_config.accessible_label = "Username";
+  text_config.description = "Your public name";
+  text_config.flags = TA_UI_INVALID;
+  memset(&number_config, 0, sizeof(number_config));
+  number_config.minimum = 0.0f;
+  number_config.maximum = 100.0f;
+  number_config.step = 0.5f;
+  number_config.precision = 1;
+  number_config.accessible_label = "Opacity";
+  number_config.description = "Layer opacity";
+  number_config.accessible_step = 2.0f;
+  memset(&slider_config, 0, sizeof(slider_config));
+  slider_config.minimum = 0.0f;
+  slider_config.maximum = 100.0f;
+  slider_config.step = 5.0f;
+  slider_config.description = "Playback volume";
+
+  ta_set_focus(ctx, 1101);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, ta_rect(10, 10, 200, 28), text,
+    (int) sizeof(text), 1101, &text_config);
+  ta_ui_number_input_ex(ctx, ui, ta_rect(10, 50, 200, 28), &number,
+    &number_config, number_text, (int) sizeof(number_text), 1102);
+  ta_ui_slider_ex(ctx, ui, ta_rect(10, 90, 200, 28), "Volume", &slider,
+    &slider_config, 1103);
+  ta_end(ctx);
+
+  node = ta_accessibility_find_node(ctx, 1101);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(strcmp(node->label, "Username") == 0);
+  assert(strcmp(node->description, "Your public name") == 0);
+  assert(node->is_invalid);
+  assert(node->is_focused);
+  node = ta_accessibility_find_node(ctx, 1102);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SPIN_BUTTON);
+  assert(strcmp(node->label, "Opacity") == 0);
+  assert(strcmp(node->description, "Layer opacity") == 0);
+  assert(node->has_numeric_step && node->numeric_step == 2.0);
+  assert(node->has_numeric_value && node->numeric_value == 12.5);
+  node = ta_accessibility_find_node(ctx, 1103);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SLIDER);
+  assert(strcmp(node->description, "Playback volume") == 0);
+  assert(node->has_numeric_step && node->numeric_step == 5.0);
+  ta_set_focus(ctx, 0);
+
+  /* Announcements deduplicate, upgrade politeness and stay bounded. */
+  ta_accessibility_announce(ctx, "Saved", TA_ACCESSIBILITY_LIVE_POLITE);
+  ta_accessibility_announce(ctx, "Saved", TA_ACCESSIBILITY_LIVE_POLITE);
+  assert(ta_accessibility_announcement_count(ctx) == 1);
+  ta_accessibility_announce(ctx, "Saved", TA_ACCESSIBILITY_LIVE_ASSERTIVE);
+  assert(ta_accessibility_announcement_count(ctx) == 1);
+  assert(ta_accessibility_announcement_at(ctx, 0)->politeness ==
+    TA_ACCESSIBILITY_LIVE_ASSERTIVE);
+  ta_accessibility_announce(ctx, "One", TA_ACCESSIBILITY_LIVE_POLITE);
+  ta_accessibility_announce(ctx, "Two", TA_ACCESSIBILITY_LIVE_POLITE);
+  ta_accessibility_announce(ctx, "Three", TA_ACCESSIBILITY_LIVE_POLITE);
+  ta_accessibility_announce(ctx, "Four", TA_ACCESSIBILITY_LIVE_POLITE);
+  assert(ta_accessibility_announcement_count(ctx) ==
+    TA_ACCESSIBILITY_ANNOUNCEMENT_CAPACITY);
+  node = NULL;
+  {
+    int index;
+    int found = 0;
+    for (index = 0; index < ta_accessibility_announcement_count(ctx); index++) {
+      if (strcmp(ta_accessibility_announcement_at(ctx, index)->text,
+          "Four") == 0) { found = 1; }
+    }
+    assert(found);
+  }
+  ta_begin(ctx);
+  assert(ta_accessibility_announcement_count(ctx) == 0);
+  ta_end(ctx);
+}
+
+static void test_active_descendants(ta_Context *ctx, const ta_Ui *ui) {
+  GroupState state;
+  const ta_AccessibilityNode *node;
+  const ta_AccessibilityNode *target;
+
+  memset(&state, 0, sizeof(state));
+  state.radio = 1;
+  state.select_index = 1;
+  render_group_panel(ctx, ui, &state);
+
+  node = find_label(ctx, "Align");
+  target = find_label(ctx, "Left");
+  assert(node && target);
+  assert(node->has_active_descendant && node->active_descendant == target->id);
+
+  node = parent_of(ctx, find_label(ctx, "Video"));
+  target = find_label(ctx, "Video");
+  assert(node && target);
+  assert(node->has_active_descendant && node->active_descendant == target->id);
+
+  node = ta_accessibility_find_node(ctx, 903);
+  assert(node && node->has_popup);
+  ta_accessibility_request_press(ctx, 903);
+  render_group_panel(ctx, ui, &state);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 903);
+  node = ta_accessibility_find_node(ctx, 903);
+  target = find_label(ctx, "Two");
+  assert(node && target);
+  assert(node->is_expanded && node->has_active_descendant);
+  assert(node->active_descendant == target->id);
+  assert(target->position_in_set == 2 && target->size_of_set == 3);
+  ta_accessibility_request_press(ctx, target->id);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 0);
+
+  ta_accessibility_request_press(ctx, 904);
+  render_group_panel(ctx, ui, &state);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 904);
+  node = ta_accessibility_find_node(ctx, 904);
+  assert(node && node->has_popup && node->is_expanded);
+  target = find_label(ctx, "Copy");
+  assert(target && target->position_in_set == 1 && target->size_of_set == 2);
+  node = parent_of(ctx, target);
+  assert(node && node->has_active_descendant &&
+    node->active_descendant == target->id);
+  ta_accessibility_request_press(ctx, target->id);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 0);
+  ta_set_focus(ctx, 0);
+}
+
+static void test_modal_suspend(ta_Context *ctx, const ta_Ui *ui) {
+  GroupState state;
+  memset(&state, 0, sizeof(state));
+  ta_accessibility_suspend(ctx, 1);
+  render_group_panel(ctx, ui, &state);
+  assert(ta_accessibility_node_count(ctx) == 0);
+  ta_accessibility_request_press(ctx, 904);
+  render_group_panel(ctx, ui, &state);
+  assert(ctx->ui_popup_owner == 0);
+  ta_accessibility_suspend(ctx, 0);
+  render_group_panel(ctx, ui, &state);
+  assert(ta_accessibility_node_count(ctx) > 0);
+  ta_set_focus(ctx, 0);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -1011,6 +1171,9 @@ int main(void) {
   test_component_widgets(ctx, &ui);
   test_component_groups(ctx, &ui);
   test_component_actions(ctx, &ui);
+  test_node_extensions(ctx, &ui);
+  test_active_descendants(ctx, &ui);
+  test_modal_suspend(ctx, &ui);
 
   printf("accessibility ok: registry, hierarchy, text selection, capacity,"
     " actions, core and component widgets, groups\n");
