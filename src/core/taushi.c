@@ -1829,8 +1829,7 @@ int ta_button_ex(ta_Context *context, const char *label, int icon, int options) 
   ** Keyboard activation uses Enter or the Space release. */
   if (interactive) {
     activated = accessibility_pressed ||
-      ((context->mouse_released & TA_MOUSE_LEFT) &&
-        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      ta_control_released(context, id, rect) ||
       (context->focus == id &&
         ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN)));
@@ -1860,8 +1859,7 @@ int ta_checkbox(ta_Context *context, const char *label, int *state) {
   ta_update_control(context, id, rect, TA_OPT_FOCUSABLE);
   /* Toggle on a completed click or Space release, not on mouse down. */
   if (ta_accessibility_consume_press(context, id) ||
-      ((context->mouse_released & TA_MOUSE_LEFT) &&
-        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      ta_control_released(context, id, rect) ||
       (context->focus == id && (context->key_released & TA_KEY_SPACE))) {
     result |= TA_RES_CHANGE;
     *state = !*state;
@@ -4491,8 +4489,7 @@ static int header(ta_Context *context, const char *label, int is_tree_node, int 
 
   /* Toggle on a completed click or Space/Enter, matching other buttons. */
   if (ta_accessibility_consume_press(context, id) ||
-      ((context->mouse_released & TA_MOUSE_LEFT) &&
-        context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+      ta_control_released(context, id, rect) ||
       (context->focus == id &&
         ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN)))) {
