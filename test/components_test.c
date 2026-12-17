@@ -3926,6 +3926,172 @@ static void test_disabled_controls(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_mousemove(ctx, 500, 500);
 }
 
+static void click_rect_center(ta_Context *ctx, ta_Rect rect) {
+  int x = rect.x + rect.w / 2;
+  int y = rect.y + rect.h / 2;
+  ta_input_mousemove(ctx, x, y);
+  ta_input_mousedown(ctx, x, y, TA_MOUSE_LEFT);
+  ta_input_mouseup(ctx, x, y, TA_MOUSE_LEFT);
+}
+
+static void test_text_input_actions_and_password(ta_Context *ctx,
+  const ta_Ui *ui)
+{
+  ta_Rect rect = ta_rect(0, 150, 240, 28);
+  char buffer[32] = "hello world";
+  ta_UiTextInputConfig config;
+  const ta_AccessibilityNode *field;
+  const ta_AccessibilityNode *copy_button;
+  const ta_AccessibilityNode *clear_button;
+  int res;
+
+  clipboard_text[0] = '\0';
+  clipboard_length = 0;
+  memset(&config, 0, sizeof(config));
+  config.placeholder = "Name";
+  config.accessible_label = "Name";
+  config.description = "Display name";
+  config.flags = TA_UI_CLEAR_BUTTON | TA_UI_COPY_BUTTON;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801, &config);
+  end(ctx);
+  copy_button = find_label_node(ctx, "Copy");
+  clear_button = find_label_node(ctx, "Clear");
+  assert(copy_button && clear_button);
+  assert(copy_button->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+  assert(clear_button->role == TA_ACCESSIBILITY_ROLE_BUTTON);
+
+  /* Copy writes the buffer to the clipboard and keeps the text. */
+  {
+    ta_Rect button = copy_button->bounds;
+    click_rect_center(ctx, button);
+    begin(ctx);
+    res = ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801,
+      &config);
+    end(ctx);
+    begin(ctx);
+    ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801, &config);
+    end(ctx);
+    assert(strcmp(clipboard_text, "hello world") == 0);
+    assert(strcmp(buffer, "hello world") == 0);
+    assert(ctx->focus == 1801);
+  }
+
+  /* Clear empties the buffer, reports a change and focuses the field. */
+  {
+    ta_Rect button = clear_button->bounds;
+    click_rect_center(ctx, button);
+    begin(ctx);
+    res = ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801,
+      &config);
+    end(ctx);
+    begin(ctx);
+    res |= ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801,
+      &config);
+    end(ctx);
+    assert(buffer[0] == '\0');
+    assert(res & TA_RES_CHANGE);
+    assert(ctx->focus == 1801);
+  }
+
+  /* With an empty buffer the actions are disabled and do nothing. */
+  clipboard_text[0] = '\0';
+  clipboard_length = 0;
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801, &config);
+  end(ctx);
+  copy_button = find_label_node(ctx, "Copy");
+  clear_button = find_label_node(ctx, "Clear");
+  assert(copy_button && copy_button->is_disabled);
+  assert(clear_button && clear_button->is_disabled);
+  {
+    ta_Rect button = copy_button->bounds;
+    click_rect_center(ctx, button);
+    begin(ctx);
+    res = ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801,
+      &config);
+    end(ctx);
+    begin(ctx);
+    ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1801, &config);
+    end(ctx);
+    assert(clipboard_text[0] == '\0');
+  }
+
+  /* Password fields draw bullets, never expose the value, refuse copy and
+  ** ignore accessibility set-value requests. */
+  strcpy(buffer, "s3cret");
+  clipboard_text[0] = 'x';
+  clipboard_text[1] = '\0';
+  clipboard_length = 1;
+  memset(&config, 0, sizeof(config));
+  config.placeholder = "Password";
+  config.accessible_label = "Password";
+  config.flags = TA_UI_PASSWORD | TA_UI_CLEAR_BUTTON | TA_UI_COPY_BUTTON;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  assert(find_label_node(ctx, "Copy") == NULL);
+  assert(find_label_node(ctx, "Clear") != NULL);
+  field = ta_accessibility_find_node(ctx, 1802);
+  assert(field && field->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(strcmp(field->value,
+    "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2")
+    == 0);
+  assert(!field->has_text_selection);
+  ta_accessibility_request_set_value(ctx, 1802, "hacked");
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  assert(strcmp(buffer, "s3cret") == 0);
+  field = ta_accessibility_find_node(ctx, 1802);
+  assert(field && strstr(field->value, "s3cret") == NULL);
+  assert(strstr(field->value, "\xe2\x80\xa2") != NULL);
+
+  /* Select-all + copy does not leak the password to the clipboard. */
+  ta_set_focus(ctx, 1802);
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  ta_input_keydown(ctx, TA_KEY_SELECT_ALL);
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SELECT_ALL);
+  ta_input_keydown(ctx, TA_KEY_COPY);
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_COPY);
+  assert(strcmp(clipboard_text, "x") == 0);
+
+  /* Typing appends at the end of the selection then clear removes it. */
+  ta_input_text(ctx, "!");
+  begin(ctx);
+  ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+  end(ctx);
+  assert(strcmp(buffer, "!") == 0);
+  clear_button = find_label_node(ctx, "Clear");
+  assert(clear_button);
+  {
+    ta_Rect button = clear_button->bounds;
+    click_rect_center(ctx, button);
+    begin(ctx);
+    ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+    end(ctx);
+    begin(ctx);
+    ta_ui_text_input_ex(ctx, ui, rect, buffer, sizeof(buffer), 1802, &config);
+    end(ctx);
+    assert(buffer[0] == '\0');
+    assert(ctx->focus == 1802);
+  }
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -4006,6 +4172,7 @@ int main(void) {
   test_section_header_options(ctx, &ui);
   test_number_property_row(ctx, &ui);
   test_color_input_keyboard(ctx, &ui);
+  test_text_input_actions_and_password(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
     " slider, number, radio, radio group, select, input, icons\n");

@@ -111,7 +111,11 @@ enum {
   TA_OPT_NOINPUT      = (1 << 16),
   /* Do not run the host spellcheck service for this field. Numeric fields
   ** always skip it; use this for names, identifiers and search fields. */
-  TA_OPT_NOSPELLCHECK = (1 << 17)
+  TA_OPT_NOSPELLCHECK = (1 << 17),
+  /* Secure/password field: render bullets, suppress copy/cut, spellcheck,
+  ** undo history, accessibility text and selection ranges, and ignore
+  ** accessibility set-value requests. */
+  TA_OPT_SECURE      = (1 << 18)
 };
 
 enum {

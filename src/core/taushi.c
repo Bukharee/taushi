@@ -2817,6 +2817,49 @@ int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id,
 }
 
 
+#define TA_SECURE_MASK_CAPACITY 512
+#define TA_SECURE_BOUNDARY_CAPACITY 172
+
+static void textbox_secure_build(const char *buffer, uint32_t length,
+  char *display, uint32_t *boundaries, uint32_t *display_length,
+  uint32_t *boundary_count)
+{
+  static const char bullet[3] = { (char) 0xe2, (char) 0x80, (char) 0xa2 };
+  uint32_t count = 0;
+  uint32_t offset = 0;
+  boundaries[0] = 0;
+  while (offset < length && count < TA_SECURE_BOUNDARY_CAPACITY - 1) {
+    uint32_t next = (uint32_t) ta_utf8_next_grapheme(buffer, length, offset);
+    if (next <= offset) { break; }
+    memcpy(display + count * 3u, bullet, 3);
+    offset = next;
+    count++;
+    boundaries[count] = offset;
+  }
+  display[count * 3u] = '\0';
+  *display_length = count * 3u;
+  *boundary_count = count;
+}
+
+static uint32_t textbox_secure_display_bytes(const uint32_t *boundaries,
+  uint32_t boundary_count, uint32_t real_offset)
+{
+  uint32_t count = 0;
+  while (count < boundary_count && boundaries[count] < real_offset) {
+    count++;
+  }
+  return count * 3u;
+}
+
+static uint32_t textbox_secure_real_offset(const uint32_t *boundaries,
+  uint32_t boundary_count, uint32_t mask_offset)
+{
+  uint32_t index = mask_offset / 3u;
+  if (index > boundary_count) { index = boundary_count; }
+  return boundaries[index];
+}
+
+
 int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   ta_Id id, ta_Rect rect, int options, char decimal_separator)
 {
@@ -2826,9 +2869,14 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   uint32_t selection_end = 0;
   int interactive;
   int numeric;
+  int secure;
   ta_Font font;
   int focused;
   int accessibility_value_changed = 0;
+  char secure_display[TA_SECURE_MASK_CAPACITY];
+  uint32_t secure_boundaries[TA_SECURE_BOUNDARY_CAPACITY];
+  uint32_t secure_display_length = 0;
+  uint32_t secure_boundary_count = 0;
 
   if (!buffer || buffer_size <= 0) { return 0; }
   decimal_separator = textbox_numeric_separator(decimal_separator);
@@ -2841,10 +2889,11 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
   interactive = !(options & TA_OPT_NOINTERACT);
   numeric = (options & TA_OPT_NUMERIC) != 0;
+  secure = (options & TA_OPT_SECURE) != 0;
   if (interactive) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
     int pressed = ta_accessibility_consume_press(context, id);
-    if (ta_accessibility_consume_set_value(context, id, requested,
+    if (!secure && ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
       if (numeric) {
         buffer[0] = '\0';
@@ -2919,8 +2968,16 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     if ((context->mouse_pressed & TA_MOUSE_LEFT) && mouse_over_text) {
       int click_count = context->mouse_click_count;
       if (click_count < 1) { click_count = 1; }
-      position = textbox_hit_test(context, buffer, length,
-        context->mouse_pos.x - text_x);
+      if (secure) {
+        textbox_secure_build(buffer, length, secure_display,
+          secure_boundaries, &secure_display_length, &secure_boundary_count);
+        position = textbox_secure_real_offset(secure_boundaries,
+          secure_boundary_count, textbox_hit_test(context, secure_display,
+            (uint32_t) secure_display_length, context->mouse_pos.x - text_x));
+      } else {
+        position = textbox_hit_test(context, buffer, length,
+          context->mouse_pos.x - text_x);
+      }
       if (click_count >= 3) {
         context->textbox.anchor = 0;
         context->textbox.cursor = length;
@@ -2941,8 +2998,16 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
       }
     } else if ((context->mouse_down & TA_MOUSE_LEFT) &&
         context->textbox.dragging) {
-      position = textbox_hit_test(context, buffer, length,
-        context->mouse_pos.x - text_x);
+      if (secure) {
+        textbox_secure_build(buffer, length, secure_display,
+          secure_boundaries, &secure_display_length, &secure_boundary_count);
+        position = textbox_secure_real_offset(secure_boundaries,
+          secure_boundary_count, textbox_hit_test(context, secure_display,
+            (uint32_t) secure_display_length, context->mouse_pos.x - text_x));
+      } else {
+        position = textbox_hit_test(context, buffer, length,
+          context->mouse_pos.x - text_x);
+      }
       context->textbox.cursor = position;
     }
     if (!(context->mouse_down & TA_MOUSE_LEFT)) {
@@ -3014,15 +3079,17 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
             context->textbox.cursor = length;
             break;
           case TA_EDIT_COPY:
-            if (event_has_selection) {
+            if (event_has_selection && !secure) {
               textbox_copy_selection(context, buffer, selection_start,
                 selection_end);
             }
             break;
           case TA_EDIT_CUT:
             if (event_has_selection) {
-              textbox_copy_selection(context, buffer, selection_start,
-                selection_end);
+              if (!secure) {
+                textbox_copy_selection(context, buffer, selection_start,
+                  selection_end);
+              }
               if (textbox_delete_range(context, buffer, &length,
                   selection_start, selection_end)) {
                 result |= TA_RES_CHANGE;
@@ -3058,12 +3125,14 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
             break;
           }
           case TA_EDIT_UNDO:
-            if (textbox_history_undo(context, buffer, buffer_size, &length)) {
+            if (!secure &&
+                textbox_history_undo(context, buffer, buffer_size, &length)) {
               result |= TA_RES_CHANGE;
             }
             break;
           case TA_EDIT_REDO:
-            if (textbox_history_redo(context, buffer, buffer_size, &length)) {
+            if (!secure &&
+                textbox_history_redo(context, buffer, buffer_size, &length)) {
               result |= TA_RES_CHANGE;
             }
             break;
@@ -3115,9 +3184,15 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     }
   }
 
+  if (secure) {
+    textbox_secure_build(buffer, length, secure_display, secure_boundaries,
+      &secure_display_length, &secure_boundary_count);
+    textbox_history_clear(&context->textbox.history);
+  }
   if (focused) {
     textbox_spellcheck_update(context, buffer, length,
-      interactive && !numeric && !(options & TA_OPT_NOSPELLCHECK));
+      interactive && !numeric && !secure &&
+      !(options & TA_OPT_NOSPELLCHECK));
   }
 
   if (focused) {
@@ -3149,9 +3224,18 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     if (inner_width < 1) { inner_width = 1; }
     font = context->style->font;
     text_height_value = context->text_height(font);
-    text_width_value = context->text_width(font, buffer, (int) length);
-    caret_x = context->text_width(font, buffer, (int) context->textbox.cursor);
-    composition_length = (int) strlen(context->composition_text);
+    if (secure) {
+      text_width_value = context->text_width(font, secure_display,
+        (int) secure_display_length);
+      caret_x = context->text_width(font, secure_display,
+        (int) textbox_secure_display_bytes(secure_boundaries,
+          secure_boundary_count, context->textbox.cursor));
+    } else {
+      text_width_value = context->text_width(font, buffer, (int) length);
+      caret_x = context->text_width(font, buffer,
+        (int) context->textbox.cursor);
+    }
+    composition_length = secure ? 0 : (int) strlen(context->composition_text);
     composition_width = composition_length > 0
       ? context->text_width(font, context->composition_text, composition_length) : 0;
     composition_offset = textbox_boundary(context->composition_text,
@@ -3183,14 +3267,30 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     }
     ta_push_clip_rect(context, ta_rect(rect.x + padding, rect.y, inner_width + 2, rect.h));
     if (textbox_selection(&context->textbox, &selection_start, &selection_end)) {
-      int selection_start_x = context->text_width(font, buffer, (int) selection_start);
-      int selection_end_x = context->text_width(font, buffer, (int) selection_end);
+      int selection_start_x;
+      int selection_end_x;
+      if (secure) {
+        selection_start_x = context->text_width(font, secure_display,
+          (int) textbox_secure_display_bytes(secure_boundaries,
+            secure_boundary_count, selection_start));
+        selection_end_x = context->text_width(font, secure_display,
+          (int) textbox_secure_display_bytes(secure_boundaries,
+            secure_boundary_count, selection_end));
+      } else {
+        selection_start_x = context->text_width(font, buffer,
+          (int) selection_start);
+        selection_end_x = context->text_width(font, buffer,
+          (int) selection_end);
+      }
       if (selection_end_x > selection_start_x) {
         ta_draw_rect(context, ta_rect(text_x + selection_start_x, text_y, selection_end_x - selection_start_x, text_height_value),
           selection_color);
       }
     }
-    if (composition_length > 0) {
+    if (secure) {
+      ta_draw_text(context, font, secure_display,
+        (int) secure_display_length, ta_vec2(text_x, text_y), color);
+    } else if (composition_length > 0) {
       if (context->textbox.cursor > 0) {
         ta_draw_text(context, font, buffer, (int) context->textbox.cursor,
           ta_vec2(text_x, text_y), color);
@@ -3209,7 +3309,7 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     } else {
       ta_draw_text(context, font, buffer, -1, ta_vec2(text_x, text_y), color);
     }
-    if (composition_length == 0) {
+    if (composition_length == 0 && !secure) {
       textbox_draw_spellcheck(context, buffer, length, text_x,
         text_y + text_height_value - 1);
     }
@@ -3221,15 +3321,23 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
     context->textbox_caret_rect = ta_rect(text_x + visual_caret, text_y, 1, text_height_value);
     ta_pop_clip_rect(context);
   } else {
-    ta_draw_control_text(context, buffer, rect, TA_COLOR_TEXT, options);
+    ta_draw_control_text(context, secure ? secure_display : buffer, rect,
+      TA_COLOR_TEXT, options);
   }
 
   {
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL,
+      secure ? secure_display : buffer);
     if (node) {
       node->is_focused = context->focus == id;
       node->is_disabled = !interactive;
+      if (secure) {
+        node->has_text_selection = 0;
+        node->text_caret = 0;
+        node->text_selection_start = 0;
+        node->text_selection_end = 0;
+      }
     }
   }
 

@@ -77,7 +77,14 @@ enum {
   ** Use for stateful action buttons that only recolor their icon. */
   TA_UI_CHECKED     = 1u << 5,
   /* Field value is invalid: paint an error border and publish invalid state. */
-  TA_UI_INVALID     = 1u << 6
+  TA_UI_INVALID     = 1u << 6,
+  /* Secure/password field: mask the text, suppress copy/cut, spellcheck,
+  ** undo history and accessibility value/selection exposure. */
+  TA_UI_PASSWORD    = 1u << 7,
+  /* Draw a trailing clear action inside the field. */
+  TA_UI_CLEAR_BUTTON = 1u << 8,
+  /* Draw a trailing copy action inside the field (ignored for passwords). */
+  TA_UI_COPY_BUTTON = 1u << 9
 };
 
 enum {
@@ -91,7 +98,9 @@ enum {
 enum {
   TA_UI_ICON_CHECK = 1000,
   TA_UI_ICON_CHEVRON_DOWN,
-  TA_UI_ICON_CHEVRON_RIGHT
+  TA_UI_ICON_CHEVRON_RIGHT,
+  TA_UI_ICON_CLOSE,
+  TA_UI_ICON_COPY
 };
 
 typedef struct {
@@ -309,6 +318,10 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id,
   const ta_UiTextInputConfig *config);
+/* Password field convenience wrapper: masked text, no copy/cut/history and
+** redacted accessibility value. Pass TA_UI_CLEAR_BUTTON to add a clear action. */
+int ta_ui_password_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags);
 /* Themed multi-line editor. Draws the theme field frame and focus ring, then
 ** hands editing and text rendering to ta_text_editor_ex. `state` is the
 ** caller-owned ta_TextEditorState described in taushi.h; zero it once and

@@ -6,6 +6,7 @@
 */
 
 #include "taushi_ui_internal.h"
+#include "taushi_utf8.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,58 @@ static int textbox_options_for_flags(int flags)
 {
   return TA_OPT_NOFRAME |
     ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE) |
-    ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0);
+    ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0) |
+    ((flags & TA_UI_PASSWORD) ? TA_OPT_SECURE : 0);
+}
+
+typedef struct {
+  const ta_Ui *ui;
+  int icon;
+} ta_TextInputActionDraw;
+
+static void text_input_action_draw(void *user, ta_Context *ctx,
+  const ta_Ui *ui, ta_Rect rect, int state)
+{
+  const ta_TextInputActionDraw *draw = (const ta_TextInputActionDraw*) user;
+  const ta_UiTheme *t = ui->theme;
+  ta_Color color;
+  int size;
+  ta_Rect icon_rect;
+  (void) ctx;
+  if (!draw || !t) { return; }
+  if (state & TA_UI_STATE_DISABLED) {
+    color = t->text_disabled;
+  } else if (state & (TA_UI_STATE_HOVERED | TA_UI_STATE_PRESSED)) {
+    color = t->text;
+  } else {
+    color = t->text_muted;
+  }
+  size = t->icon_size - 4;
+  if (size < 8) { size = 8; }
+  if (size > rect.w - 4) { size = rect.w - 4; }
+  if (size > rect.h - 4) { size = rect.h - 4; }
+  if (size < 4) { size = 4; }
+  icon_rect = ta_rect(rect.x + (rect.w - size) / 2,
+    rect.y + (rect.h - size) / 2, size, size);
+  ta_ui_icon(ctx, ui, draw->icon, icon_rect, color);
+}
+
+static void text_input_secure_mask(const char *buffer, char *masked,
+  int capacity)
+{
+  static const char bullet[3] = { (char) 0xe2, (char) 0x80, (char) 0xa2 };
+  size_t length = strlen(buffer);
+  size_t offset = 0;
+  int used = 0;
+  if (!masked || capacity <= 0) { return; }
+  while (offset < length && used + 3 < capacity) {
+    size_t next = ta_utf8_next_grapheme(buffer, length, offset);
+    if (next <= offset) { break; }
+    memcpy(masked + used, bullet, 3);
+    used += 3;
+    offset = next;
+  }
+  masked[used] = '\0';
 }
 
 int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -46,33 +98,107 @@ int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *accessible_label = config ? config->accessible_label : NULL;
   const char *description = config ? config->description : NULL;
   int flags = config ? config->flags : 0;
+  int password = (flags & TA_UI_PASSWORD) != 0;
+  int disabled = (flags & TA_UI_DISABLED) != 0;
+  int show_clear = (flags & TA_UI_CLEAR_BUTTON) != 0;
+  int show_copy = (flags & TA_UI_COPY_BUTTON) != 0 && !password;
+  int action_count = (show_clear ? 1 : 0) + (show_copy ? 1 : 0);
+  int action_size = 0;
+  int action_area = 0;
+  ta_Rect text_rect;
   int res;
   int textbox_options;
   if (!ctx || !ui || !ui->theme || !buffer || capacity <= 0) { return 0; }
   t = ui->theme;
   ta_update_control(ctx, id, rect,
-    TA_OPT_HOLDFOCUS |
-    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
-  if (!(flags & TA_UI_DISABLED) && ctx->hover == id) {
+    TA_OPT_HOLDFOCUS | (disabled ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
+  if (!disabled && ctx->hover == id) {
     ta_set_cursor(ctx, TA_CURSOR_TEXT);
   }
   text_input_frame(ctx, ui, rect, id, flags);
+  text_rect = rect;
+  if (action_count > 0) {
+    action_size = rect.h - 6;
+    if (action_size > 22) { action_size = 22; }
+    if (action_size < 12) { action_size = rect.h; }
+    action_area = action_count * action_size + t->pad_x / 2;
+    text_rect.w -= action_area;
+    if (text_rect.w < 8) { text_rect.w = 8; }
+  }
   textbox_options = textbox_options_for_flags(flags);
-  res = ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
+  res = ta_textbox_raw(ctx, buffer, capacity, id, text_rect, textbox_options);
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
-    ta_Rect pr = tui_inset_x(rect, t->pad_x);
+    ta_Rect pr = tui_inset_x(text_rect, t->pad_x);
     ta_ui_label(ctx, ui, ui->fonts.body, pr, placeholder,
       (flags & TA_UI_INVALID) ? t->danger : t->text_muted, TA_UI_TEXT_LEFT);
+  }
+  if (action_count > 0) {
+    int action_x = rect.x + rect.w - t->pad_x / 2 -
+      action_count * action_size;
+    int action_y = rect.y + (rect.h - action_size) / 2;
+    int action_disabled = disabled || buffer[0] == '\0';
+    if (show_copy) {
+      ta_Rect button = ta_rect(action_x, action_y, action_size, action_size);
+      ta_TextInputActionDraw draw;
+      draw.ui = ui;
+      draw.icon = TA_UI_ICON_COPY;
+      if (ta_ui_interactive(ctx, ui, button, id ^ 0x51c1ea13u, "Copy", NULL,
+          0, action_disabled ? TA_UI_DISABLED : 0, (float) t->radius_sm,
+          text_input_action_draw, &draw) & TA_RES_ACTIVE) {
+        int visible = ctx->focus_visible;
+        if (ctx->clipboard.set_text) {
+          ctx->clipboard.set_text(ctx->clipboard.user, buffer,
+            (int) strlen(buffer));
+        }
+        ta_set_focus(ctx, id);
+        ctx->focus_visible = visible;
+      }
+      action_x += action_size;
+    }
+    if (show_clear) {
+      ta_Rect button = ta_rect(action_x, action_y, action_size, action_size);
+      ta_TextInputActionDraw draw;
+      draw.ui = ui;
+      draw.icon = TA_UI_ICON_CLOSE;
+      if (ta_ui_interactive(ctx, ui, button, id ^ 0x51c1ea12u, "Clear", NULL,
+          0, action_disabled ? TA_UI_DISABLED : 0, (float) t->radius_sm,
+          text_input_action_draw, &draw) & TA_RES_ACTIVE) {
+        int visible = ctx->focus_visible;
+        buffer[0] = '\0';
+        if (ctx->textbox.id == id) {
+          ctx->textbox.cursor = 0;
+          ctx->textbox.anchor = 0;
+          ctx->textbox.scroll_x = 0.0f;
+          memset(&ctx->textbox.history, 0, sizeof(ctx->textbox.history));
+        }
+        res |= TA_RES_CHANGE;
+        ta_set_focus(ctx, id);
+        ctx->focus_visible = visible;
+      }
+    }
   }
   {
     const char *node_label = accessible_label && accessible_label[0]
       ? accessible_label : placeholder;
-    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, node_label, buffer);
+    char masked[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    const char *node_value = buffer;
+    ta_AccessibilityNode *node;
+    if (password) {
+      text_input_secure_mask(buffer, masked, (int) sizeof(masked));
+      node_value = masked;
+    }
+    node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, node_label, node_value);
     if (node) {
       node->is_focused = ctx->focus == id;
-      node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+      node->is_disabled = disabled != 0;
       node->is_invalid = (flags & TA_UI_INVALID) != 0;
+      if (password) {
+        node->has_text_selection = 0;
+        node->text_caret = 0;
+        node->text_selection_start = 0;
+        node->text_selection_end = 0;
+      }
       ta_accessibility_node_set_description(node, description);
     }
   }
@@ -87,6 +213,17 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   memset(&config, 0, sizeof(config));
   config.placeholder = placeholder;
   config.flags = flags;
+  return ta_ui_text_input_ex(ctx, ui, rect, buffer, capacity, id, &config);
+}
+
+int ta_ui_password_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  char *buffer, int capacity, ta_Id id, const char *placeholder, int flags)
+{
+  ta_UiTextInputConfig config;
+  memset(&config, 0, sizeof(config));
+  config.placeholder = placeholder;
+  config.accessible_label = placeholder;
+  config.flags = flags | TA_UI_PASSWORD;
   return ta_ui_text_input_ex(ctx, ui, rect, buffer, capacity, id, &config);
 }
 
