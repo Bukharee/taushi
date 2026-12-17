@@ -20,6 +20,8 @@ static void modal_restore_focus(ta_Context *context, int pointer_close) {
   context->ui_modal_restore_focus = 0;
   context->ui_modal_accessibility_open = 0;
   context->ui_modal_close_id = 0;
+  context->ui_modal_container = NULL;
+  context->ui_modal_dismiss_requested = 0;
   context->focus_scope_start = 0;
   context->popup_modal = 1;
   if (restore) {
@@ -64,6 +66,7 @@ int ta_ui_modal_begin(ta_Context *context, const ta_Ui *ui, ta_Id id,
     context->ui_modal_accessibility_open = 0;
     context->ui_modal_close_id = config->close_id
       ? config->close_id : (id ^ 0x6d6f6461u);
+    context->ui_modal_dismiss_requested = 0;
     context->ui_modal_active = 1;
     context->popup_modal = 1;
     context->focus = 0;
@@ -95,6 +98,7 @@ int ta_ui_modal_begin(ta_Context *context, const ta_Ui *ui, ta_Id id,
     return 0;
   }
   container = ta_get_current_container(context);
+  context->ui_modal_container = container;
 
   /* Backdrop and card shell. */
   ta_ui_round_rect(context, scrim, 0.0f, theme->scrim);
@@ -172,7 +176,16 @@ int ta_ui_modal_begin(ta_Context *context, const ta_Ui *ui, ta_Id id,
   return 1;
 }
 
+void ta_ui_modal_dismiss(ta_Context *context) {
+  if (context && context->ui_modal_owner) {
+    context->ui_modal_dismiss_requested = 1;
+  }
+}
+
 void ta_ui_modal_end(ta_Context *context) {
+  ta_Container *window_container;
+  int dismiss;
+  int pointer_dismiss;
   if (!context) { return; }
   if (context->ui_modal_first_frame) {
     if (context->focus == 0) {
@@ -193,5 +206,12 @@ void ta_ui_modal_end(ta_Context *context) {
     context->ui_modal_accessibility_open = 0;
   }
   context->ui_modal_active = 0;
+  window_container = context->ui_modal_container;
+  dismiss = context->ui_modal_dismiss_requested;
+  pointer_dismiss = context->focus_visible == 0;
   ta_end_window(context);
+  if (dismiss) {
+    if (window_container) { window_container->open = 0; }
+    modal_restore_focus(context, pointer_dismiss);
+  }
 }

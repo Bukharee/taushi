@@ -801,6 +801,8 @@ struct ta_Context {
   int ui_modal_first_frame;
   ta_Id ui_modal_close_id;
   int ui_modal_accessibility_open;
+  ta_Container *ui_modal_container;
+  int ui_modal_dismiss_requested;
   /* Component-kit modal popup state. The popup itself is a normal core
   ** container/root; these fields only gate pointer input underneath it. */
   ta_Id ui_popup_owner;

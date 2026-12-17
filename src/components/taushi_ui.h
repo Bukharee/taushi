@@ -209,6 +209,9 @@ typedef struct {
 ** dismissed it this frame. */
 int ta_ui_modal_begin(ta_Context *ctx, const ta_Ui *ui, ta_Id id,
   const ta_UiModalConfig *config);
+/* Request dismissal from inside the modal body (for example after an action
+** button). ta_ui_modal_end() closes the modal and restores focus. */
+void ta_ui_modal_dismiss(ta_Context *ctx);
 void ta_ui_modal_end(ta_Context *ctx);
 int ta_ui_modal_is_open(const ta_Context *ctx);
 

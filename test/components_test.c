@@ -4280,6 +4280,36 @@ static void test_modal_dialog(ta_Context *ctx, const ta_Ui *ui) {
   open = modal_frame(ctx, ui, &config, &background_active);
   ta_input_keyup(ctx, TA_KEY_ESCAPE);
   assert(open == 0);
+
+  /* A body action can dismiss the modal explicitly; owner and focus restore
+  ** immediately at modal_end(). */
+  config.flags = 0;
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  ta_accessibility_request_press(ctx, 1901);
+  begin(ctx);
+  open = ta_ui_modal_begin(ctx, ui, 1900, &config);
+  if (open) {
+    ta_UiButtonDesc description;
+    memset(&description, 0, sizeof(description));
+    description.label = "OK";
+    description.id = 1901;
+    description.variant = TA_UI_BUTTON_DEFAULT;
+    if (ta_ui_button(ctx, ui, ta_rect(120, 120, 80, 24), &description) &
+        TA_RES_ACTIVE) {
+      ta_ui_modal_dismiss(ctx);
+    }
+    ta_ui_modal_end(ctx);
+  }
+  end(ctx);
+  assert(!ta_ui_modal_is_open(ctx));
+  assert(ctx->focus == 1899);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(open == 0);
   ta_set_focus(ctx, 0);
   ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
   ta_input_mousemove(ctx, 500, 500);
