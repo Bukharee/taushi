@@ -193,6 +193,7 @@ void ta_ui_theme_default(ta_UiTheme *t) {
   t->slider_thumb = rgba(250, 250, 250, 200);
   t->focus_ring = t->brand;
   t->shadow = rgba(0, 0, 0, 90);
+  t->scrim = rgba(0, 0, 0, 150);
   t->radius_xs = 4;
   t->radius_sm = 6;
   t->radius_md = 8;
@@ -248,6 +249,7 @@ void ta_ui_theme_areator_dark(ta_UiTheme *t) {
   t->slider_thumb = rgba(255, 255, 255, 200);
   t->focus_ring = rgba(0, 163, 85, 255);
   t->shadow = rgba(0, 0, 0, 90);
+  t->scrim = rgba(0, 0, 0, 170);
   t->radius_xs = 4;
   t->radius_sm = 6;
   t->radius_md = 8;

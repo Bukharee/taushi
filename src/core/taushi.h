@@ -771,6 +771,18 @@ struct ta_Context {
   ta_Id focus_order[TA_FOCUS_ORDER_CAPACITY];
   int focus_order_count;
   int focus_move;
+  /* First focus-order index inside the active modal scope; Tab wraps inside
+  ** the scope instead of walking background controls. */
+  int focus_scope_start;
+  int ui_modal_body_focus_start;
+  /* Component-kit modal dialog state. `ui_modal_owner` persists across frames
+  ** while open; `ui_modal_active` is set only while the modal body is drawn. */
+  ta_Id ui_modal_owner;
+  ta_Id ui_modal_restore_focus;
+  int ui_modal_active;
+  int ui_modal_first_frame;
+  ta_Id ui_modal_close_id;
+  int ui_modal_accessibility_open;
   /* Component-kit modal popup state. The popup itself is a normal core
   ** container/root; these fields only gate pointer input underneath it. */
   ta_Id ui_popup_owner;

@@ -178,6 +178,40 @@ typedef struct {
 ** commits it when the row is clicked or activated with Enter. A row with a
 ** non-empty `submenu` opens those items beside the menu instead of committing;
 ** the submenu lists are caller-owned and must outlive the call. */
+enum {
+  /* Draw a close icon button in the modal header. */
+  TA_UI_MODAL_CLOSE_BUTTON = 1u << 0,
+  /* Clicking the scrim outside the card dismisses the modal. */
+  TA_UI_MODAL_DISMISS_OUTSIDE = 1u << 1,
+  /* Ignore Escape (the caller must dismiss the modal itself). */
+  TA_UI_MODAL_NO_ESCAPE = 1u << 2
+};
+
+typedef struct {
+  /* Full dimmed backdrop rect. Zero uses ta_get_screen_bounds(); if that is
+  ** also zero a rect around the card is derived. */
+  ta_Rect scrim;
+  /* Dialog card rect. The caller draws its body inside this card between
+  ** ta_ui_modal_begin() and ta_ui_modal_end(). */
+  ta_Rect card;
+  const char *title;
+  const char *description;
+  int flags;
+  /* Optional id for the header close button; 0 derives one from the modal id. */
+  ta_Id close_id;
+} ta_UiModalConfig;
+
+/* Modal dialog primitive with scrim, card frame, optional title/close button,
+** accessibility dialog group, background suspension, modal action gating,
+** initial focus on the first modal control, Tab focus trap and focus restore.
+** Returns 1 while the dialog is open (draw the body and call
+** ta_ui_modal_end()); returns 0 when Escape, the close button or a scrim press
+** dismissed it this frame. */
+int ta_ui_modal_begin(ta_Context *ctx, const ta_Ui *ui, ta_Id id,
+  const ta_UiModalConfig *config);
+void ta_ui_modal_end(ta_Context *ctx);
+int ta_ui_modal_is_open(const ta_Context *ctx);
+
 typedef struct ta_UiMenuItem {
   const char *label;
   int value;

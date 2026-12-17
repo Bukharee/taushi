@@ -4092,6 +4092,201 @@ static void test_text_input_actions_and_password(ta_Context *ctx,
   ta_input_mousemove(ctx, 500, 500);
 }
 
+static int modal_frame(ta_Context *ctx, const ta_Ui *ui,
+  const ta_UiModalConfig *config, int *background_active)
+{
+  ta_UiButtonDesc desc;
+  ta_Rect bg_rect = ta_rect(10, 10, 90, 24);
+  ta_Rect ok_rect = ta_rect(120, 120, 80, 24);
+  ta_Rect cancel_rect = ta_rect(210, 120, 80, 24);
+  int open;
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Background";
+  desc.id = 1899;
+  begin(ctx);
+  *background_active = (ta_ui_button(ctx, ui, bg_rect, &desc) &
+    TA_RES_ACTIVE) != 0;
+  open = ta_ui_modal_begin(ctx, ui, 1900, config);
+  if (open) {
+    memset(&desc, 0, sizeof(desc));
+    desc.label = "OK";
+    desc.id = 1901;
+    desc.variant = TA_UI_BUTTON_DEFAULT;
+    ta_ui_button(ctx, ui, ok_rect, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.label = "Cancel";
+    desc.id = 1902;
+    desc.variant = TA_UI_BUTTON_SECONDARY;
+    ta_ui_button(ctx, ui, cancel_rect, &desc);
+    ta_ui_modal_end(ctx);
+  }
+  end(ctx);
+  return open;
+}
+
+static void test_modal_dialog(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiModalConfig config;
+  const ta_AccessibilityNode *node;
+  int background_active = 0;
+  int open;
+
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 400, 300));
+  memset(&config, 0, sizeof(config));
+  config.card = ta_rect(100, 60, 220, 150);
+  config.scrim = ta_rect(0, 0, 400, 300);
+  config.title = "Confirm";
+  config.description = "Test modal";
+  config.flags = TA_UI_MODAL_CLOSE_BUTTON;
+
+  /* Focus the background opener, then open the modal. */
+  ta_input_mousemove(ctx, 40, 22);
+  begin(ctx);
+  {
+    ta_UiButtonDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.label = "Background";
+    desc.id = 1899;
+    ta_ui_button(ctx, ui, ta_rect(10, 10, 90, 24), &desc);
+  }
+  end(ctx);
+  ta_set_focus(ctx, 1899);
+  begin(ctx);
+  {
+    ta_UiButtonDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.label = "Background";
+    desc.id = 1899;
+    ta_ui_button(ctx, ui, ta_rect(10, 10, 90, 24), &desc);
+  }
+  end(ctx);
+  assert(ctx->focus == 1899);
+
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  assert(ctx->focus == 1901); /* initial focus lands on the first modal control */
+  node = ta_accessibility_find_node(ctx, 1900 ^ 0x6d6f6461u);
+  node = NULL;
+  {
+    int index;
+    int found_dialog = 0;
+    for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+      const ta_AccessibilityNode *candidate =
+        ta_accessibility_node_at(ctx, index);
+      if (candidate->role == TA_ACCESSIBILITY_ROLE_DIALOG) {
+        found_dialog = 1;
+        assert(candidate->is_modal);
+        assert(strcmp(candidate->label, "Confirm") == 0);
+        assert(strcmp(candidate->description, "Test modal") == 0);
+      }
+    }
+    assert(found_dialog);
+  }
+
+  /* Second frame: background controls are blocked and not published. */
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  assert(background_active == 0);
+  assert(ta_accessibility_find_node(ctx, 1899) == NULL);
+
+  /* Tab is trapped inside the modal: OK -> Cancel -> Close -> OK. */
+  {
+    const ta_AccessibilityNode *close_node = find_label_node(ctx, "Close");
+    ta_Id close_id;
+    assert(close_node);
+    close_id = close_node->id;
+    ta_input_keydown(ctx, TA_KEY_TAB);
+    modal_frame(ctx, ui, &config, &background_active);
+    ta_input_keyup(ctx, TA_KEY_TAB);
+    assert(ctx->focus == 1902);
+    ta_input_keydown(ctx, TA_KEY_TAB);
+    modal_frame(ctx, ui, &config, &background_active);
+    ta_input_keyup(ctx, TA_KEY_TAB);
+    assert(ctx->focus == close_id);
+    ta_input_keydown(ctx, TA_KEY_TAB);
+    modal_frame(ctx, ui, &config, &background_active);
+    ta_input_keyup(ctx, TA_KEY_TAB);
+    assert(ctx->focus == 1901);
+    ta_input_keydown(ctx, TA_KEY_SHIFT);
+    ta_input_keydown(ctx, TA_KEY_TAB);
+    modal_frame(ctx, ui, &config, &background_active);
+    ta_input_keyup(ctx, TA_KEY_TAB);
+    ta_input_keyup(ctx, TA_KEY_SHIFT);
+    assert(ctx->focus == close_id);
+  }
+
+  /* A pointer press and an accessibility press on the background do nothing. */
+  ta_input_mousemove(ctx, 40, 22);
+  ta_input_mousedown(ctx, 40, 22, TA_MOUSE_LEFT);
+  modal_frame(ctx, ui, &config, &background_active);
+  ta_input_mouseup(ctx, 40, 22, TA_MOUSE_LEFT);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1 && background_active == 0);
+  ta_accessibility_request_press(ctx, 1899);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1 && background_active == 0);
+
+  /* Close button dismisses and restores focus to the opener. */
+  node = find_label_node(ctx, "Close");
+  assert(node);
+  {
+    ta_Rect close_rect = node->bounds;
+    ta_input_mousemove(ctx, close_rect.x + close_rect.w / 2,
+      close_rect.y + close_rect.h / 2);
+    ta_input_mousedown(ctx, close_rect.x + close_rect.w / 2,
+      close_rect.y + close_rect.h / 2, TA_MOUSE_LEFT);
+    modal_frame(ctx, ui, &config, &background_active);
+    ta_input_mouseup(ctx, close_rect.x + close_rect.w / 2,
+      close_rect.y + close_rect.h / 2, TA_MOUSE_LEFT);
+    open = modal_frame(ctx, ui, &config, &background_active);
+  }
+  assert(open == 0);
+  assert(ctx->focus == 1899);
+  assert(!ta_ui_modal_is_open(ctx));
+
+  /* Escape dismisses; scrim click dismisses only with the flag. */
+  config.flags = 0;
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(open == 0);
+  assert(ctx->focus == 1899);
+
+  config.flags = TA_UI_MODAL_DISMISS_OUTSIDE;
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  ta_input_mousemove(ctx, 20, 200);
+  ta_input_mousedown(ctx, 20, 200, TA_MOUSE_LEFT);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  ta_input_mouseup(ctx, 20, 200, TA_MOUSE_LEFT);
+  assert(open == 0);
+  assert(ctx->focus == 1899);
+  assert(ctx->focus_visible == 0);
+
+  /* A click inside the card does not dismiss an outside-dismiss modal. */
+  open = modal_frame(ctx, ui, &config, &background_active);
+  assert(open == 1);
+  ta_input_mousemove(ctx, 200, 170);
+  ta_input_mousedown(ctx, 200, 170, TA_MOUSE_LEFT);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  ta_input_mouseup(ctx, 200, 170, TA_MOUSE_LEFT);
+  assert(open == 1);
+  ta_input_keydown(ctx, TA_KEY_ESCAPE);
+  open = modal_frame(ctx, ui, &config, &background_active);
+  ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  assert(open == 0);
+  ta_set_focus(ctx, 0);
+  ta_set_screen_bounds(ctx, ta_rect(0, 0, 0, 0));
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  end(ctx);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -4173,6 +4368,7 @@ int main(void) {
   test_number_property_row(ctx, &ui);
   test_color_input_keyboard(ctx, &ui);
   test_text_input_actions_and_password(ctx, &ui);
+  test_modal_dialog(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
     " slider, number, radio, radio group, select, input, icons\n");

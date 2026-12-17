@@ -341,6 +341,8 @@ void ta_begin(ta_Context *context) {
   context->root_list.idx = 0;
   context->composition_stack.idx = 0;
   context->focus_order_count = 0;
+  context->focus_scope_start = 0;
+  context->ui_modal_active = 0;
   context->accessibility_node_count = 0;
   context->accessibility_truncated = 0;
   context->accessibility_parent = -1;
@@ -361,21 +363,26 @@ void ta_begin(ta_Context *context) {
 
 static void ta_focus_step(ta_Context *context, int direction) {
   int count = context->focus_order_count;
+  int start = context->focus_scope_start;
+  int scope_count;
   int index = -1;
   int i;
   if (count <= 0) { return; }
-  for (i = 0; i < count; i++) {
+  if (start < 0 || start > count) { start = 0; }
+  scope_count = count - start;
+  if (scope_count <= 0) { start = 0; scope_count = count; }
+  for (i = start; i < start + scope_count; i++) {
     if (context->focus_order[i] == context->focus) {
-      index = i;
+      index = i - start;
       break;
     }
   }
   if (index < 0) {
-    index = direction > 0 ? 0 : count - 1;
+    index = direction > 0 ? 0 : scope_count - 1;
   } else {
-    index = (index + direction + count) % count;
+    index = (index + direction + scope_count) % scope_count;
   }
-  ta_set_focus(context, context->focus_order[index]);
+  ta_set_focus(context, context->focus_order[start + index]);
 }
 
 
@@ -467,7 +474,9 @@ void ta_end(ta_Context *context) {
   if (context->ui_popup_owner && context->ui_popup_frame != context->frame) {
     context->ui_popup_owner = 0;
   }
-  if (!context->ui_popup_owner) { context->popup_modal = 0; }
+  if (!context->ui_popup_owner && !context->ui_modal_owner) {
+    context->popup_modal = 0;
+  }
   if (context->textbox.id && context->focus != context->textbox.id) {
     memset(&context->textbox, 0, sizeof(context->textbox));
     context->composition_text[0] = '\0';
@@ -1735,18 +1744,24 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
     return;
   }
   if (context->focus == id) { context->updated_focus = 1; }
-  if (context->popup_modal && !(options & TA_OPT_POPUP_CHILD)) {
-    int index;
-    int seen = 0;
-    for (index = 0; index < context->accessibility_blocked_count; index++) {
-      if (context->accessibility_blocked_ids[index] == id) { seen = 1; break; }
+  if (context->popup_modal) {
+    int modal_allows = context->ui_modal_active &&
+      context->ui_modal_owner != 0 &&
+      (context->ui_popup_owner == 0 ||
+       context->ui_popup_owner == context->ui_modal_owner);
+    if (!(options & TA_OPT_POPUP_CHILD) && !modal_allows) {
+      int index;
+      int seen = 0;
+      for (index = 0; index < context->accessibility_blocked_count; index++) {
+        if (context->accessibility_blocked_ids[index] == id) { seen = 1; break; }
+      }
+      if (!seen && context->accessibility_blocked_count <
+          TA_FOCUS_ORDER_CAPACITY) {
+        context->accessibility_blocked_ids[
+          context->accessibility_blocked_count++] = id;
+      }
+      return;
     }
-    if (!seen && context->accessibility_blocked_count <
-        TA_FOCUS_ORDER_CAPACITY) {
-      context->accessibility_blocked_ids[
-        context->accessibility_blocked_count++] = id;
-    }
-    return;
   }
   if ((options & TA_OPT_FOCUSABLE) &&
       context->focus_order_count < TA_FOCUS_ORDER_CAPACITY) {

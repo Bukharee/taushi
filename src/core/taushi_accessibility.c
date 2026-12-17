@@ -65,6 +65,7 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   int node_index = -1;
   int index;
   if (!context || context->accessibility_suspended) { return NULL; }
+  if (context->ui_modal_owner && !context->ui_modal_active) { return NULL; }
   for (index = 0; index < context->accessibility_node_count; index++) {
     if (context->accessibility_nodes[index].id == id) {
       node = &context->accessibility_nodes[index];
@@ -161,6 +162,7 @@ ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
   ta_Id id, int role, ta_Rect bounds, const char *label)
 {
   if (!context || context->accessibility_suspended) { return NULL; }
+  if (context->ui_modal_owner && !context->ui_modal_active) { return NULL; }
   ta_AccessibilityNode *node;
   int outer_parent;
   int is_tracked = 0;

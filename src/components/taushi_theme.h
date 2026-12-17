@@ -50,6 +50,8 @@ typedef struct {
   ta_Color slider_thumb;
   ta_Color focus_ring;
   ta_Color shadow;
+  /* Modal scrim painted over the dimmed background. */
+  ta_Color scrim;
 
   int radius_xs;
   int radius_sm;
