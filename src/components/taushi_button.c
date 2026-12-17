@@ -336,15 +336,40 @@ static ta_Rect toggle_motion_rect(ta_Context *ctx, const void *key,
   return state->current_rect;
 }
 
-int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
-  const char *label, const char *const *labels, int count, int *selected,
-  ta_Id id)
+static int toggle_segment_disabled(const ta_UiToggleGroupConfig *config,
+  int index)
+{
+  if (!config) { return 0; }
+  if (config->flags & TA_UI_DISABLED) { return 1; }
+  if (index >= 0 && index < 32) {
+    return (config->disabled_segments & (1u << index)) != 0;
+  }
+  return 0;
+}
+
+static int toggle_next_enabled(const ta_UiToggleGroupConfig *config,
+  int count, int start, int direction)
+{
+  int step;
+  for (step = 1; step <= count; step++) {
+    int candidate = ((start + direction * step) % count + count) % count;
+    if (!toggle_segment_disabled(config, candidate)) { return candidate; }
+  }
+  return -1;
+}
+
+static int ta_ui_toggle_group_impl(ta_Context *ctx, const ta_Ui *ui,
+  ta_Rect rect, const char *const *labels, int count, int *selected,
+  ta_Id id, const ta_UiToggleGroupConfig *config)
 {
   const ta_UiTheme *t;
+  const char *label = config ? config->label : NULL;
+  const char *description = config ? config->description : NULL;
   int index;
   int changed = 0;
   int cluster_width;
   int label_width = 0;
+  int group_disabled;
   ta_Rect cluster;
   ta_Id base_id;
   ta_Id focused_segment;
@@ -354,6 +379,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     return 0;
   }
   t = ui->theme;
+  group_disabled = config && (config->flags & TA_UI_DISABLED);
   if (*selected < 0) { *selected = 0; }
   if (*selected >= count) { *selected = count - 1; }
   if (label) {
@@ -377,7 +403,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (label) {
     ta_ui_label(ctx, ui, ui->fonts.label,
       ta_rect(rect.x + t->pad_x, rect.y, label_width, rect.h), label,
-      t->text_muted, TA_UI_TEXT_LEFT);
+      group_disabled ? t->text_disabled : t->text_muted, TA_UI_TEXT_LEFT);
   }
   ta_ui_round_rect(ctx, cluster, (float) t->radius_sm, t->surface_raised);
   base_id = id ? id : ta_get_id(ctx, &selected, (int) sizeof(selected));
@@ -407,22 +433,27 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             cluster.w / count, cluster.h);
       ta_Id segment_id = base_id ^
         ((ta_Id) (index + 1) * 0x9e3779b9u);
+      int disabled = toggle_segment_disabled(config, index);
       if (index < TA_MAX_WIDTHS) {
         segment_ids[index] = segment_id;
         segment_rects[index] = segment;
       }
-      ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
-      if (ctx->hover == segment_id) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
-      if (ta_accessibility_consume_press(ctx, segment_id) ||
-          (ta_control_released(ctx, segment_id, segment) &&
-           *selected != index)) {
+      ta_update_control(ctx, segment_id, segment,
+        disabled ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
+      if (!disabled && ctx->hover == segment_id) {
+        ta_set_cursor(ctx, TA_CURSOR_HAND);
+      }
+      if (!disabled &&
+          (ta_accessibility_consume_press(ctx, segment_id) ||
+           (ta_control_released(ctx, segment_id, segment) &&
+            *selected != index))) {
         if (*selected != index) {
           *selected = index;
           changed = 1;
         }
       }
-      if (focused_segment == segment_id) {
-        int next = index;
+      if (!disabled && focused_segment == segment_id) {
+        int next = -1;
         if ((ctx->key_released & TA_KEY_SPACE) ||
             (ctx->key_pressed & TA_KEY_RETURN)) {
           if (*selected != index) {
@@ -431,14 +462,18 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           }
         }
         if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_UP)) {
-          next = (index + count - 1) % count;
+          next = toggle_next_enabled(config, count, index, -1);
         }
         if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_DOWN)) {
-          next = (index + 1) % count;
+          next = toggle_next_enabled(config, count, index, 1);
         }
-        if (ctx->key_pressed & TA_KEY_HOME) { next = 0; }
-        if (ctx->key_pressed & TA_KEY_END) { next = count - 1; }
-        if (next != index) {
+        if (ctx->key_pressed & TA_KEY_HOME) {
+          next = toggle_next_enabled(config, count, count - 1, 1);
+        }
+        if (ctx->key_pressed & TA_KEY_END) {
+          next = toggle_next_enabled(config, count, 0, -1);
+        }
+        if (next >= 0 && next != index) {
           *selected = next;
           ta_set_focus(ctx, base_id ^
             ((ta_Id) (next + 1) * 0x9e3779b9u));
@@ -455,7 +490,8 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             cluster.w / count, cluster.h);
       ta_Id segment_id = base_id ^
         ((ta_Id) (index + 1) * 0x9e3779b9u);
-      if (*selected != index && ctx->hover == segment_id) {
+      if (!toggle_segment_disabled(config, index) &&
+          *selected != index && ctx->hover == segment_id) {
         ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
           t->surface_hover);
       }
@@ -473,13 +509,15 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             cluster.w / count, cluster.h);
       ta_Id segment_id = base_id ^
         ((ta_Id) (index + 1) * 0x9e3779b9u);
+      int disabled = toggle_segment_disabled(config, index);
       if (!solved && *selected == index) {
         ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
           t->surface_pressed);
       }
       ta_ui_label(ctx, ui, ui->fonts.tab, segment, labels[index],
-        *selected == index ? t->text : t->text_muted, TA_UI_TEXT_CENTER);
-      if (ctx->focus == segment_id && ctx->focus_visible &&
+        disabled ? t->text_disabled :
+        (*selected == index ? t->text : t->text_muted), TA_UI_TEXT_CENTER);
+      if (!disabled && ctx->focus == segment_id && ctx->focus_visible &&
           t->focus_width > 0) {
         ta_ui_focus_outline(ctx, tui_inset(segment, 2),
           (float) t->radius_sm, t->focus_width, t->focus_ring);
@@ -497,23 +535,29 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     if (group_node) {
       group_node->has_active_descendant = 1;
       group_node->active_descendant = active_segment_id;
+      group_node->is_disabled = group_disabled != 0;
+      ta_accessibility_node_set_description(group_node, description);
     }
     node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, rect, label, labels[*selected]);
     if (node) {
       node->is_selected = 1;
       node->is_checked = 1;
+      node->is_disabled = group_disabled != 0;
       node->has_active_descendant = 1;
       node->active_descendant = active_segment_id;
+      ta_accessibility_node_set_description(node, description);
     }
     for (index = 0; index < count && index < TA_MAX_WIDTHS; index++) {
       ta_Rect segment = segment_rects[index];
+      int disabled = toggle_segment_disabled(config, index);
       node = ta_accessibility_register(ctx, segment_ids[index],
         TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, segment, labels[index], NULL);
       if (node) {
         node->is_selected = index == *selected;
         node->is_checked = index == *selected;
-        node->is_focused = ctx->focus == segment_ids[index];
+        node->is_focused = !disabled && ctx->focus == segment_ids[index];
+        node->is_disabled = disabled != 0;
         node->position_in_set = index + 1;
         node->size_of_set = count;
       }
@@ -521,4 +565,23 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_accessibility_close_group(ctx);
   }
   return changed;
+}
+
+int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, const char *const *labels, int count, int *selected,
+  ta_Id id)
+{
+  ta_UiToggleGroupConfig config;
+  memset(&config, 0, sizeof(config));
+  config.label = label;
+  return ta_ui_toggle_group_impl(ctx, ui, rect, labels, count, selected, id,
+    &config);
+}
+
+int ta_ui_toggle_group_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id,
+  const ta_UiToggleGroupConfig *config)
+{
+  return ta_ui_toggle_group_impl(ctx, ui, rect, labels, count, selected, id,
+    config);
 }

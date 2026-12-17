@@ -3778,6 +3778,154 @@ static void test_toggle_group_motion(ta_Context *ctx, const ta_Ui *ui) {
   ta_set_time(ctx, 0.0);
 }
 
+static const ta_AccessibilityNode *find_label_node(ta_Context *ctx,
+  const char *label)
+{
+  int index;
+  for (index = 0; index < ta_accessibility_node_count(ctx); index++) {
+    const ta_AccessibilityNode *node = ta_accessibility_node_at(ctx, index);
+    if (node && strcmp(node->label, label) == 0) { return node; }
+  }
+  return NULL;
+}
+
+static void test_disabled_controls(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 100, 200, 28);
+  const char *const options[3] = { "One", "Two", "Three" };
+  const char *const labels[3] = { "Left", "Center", "Right" };
+  const ta_AccessibilityNode *node;
+  ta_UiSliderConfig slider_config;
+  ta_UiSelectConfig select_config;
+  ta_UiToggleGroupConfig group_config;
+  float value = 50.0f;
+  int selected = 0;
+  int res;
+
+  /* Disabled legacy slider: no pointer, keyboard or accessibility changes. */
+  memset(&slider_config, 0, sizeof(slider_config));
+  slider_config.minimum = 0.0f;
+  slider_config.maximum = 100.0f;
+  slider_config.step = 10.0f;
+  slider_config.flags = TA_UI_SLIDER_DISABLED;
+  ta_input_mousemove(ctx, 100, 114);
+  begin(ctx);
+  res = ta_ui_slider_flags(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f,
+    "%", 0, TA_UI_SLIDER_DISABLED);
+  end(ctx);
+  assert(res == 0);
+  ta_input_mousedown(ctx, 100, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_slider_flags(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f,
+    "%", 0, TA_UI_SLIDER_DISABLED);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_slider_flags(ctx, ui, rect, "Scale", &value, 0.0f, 100.0f,
+    "%", 0, TA_UI_SLIDER_DISABLED);
+  end(ctx);
+  assert(value == 50.0f);
+  assert(ctx->focus != ta_get_id(ctx, &value, (int) sizeof(value)));
+  ta_accessibility_request_increment(ctx, 1720);
+  begin(ctx);
+  ta_ui_slider_ex(ctx, ui, rect, "Scale", &value, &slider_config, 1720);
+  end(ctx);
+  assert(value == 50.0f);
+  node = ta_accessibility_find_node(ctx, 1720);
+  assert(node && node->is_disabled);
+
+  /* Disabled select: cannot open or react to actions, publishes description. */
+  memset(&select_config, 0, sizeof(select_config));
+  select_config.label = "Type";
+  select_config.description = "Shape type";
+  select_config.flags = TA_UI_DISABLED;
+  ta_input_mousemove(ctx, 100, 114);
+  begin(ctx);
+  ta_ui_select_ex(ctx, ui, rect, options, 3, &selected, 1721, &select_config);
+  end(ctx);
+  ta_input_mousedown(ctx, 100, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select_ex(ctx, ui, rect, options, 3, &selected, 1721, &select_config);
+  end(ctx);
+  ta_input_mouseup(ctx, 100, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_select_ex(ctx, ui, rect, options, 3, &selected, 1721, &select_config);
+  end(ctx);
+  assert(ctx->ui_popup_owner == 0);
+  ta_accessibility_request_set_value(ctx, 1721, "Three");
+  begin(ctx);
+  ta_ui_select_ex(ctx, ui, rect, options, 3, &selected, 1721, &select_config);
+  end(ctx);
+  assert(selected == 0);
+  node = ta_accessibility_find_node(ctx, 1721);
+  assert(node && node->is_disabled);
+  assert(strcmp(node->description, "Shape type") == 0);
+
+  /* Toggle group skips disabled segments in pointer and keyboard navigation. */
+  memset(&group_config, 0, sizeof(group_config));
+  group_config.label = "Align";
+  group_config.disabled_segments = 1u << 1;
+  ta_input_mousemove(ctx, 120, 114);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_mousedown(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_mouseup(ctx, 120, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  assert(selected == 0);
+  node = find_label_node(ctx, "Center");
+  assert(node && node->is_disabled);
+  /* Focus the first segment, then Right skips Center and lands on Right. */
+  ta_input_mousemove(ctx, 70, 114);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_mousedown(ctx, 70, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_mouseup(ctx, 70, 114, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  assert(selected == 0);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  res = ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(res == 1 && selected == 2);
+  ta_input_keydown(ctx, TA_KEY_LEFT);
+  begin(ctx);
+  res = ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1722,
+    &group_config);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_LEFT);
+  assert(res == 1 && selected == 0);
+  /* Whole group disabled: no focus stop and no activation. */
+  group_config.flags = TA_UI_DISABLED;
+  ta_set_focus(ctx, 0);
+  ta_input_keydown(ctx, TA_KEY_SPACE);
+  begin(ctx);
+  ta_ui_toggle_group_ex(ctx, ui, rect, labels, 3, &selected, 1723,
+    &group_config);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_SPACE);
+  assert(ctx->focus == 0 && selected == 0);
+  ta_input_mousemove(ctx, 500, 500);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -3835,6 +3983,7 @@ int main(void) {
   test_toggle_group(ctx, &ui);
   test_toggle_group_fills_cluster(ctx, &ui);
   test_toggle_group_motion(ctx, &ui);
+  test_disabled_controls(ctx, &ui);
   test_radio_group(ctx, &ui);
   test_select_pointer(ctx, &ui);
   test_select_long_list(ctx, &ui);

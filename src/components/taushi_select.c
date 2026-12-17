@@ -23,11 +23,14 @@ static ta_Id select_option_id(ta_Context *context, ta_Id owner,
 }
 
 static void select_fill_node(ta_Context *context, ta_AccessibilityNode *node,
-  ta_Id id, const char *const *labels, int count, int focus)
+  ta_Id id, const char *const *labels, int count, int focus, int disabled,
+  const char *description)
 {
   if (!node) { return; }
   node->is_focused = focus;
+  node->is_disabled = disabled != 0;
   node->has_popup = 1;
+  ta_accessibility_node_set_description(node, description);
   node->is_expanded = context->ui_popup_owner == id;
   if (node->is_expanded && labels && count > 0) {
     int active = context->ui_select_active;
@@ -144,11 +147,12 @@ static void select_move_active(ta_Context *context, int count)
 }
 
 static void select_draw_control(ta_Context *context, const ta_Ui *ui,
-  ta_Rect rect, const char *prefix, const char *value, ta_Id id)
+  ta_Rect rect, const char *prefix, const char *value, ta_Id id,
+  int interactive)
 {
   const ta_UiTheme *theme = ui->theme;
-  int focus = context->focus == id;
-  int hover = context->hover == id;
+  int focus = interactive && context->focus == id;
+  int hover = interactive && context->hover == id;
   ta_Color fill = hover ? theme->input_hover : theme->input;
   ta_Color border = theme->border;
   int icon_size = theme->icon_size - 2;
@@ -178,17 +182,18 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
     prefix ? 0 : theme->border_width);
   if (prefix) {
     ta_ui_label(context, ui, ui->fonts.label, prefix_rect, prefix,
-      theme->text_muted, TA_UI_TEXT_LEFT);
+      interactive ? theme->text_muted : theme->text_disabled,
+      TA_UI_TEXT_LEFT);
   }
   ta_ui_label(context, ui, ui->fonts.body, value_rect, value ? value : "",
-    theme->text, TA_UI_TEXT_RIGHT);
+    interactive ? theme->text : theme->text_disabled, TA_UI_TEXT_RIGHT);
   ta_ui_icon(context, ui, TA_UI_ICON_CHEVRON_DOWN, icon_rect,
-    theme->text_muted);
+    interactive ? theme->text_muted : theme->text_disabled);
 }
 
 static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   const char *prefix, const char *const *labels, int count, int *selected,
-  ta_Id id)
+  ta_Id id, int flags, const char *description)
 {
   const ta_UiTheme *theme;
   int interactive;
@@ -196,24 +201,33 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   int changed = 0;
   int opened = 0;
   int was_open;
-  int activation_requested;
+  int activation_requested = 0;
   int i;
   if (!context || !ui || !ui->theme || !labels || count <= 0 || !selected ||
       !id) {
     return 0;
   }
   theme = ui->theme;
-  interactive = 1;
+  interactive = (flags & TA_UI_DISABLED) == 0;
   if (*selected < 0) { *selected = 0; }
   if (*selected >= count) { *selected = count - 1; }
   was_open = context->ui_popup_owner == id;
+  if (!interactive && was_open) {
+    select_close_popup(context, id);
+    ta_set_focus(context, 0);
+    was_open = 0;
+  }
   ta_update_control(context, id, rect,
-    TA_OPT_FOCUSABLE | (was_open ? TA_OPT_POPUP_CHILD : 0));
-  focus = context->focus == id;
-  if (context->hover == id) { ta_set_cursor(context, TA_CURSOR_HAND); }
-  activation_requested = interactive &&
-    ta_accessibility_consume_press(context, id);
-  {
+    (interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT) |
+    (was_open ? TA_OPT_POPUP_CHILD : 0));
+  focus = interactive && context->focus == id;
+  if (interactive && context->hover == id) {
+    ta_set_cursor(context, TA_CURSOR_HAND);
+  }
+  if (interactive) {
+    activation_requested = ta_accessibility_consume_press(context, id);
+  }
+  if (interactive) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
     if (ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
@@ -229,7 +243,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
     }
   }
 
-  if (was_open) {
+  if (was_open && interactive) {
     ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
     context->ui_popup_frame = context->frame;
     context->popup_modal = 1;
@@ -285,13 +299,15 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   }
 
   select_draw_control(context, ui, rect, prefix,
-    *selected >= 0 && *selected < count ? labels[*selected] : "", id);
+    *selected >= 0 && *selected < count ? labels[*selected] : "", id,
+    interactive);
   {
     const char *value = (*selected >= 0 && *selected < count)
       ? labels[*selected] : "";
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
-    select_fill_node(context, node, id, labels, count, focus);
+    select_fill_node(context, node, id, labels, count, focus, !interactive,
+      description);
   }
 
   if (context->ui_popup_owner == id && !opened) {
@@ -374,20 +390,32 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       ? labels[*selected] : "";
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_POPUP_BUTTON, rect, prefix, value);
-    select_fill_node(context, node, id, labels, count, focus);
+    select_fill_node(context, node, id, labels, count, focus, !interactive,
+      description);
   }
   return changed;
+}
+
+int ta_ui_select_ex(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id,
+  const ta_UiSelectConfig *config)
+{
+  return select_impl(context, ui, rect, config ? config->label : NULL,
+    labels, count, selected, id, config ? config->flags : 0,
+    config ? config->description : NULL);
 }
 
 int ta_ui_select(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   const char *const *labels, int count, int *selected, ta_Id id)
 {
-  return select_impl(context, ui, rect, NULL, labels, count, selected, id);
+  return select_impl(context, ui, rect, NULL, labels, count, selected, id,
+    0, NULL);
 }
 
 int ta_ui_select_labeled(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   const char *label, const char *const *labels, int count, int *selected,
   ta_Id id)
 {
-  return select_impl(context, ui, rect, label, labels, count, selected, id);
+  return select_impl(context, ui, rect, label, labels, count, selected, id,
+    0, NULL);
 }

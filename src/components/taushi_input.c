@@ -889,6 +889,7 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int hovered;
   int focused;
   int changed = 0;
+  int interactive;
   float range;
   float percentage;
   char text[64];
@@ -896,51 +897,58 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Rect value_rect;
   if (!ctx || !ui || !ui->theme || !value || !config) { return 0; }
   t = ui->theme;
+  interactive = (config->flags & TA_UI_SLIDER_DISABLED) == 0;
   range = config->maximum - config->minimum;
   if (!id) { id = ta_get_id(ctx, &value, (int) sizeof(value)); }
-  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
-  hovered = ctx->hover == id;
-  focused = ctx->focus == id;
-  if (hovered || ctx->mouse_pressed_id == id) {
+  ta_update_control(ctx, id, rect,
+    interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+  hovered = interactive && ctx->hover == id;
+  focused = interactive && ctx->focus == id;
+  if (hovered || (interactive && ctx->mouse_pressed_id == id)) {
     ta_set_cursor(ctx, TA_CURSOR_HAND);
   }
-  if (ta_accessibility_consume_press(ctx, id)) {
-    ta_set_focus(ctx, id);
-    focused = 1;
-  }
-  {
-    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
-    if (ta_accessibility_consume_set_value(ctx, id, requested,
-        (int) sizeof(requested))) {
-      float requested_value = (float) strtod(requested, NULL);
-      requested_value = tui_clampf(requested_value, config->minimum,
-        config->maximum);
-      if (requested_value != *value) {
-        *value = requested_value;
-        changed = 1;
+  if (interactive) {
+    if (ta_accessibility_consume_press(ctx, id)) {
+      ta_set_focus(ctx, id);
+      focused = 1;
+    }
+    {
+      char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+      if (ta_accessibility_consume_set_value(ctx, id, requested,
+          (int) sizeof(requested))) {
+        double parsed;
+        if (number_parse_value(requested, '.', &parsed)) {
+          float requested_value = (float) parsed;
+          requested_value = tui_clampf(requested_value, config->minimum,
+            config->maximum);
+          if (requested_value != *value) {
+            *value = requested_value;
+            changed = 1;
+          }
+        }
+      }
+    }
+    {
+      int increments = ta_accessibility_consume_increment(ctx, id);
+      int decrements = ta_accessibility_consume_decrement(ctx, id);
+      if (increments != 0 || decrements != 0) {
+        float adjust_step = config->step > 0.0f ? config->step : range / 100.0f;
+        float next;
+        if (adjust_step <= 0.0f) { adjust_step = 1.0f; }
+        next = *value + (float) (increments - decrements) * adjust_step;
+        if (config->step > 0.0f) {
+          next = config->minimum + floorf((next - config->minimum) /
+            config->step + 0.5f) * config->step;
+        }
+        next = tui_clampf(next, config->minimum, config->maximum);
+        if (next != *value) {
+          *value = next;
+          changed = 1;
+        }
       }
     }
   }
-  {
-    int increments = ta_accessibility_consume_increment(ctx, id);
-    int decrements = ta_accessibility_consume_decrement(ctx, id);
-    if (increments != 0 || decrements != 0) {
-      float adjust_step = config->step > 0.0f ? config->step : range / 100.0f;
-      float next;
-      if (adjust_step <= 0.0f) { adjust_step = 1.0f; }
-      next = *value + (float) (increments - decrements) * adjust_step;
-      if (config->step > 0.0f) {
-        next = config->minimum + floorf((next - config->minimum) /
-          config->step + 0.5f) * config->step;
-      }
-      next = tui_clampf(next, config->minimum, config->maximum);
-      if (next != *value) {
-        *value = next;
-        changed = 1;
-      }
-    }
-  }
-  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hovered) {
+  if (interactive && (ctx->mouse_pressed & TA_MOUSE_LEFT) && hovered) {
     ta_set_focus(ctx, id);
     focused = 1;
   }
@@ -1000,10 +1008,13 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_Rect fill = rect;
     fill.w = (int) ((float) rect.w * percentage + 0.5f);
     if (fill.w > 0) {
-      ta_ui_round_rect(ctx, fill, (float) t->radius_md, t->track_active);
+      ta_ui_round_rect(ctx, fill, (float) t->radius_md,
+        interactive ? t->track_active :
+        tui_with_alpha(t->track_active, 90));
     }
   }
-  if ((config->flags & TA_UI_SLIDER_HASHMARKS) && (hovered || focused)) {
+  if (interactive && (config->flags & TA_UI_SLIDER_HASHMARKS) &&
+      (hovered || focused)) {
     int index;
     for (index = 1; index <= 9; index++) {
       ta_Rect mark = ta_rect(rect.x + rect.w * index / 10 - 1,
@@ -1024,7 +1035,7 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (label) {
     ta_Rect label_rect = tui_inset_x(rect, t->pad_x + t->pad_x / 4);
     ta_ui_label(ctx, ui, ui->fonts.label, label_rect, label,
-      t->field_label, TA_UI_TEXT_LEFT);
+      interactive ? t->field_label : t->text_disabled, TA_UI_TEXT_LEFT);
   }
   snprintf(text, sizeof(text), "%.*f%s", config->precision, (double) *value,
     config->suffix ? config->suffix : "");
@@ -1032,8 +1043,8 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   value_rect = tui_inset_x(rect, t->pad_x + t->pad_x / 4);
   value_rect.x = rect.x + rect.w - (t->pad_x + t->pad_x / 4) - text_width;
   value_rect.w = text_width + 1;
-  ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, text, t->text,
-    TA_UI_TEXT_LEFT);
+  ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, text,
+    interactive ? t->text : t->text_disabled, TA_UI_TEXT_LEFT);
   if (focused && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
       t->focus_ring);
@@ -1045,6 +1056,7 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, label, text);
     if (node) {
       node->is_focused = focused;
+      node->is_disabled = !interactive;
       node->has_numeric_value = 1;
       node->numeric_value = *value;
       node->numeric_minimum = config->minimum;
@@ -1265,12 +1277,13 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return changed ? TA_RES_CHANGE : 0;
 }
 
-int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+static int slider_impl(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
-  int precision)
+  int precision, int flags)
 {
   const ta_UiTheme *t;
   ta_Id id;
+  int interactive;
   int hover, focus;
   int res = 0;
   int value_w;
@@ -1279,41 +1292,48 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   float pct;
   if (!ctx || !ui || !ui->theme || !value) { return 0; }
   t = ui->theme;
+  interactive = (flags & TA_UI_SLIDER_DISABLED) == 0;
   id = ta_get_id(ctx, &value, (int) sizeof(value));
-  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
-  hover = ctx->hover == id;
-  focus = ctx->focus == id;
-  if (hover || ctx->mouse_pressed_id == id) {
+  ta_update_control(ctx, id, rect,
+    interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
+  hover = interactive && ctx->hover == id;
+  focus = interactive && ctx->focus == id;
+  if (hover || (interactive && ctx->mouse_pressed_id == id)) {
     ta_set_cursor(ctx, TA_CURSOR_HAND);
   }
-  if (ta_accessibility_consume_press(ctx, id)) {
-    ta_set_focus(ctx, id);
-    focus = 1;
-  }
-  {
-    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
-    if (ta_accessibility_consume_set_value(ctx, id, requested,
-        (int) sizeof(requested))) {
-      float requested_value = (float) strtod(requested, NULL);
-      requested_value = tui_clampf(requested_value, min, max);
-      if (requested_value != *value) {
-        *value = requested_value;
-        res |= TA_RES_CHANGE;
+  if (interactive) {
+    if (ta_accessibility_consume_press(ctx, id)) {
+      ta_set_focus(ctx, id);
+      focus = 1;
+    }
+    {
+      char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+      if (ta_accessibility_consume_set_value(ctx, id, requested,
+          (int) sizeof(requested))) {
+        double parsed;
+        if (number_parse_value(requested, '.', &parsed)) {
+          float requested_value = (float) parsed;
+          requested_value = tui_clampf(requested_value, min, max);
+          if (requested_value != *value) {
+            *value = requested_value;
+            res |= TA_RES_CHANGE;
+          }
+        }
       }
     }
-  }
-  {
-    int increments = ta_accessibility_consume_increment(ctx, id);
-    int decrements = ta_accessibility_consume_decrement(ctx, id);
-    if (increments != 0 || decrements != 0) {
-      float adjust_step = (max - min) / 100.0f;
-      float next;
-      if (adjust_step <= 0.0f) { adjust_step = 1.0f; }
-      next = *value + (float) (increments - decrements) * adjust_step;
-      next = tui_clampf(next, min, max);
-      if (next != *value) {
-        *value = next;
-        res |= TA_RES_CHANGE;
+    {
+      int increments = ta_accessibility_consume_increment(ctx, id);
+      int decrements = ta_accessibility_consume_decrement(ctx, id);
+      if (increments != 0 || decrements != 0) {
+        float adjust_step = (max - min) / 100.0f;
+        float next;
+        if (adjust_step <= 0.0f) { adjust_step = 1.0f; }
+        next = *value + (float) (increments - decrements) * adjust_step;
+        next = tui_clampf(next, min, max);
+        if (next != *value) {
+          *value = next;
+          res |= TA_RES_CHANGE;
+        }
       }
     }
   }
@@ -1358,13 +1378,14 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     fill.w = (int) ((float) rect.w * pct);
     if (fill.w > 0) {
       ta_ui_round_rect(ctx, fill, (float) t->radius_md,
-        focus || hover ? t->surface_pressed : t->surface_hover);
+        interactive ? (focus || hover ? t->surface_pressed : t->surface_hover)
+        : tui_with_alpha(t->surface_hover, 60));
     }
   }
   if (label) {
     ta_Rect lr = tui_inset_x(rect, t->pad_x);
-    ta_ui_label(ctx, ui, ui->fonts.label, lr, label, t->text_muted,
-      TA_UI_TEXT_LEFT);
+    ta_ui_label(ctx, ui, ui->fonts.label, lr, label,
+      interactive ? t->text_muted : t->text_disabled, TA_UI_TEXT_LEFT);
   }
   snprintf(buf, sizeof(buf), "%.*f%s", precision, (double) *value,
     suffix ? suffix : "");
@@ -1372,14 +1393,15 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   value_rect = tui_inset_x(rect, t->pad_x);
   value_rect.x = rect.x + rect.w - t->pad_x - value_w;
   value_rect.w = value_w + 1;
-  ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, buf, t->text,
-    TA_UI_TEXT_LEFT);
+  ta_ui_label(ctx, ui, ui->fonts.mono, value_rect, buf,
+    interactive ? t->text : t->text_disabled, TA_UI_TEXT_LEFT);
   {
     float slider_step = max > min ? (max - min) / 100.0f : 1.0f;
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_SLIDER, rect, label, buf);
     if (node) {
       node->is_focused = focus;
+      node->is_disabled = !interactive;
       node->has_numeric_value = 1;
       node->numeric_value = *value;
       node->numeric_minimum = min;
@@ -1389,6 +1411,24 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   return res;
+}
+
+
+int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, float *value, float min, float max, const char *suffix,
+  int precision)
+{
+  return slider_impl(ctx, ui, rect, label, value, min, max, suffix,
+    precision, 0);
+}
+
+
+int ta_ui_slider_flags(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, float *value, float min, float max, const char *suffix,
+  int precision, int flags)
+{
+  return slider_impl(ctx, ui, rect, label, value, min, max, suffix,
+    precision, flags);
 }
 
 int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

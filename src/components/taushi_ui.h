@@ -112,6 +112,25 @@ typedef struct {
   int icon_size;
 } ta_UiButtonDesc;
 
+typedef struct {
+  /* Property-style label drawn on the left; NULL for a plain select. */
+  const char *label;
+  /* Optional accessibility help text. */
+  const char *description;
+  /* TA_UI_DISABLED disables the control. */
+  int flags;
+} ta_UiSelectConfig;
+
+typedef struct {
+  /* Property-style label drawn on the left; NULL for a bare control. */
+  const char *label;
+  /* Bit i disables segment i (bits 0..31). */
+  unsigned int disabled_segments;
+  /* TA_UI_DISABLED disables the whole group. */
+  int flags;
+  const char *description;
+} ta_UiToggleGroupConfig;
+
 /* Custom-drawn interactive target state passed to a draw callback. */
 enum {
   TA_UI_STATE_HOVERED  = 1u << 0,
@@ -316,6 +335,12 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const char *const *labels, int count, int *selected,
   ta_Id id);
+/* Toggle group with per-segment disabled bits, whole-group disabled flag and
+** an optional accessibility description. Disabled segments are skipped by
+** pointer, keyboard navigation and accessibility actions. */
+int ta_ui_toggle_group_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id,
+  const ta_UiToggleGroupConfig *config);
 int ta_ui_radio(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, int *selected, int value);
 /* One row of a radio group. The whole `rect` is the hit target. Values may be
@@ -335,11 +360,18 @@ int ta_ui_radio_group(ta_Context *ctx, const ta_Ui *ui,
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, float min, float max, const char *suffix,
   int precision);
+/* Legacy inline slider with TA_UI_SLIDER_DISABLED and future slider flags. */
+int ta_ui_slider_flags(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *label, float *value, float min, float max, const char *suffix,
+  int precision, int flags);
 
 enum {
   /* Draw nine tick marks and a thumb while hovered or focused. */
-  TA_UI_SLIDER_HASHMARKS = 1u << 0
+  TA_UI_SLIDER_HASHMARKS = 1u << 0,
+  /* Disable interaction, focus and keyboard/accessibility actions. */
+  TA_UI_SLIDER_DISABLED = 1u << 1
 };
+
 
 typedef struct {
   float minimum;
@@ -408,6 +440,10 @@ int ta_ui_select(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
 int ta_ui_select_labeled(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, const char *const *labels, int count, int *selected,
   ta_Id id);
+/* Select with optional label, accessibility description and TA_UI_DISABLED. */
+int ta_ui_select_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const char *const *labels, int count, int *selected, ta_Id id,
+  const ta_UiSelectConfig *config);
 /* A labelled menu button with a modal popup list. Returns nonzero when an item
 ** commits and writes its value to `chosen`; returns zero when cancelled or
 ** still open. A row with a `submenu` opens child rows beside it instead of
