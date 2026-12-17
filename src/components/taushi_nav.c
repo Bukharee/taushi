@@ -317,10 +317,23 @@ int ta_ui_section_header_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       bright || hover ? t->text : t->text_muted, TA_UI_TEXT_LEFT);
   }
   {
-    ta_Rect ir = ta_rect(rect.x + rect.w - icon_inset - icon_size,
-      rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
-    ta_ui_icon(ctx, ui, (open && *open) ? open_icon : closed_icon, ir,
-      t->text_muted);
+    int icon_x;
+    if (options && options->icon_follows_title) {
+      int title_width = ctx->text_width(font, title, -1);
+      int gap = options->icon_gap > 0 ? options->icon_gap : t->gap / 2;
+      icon_x = rect.x + t->pad_x + title_width + gap;
+      if (icon_x + icon_size > rect.x + rect.w - icon_inset) {
+        icon_x = rect.x + rect.w - icon_inset - icon_size;
+      }
+    } else {
+      icon_x = rect.x + rect.w - icon_inset - icon_size;
+    }
+    {
+      ta_Rect ir = ta_rect(icon_x,
+        rect.y + (rect.h - icon_size) / 2, icon_size, icon_size);
+      ta_ui_icon(ctx, ui, (open && *open) ? open_icon : closed_icon, ir,
+        t->text_muted);
+    }
   }
   if (open &&
       (ta_accessibility_consume_press(ctx, id) ||

@@ -99,6 +99,18 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (pressed) { fill = tui_scale_rgb(fill, 0.90f); }
       else if (hover) { fill = tui_scale_rgb(fill, 1.06f); }
       break;
+    case TA_UI_BUTTON_BRAND:
+      fill = t->brand;
+      text = t->brand_text;
+      if (selected) { fill = button_selected_fill(t, desc); text = t->text; }
+      if (pressed) { fill = tui_scale_rgb(fill, 0.90f); }
+      else if (hover) { fill = tui_scale_rgb(fill, 1.08f); }
+      break;
+    case TA_UI_BUTTON_BRAND_SOFT:
+      fill = tui_with_alpha(t->brand, hover ? 48 : 28);
+      border = tui_with_alpha(t->brand, 130);
+      text = t->text;
+      break;
     default:
       break;
   }
@@ -131,10 +143,14 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   font = tui_font_for_size(ui, desc->size);
   if (desc->label) { label_len = (int) strlen(desc->label); }
   if (label_len > 0) { text_w = ctx->text_width(font, desc->label, label_len); }
-  icon_size = t->icon_size;
-  if (desc->size == TA_UI_CONTROL_LG) { icon_size = 16; }
-  if (rect.h - 8 < icon_size) { icon_size = rect.h - 8; }
-  if (icon_size < 8) { icon_size = 8; }
+  icon_size = desc->icon_size > 0 ? desc->icon_size : t->icon_size;
+  if (desc->icon_size <= 0 && desc->size == TA_UI_CONTROL_LG) {
+    icon_size = 16;
+  }
+  if (desc->icon_size <= 0 && rect.h - 8 < icon_size) {
+    icon_size = rect.h - 8;
+  }
+  if (icon_size < 6) { icon_size = 6; }
   total = text_w;
   if (desc->icon) {
     total += icon_size;
@@ -275,13 +291,20 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (*selected >= count) { *selected = count - 1; }
   if (label) {
     label_width = ctx->text_width(ui->fonts.label, label, -1) + t->pad_x * 2;
+    cluster_width = rect.w - t->pad_x - label_width;
+    if (cluster_width < count * t->control_sm) {
+      cluster_width = count * t->control_sm;
+    }
+    cluster = ta_rect(rect.x + rect.w - t->pad_x - cluster_width,
+      rect.y + t->pad_y / 2, cluster_width, rect.h - t->pad_y);
+  } else {
+    cluster_width = rect.w - t->pad_x * 2;
+    if (cluster_width < count * t->control_sm) {
+      cluster_width = count * t->control_sm;
+    }
+    cluster = ta_rect(rect.x + t->pad_x, rect.y + t->pad_y / 2,
+      cluster_width, rect.h - t->pad_y);
   }
-  cluster_width = rect.w - t->pad_x - label_width;
-  if (cluster_width < count * t->control_sm) {
-    cluster_width = count * t->control_sm;
-  }
-  cluster = ta_rect(rect.x + rect.w - t->pad_x - cluster_width,
-    rect.y + t->pad_y / 2, cluster_width, rect.h - t->pad_y);
   ta_ui_frame(ctx, ui, rect, t->input, tui_with_alpha(t->border, 0),
     (float) t->radius_md, 0);
   if (label) {

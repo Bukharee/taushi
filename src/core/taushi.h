@@ -644,6 +644,7 @@ struct ta_Context {
   int accessibility_parent_stack[TA_ACCESSIBILITY_GROUP_DEPTH];
   int accessibility_group_depth;
   int accessibility_group_overflow;
+  int accessibility_suspended;
 
   /* input state */
   ta_Vec2 mouse_pos;
@@ -839,6 +840,10 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   int role, ta_Rect bounds, const char *label, const char *value);
 ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
   ta_Id id, int role, ta_Rect bounds, const char *label);
+/* Temporarily suppress registration and group scopes for background content
+** drawn behind a host modal. Existing nodes are left untouched; closing the
+** modal and clearing the flag resumes normal publication. */
+void ta_accessibility_suspend(ta_Context *context, int suspended);
 void ta_accessibility_close_group(ta_Context *context);
 int ta_accessibility_group_depth(const ta_Context *context);
 int ta_accessibility_node_index(const ta_Context *context, ta_Id id);

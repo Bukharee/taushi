@@ -831,6 +831,101 @@ static void test_slider_ex(ta_Context *ctx, const ta_Ui *ui) {
   assert(ctx->focus == 501);
 }
 
+static void test_scrubber(ta_Context *ctx, const ta_Ui *ui) {
+  ta_Rect rect = ta_rect(0, 60, 200, 20);
+  ta_UiScrubberConfig config;
+  const ta_AccessibilityNode *node;
+  float value = 50.0f;
+  int result;
+  int command_count;
+  memset(&config, 0, sizeof(config));
+  config.minimum = 0.0f;
+  config.maximum = 100.0f;
+  config.step = 10.0f;
+  config.label = "Zoom level";
+  config.track_height = 4;
+  config.thumb_size = 10;
+  ta_input_mousemove(ctx, 110, 70);
+  begin(ctx);
+  result = ta_ui_scrubber(ctx, ui, rect, &value, &config, 511);
+  end(ctx);
+  assert(result == 0);
+  assert(ctx->hover == 511);
+  ta_input_mousedown(ctx, 110, 70, TA_MOUSE_LEFT);
+  begin(ctx);
+  result = ta_ui_scrubber(ctx, ui, rect, &value, &config, 511);
+  end(ctx);
+  ta_input_mouseup(ctx, 110, 70, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 511);
+  end(ctx);
+  assert(result & TA_RES_CHANGE);
+  assert(fabsf(value - 60.0f) < 0.001f);
+  assert(ctx->focus == 511);
+  node = ta_accessibility_find_node(ctx, 511);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SLIDER);
+  assert(node->has_numeric_value && fabs(node->numeric_value - 60.0) < 0.001);
+  assert(strcmp(node->label, "Zoom level") == 0);
+
+  /* A visible window maps pointer input to a slice of the full range while
+  ** Home/End still reach true minimum and maximum. */
+  memset(&config, 0, sizeof(config));
+  config.minimum = 0.0f;
+  config.maximum = 1000.0f;
+  config.step = 10.0f;
+  config.label = "Playhead position";
+  config.visible_minimum = 200.0f;
+  config.visible_maximum = 400.0f;
+  value = 300.0f;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 110, 70);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  ta_input_mousedown(ctx, 110, 70, TA_MOUSE_LEFT);
+  begin(ctx);
+  result = ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  ta_input_mouseup(ctx, 110, 70, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  assert(result & TA_RES_CHANGE);
+  assert(fabsf(value - 310.0f) < 0.001f);
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  assert(value == 0.0f);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(fabsf(value - 10.0f) < 0.001f);
+  ta_input_keydown(ctx, TA_KEY_END);
+  begin(ctx);
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 512);
+  end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(value == 1000.0f);
+
+  /* Hidden-track mode keeps behavior and still registers accessibility. */
+  config.flags = TA_UI_SCRUBBER_HIDE_TRACK;
+  config.visible_minimum = 0.0f;
+  config.visible_maximum = 0.0f;
+  value = 500.0f;
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  command_count = ctx->command_count;
+  ta_ui_scrubber(ctx, ui, rect, &value, &config, 513);
+  end(ctx);
+  assert(ctx->command_count == command_count);
+  node = ta_accessibility_find_node(ctx, 513);
+  assert(node && strcmp(node->label, "Playhead position") == 0);
+}
+
 static ta_Rect color_popup_container_rect(ta_Context *ctx, ta_Id id) {
   ta_Rect result = ta_rect(0, 0, 0, 0);
   ta_push_id(ctx, &id, (int) sizeof(id));
@@ -3088,6 +3183,36 @@ static void test_button_extensions(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_keyup(ctx, TA_KEY_RETURN);
   assert(result & TA_RES_ACTIVE);
 
+  /* Brand variants share the same input and accessibility contract. */
+  memset(&desc, 0, sizeof(desc));
+  desc.label = "Create";
+  desc.id = 913;
+  desc.variant = TA_UI_BUTTON_BRAND;
+  begin(ctx);
+  result = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(result == 0);
+  node = ta_accessibility_find_node(ctx, 913);
+  assert(node && strcmp(node->label, "Create") == 0);
+  desc.variant = TA_UI_BUTTON_BRAND_SOFT;
+  desc.id = 914;
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  node = ta_accessibility_find_node(ctx, 914);
+  assert(node && strcmp(node->label, "Create") == 0);
+
+  /* Explicit icon size overrides the theme default. */
+  memset(&desc, 0, sizeof(desc));
+  desc.icon = 77;
+  desc.id = 915;
+  desc.icon_size = 10;
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert(last_icon_rect.w == 10 && last_icon_rect.h == 10);
+
   /* Disabled buttons are not focusable and drop stale focus. */
   ta_set_focus(ctx, 912);
   begin(ctx);
@@ -3387,6 +3512,7 @@ int main(void) {
   test_color_input(ctx, &ui);
   test_color_palette_grid(ctx, &ui);
   test_slider_ex(ctx, &ui);
+  test_scrubber(ctx, &ui);
   test_toggle_group(ctx, &ui);
   test_toggle_group_fills_cluster(ctx, &ui);
   test_radio_group(ctx, &ui);

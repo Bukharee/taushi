@@ -64,7 +64,7 @@ ta_AccessibilityNode* ta_accessibility_register(ta_Context *context, ta_Id id,
   ta_AccessibilityNode *node = NULL;
   int node_index = -1;
   int index;
-  if (!context) { return NULL; }
+  if (!context || context->accessibility_suspended) { return NULL; }
   for (index = 0; index < context->accessibility_node_count; index++) {
     if (context->accessibility_nodes[index].id == id) {
       node = &context->accessibility_nodes[index];
@@ -142,6 +142,7 @@ int ta_accessibility_node_index(const ta_Context *context, ta_Id id) {
 ta_AccessibilityNode* ta_accessibility_open_group(ta_Context *context,
   ta_Id id, int role, ta_Rect bounds, const char *label)
 {
+  if (!context || context->accessibility_suspended) { return NULL; }
   ta_AccessibilityNode *node;
   int outer_parent;
   int is_tracked = 0;
@@ -370,4 +371,8 @@ int ta_accessibility_consume_set_value(ta_Context *context, ta_Id id,
     }
   }
   return 0;
+}
+
+void ta_accessibility_suspend(ta_Context *context, int suspended) {
+  if (context) { context->accessibility_suspended = suspended ? 1 : 0; }
 }

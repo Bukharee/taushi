@@ -769,7 +769,9 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       changed = 1;
     }
   }
-  if (focused) {
+  if (focused && (ctx->key_pressed &
+      (TA_KEY_LEFT | TA_KEY_RIGHT | TA_KEY_UP | TA_KEY_DOWN |
+       TA_KEY_HOME | TA_KEY_END))) {
     float keyboard_step = config->step > 0.0f ? config->step :
       range / 100.0f;
     float next = *value;
@@ -852,6 +854,186 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
   return changed;
+}
+
+int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, const ta_UiScrubberConfig *config, ta_Id id)
+{
+  const ta_UiTheme *t;
+  int hovered;
+  int focused;
+  int changed = 0;
+  float range;
+  float percentage;
+  float window_minimum;
+  float window_maximum;
+  float window_range;
+  int track_height;
+  int thumb_size;
+  ta_Color track_color;
+  ta_Color fill_color;
+  ta_Color thumb_color;
+  char value_text[32];
+  if (!ctx || !ui || !ui->theme || !value || !config) { return 0; }
+  t = ui->theme;
+  range = config->maximum - config->minimum;
+  window_minimum = config->minimum;
+  window_maximum = config->maximum;
+  if (config->visible_maximum > config->visible_minimum) {
+    window_minimum = tui_clampf(config->visible_minimum, config->minimum,
+      config->maximum);
+    window_maximum = tui_clampf(config->visible_maximum, config->minimum,
+      config->maximum);
+  }
+  window_range = window_maximum - window_minimum;
+  if (!id) { id = ta_get_id(ctx, &value, (int) sizeof(value)); }
+  ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
+  hovered = ctx->hover == id;
+  focused = ctx->focus == id;
+  if (ta_accessibility_consume_press(ctx, id)) {
+    ta_set_focus(ctx, id);
+    focused = 1;
+  }
+  {
+    char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
+    if (ta_accessibility_consume_set_value(ctx, id, requested,
+        (int) sizeof(requested))) {
+      float requested_value = (float) strtod(requested, NULL);
+      requested_value = tui_clampf(requested_value, config->minimum,
+        config->maximum);
+      if (config->step > 0.0f) {
+        requested_value = config->minimum +
+          floorf((requested_value - config->minimum) / config->step + 0.5f) *
+          config->step;
+        requested_value = tui_clampf(requested_value, config->minimum,
+          config->maximum);
+      }
+      if (requested_value != *value) {
+        *value = requested_value;
+        changed = 1;
+      }
+    }
+  }
+  {
+    int increments = ta_accessibility_consume_increment(ctx, id);
+    int decrements = ta_accessibility_consume_decrement(ctx, id);
+    if (increments != 0 || decrements != 0) {
+      float adjust_step = config->step > 0.0f ? config->step :
+        (range > 0.0f ? range / 100.0f : 1.0f);
+      float next = *value + (float) (increments - decrements) * adjust_step;
+      if (config->step > 0.0f) {
+        next = config->minimum +
+          floorf((next - config->minimum) / config->step + 0.5f) *
+          config->step;
+      }
+      next = tui_clampf(next, config->minimum, config->maximum);
+      if (next != *value) {
+        *value = next;
+        changed = 1;
+      }
+    }
+  }
+  if ((ctx->mouse_pressed & TA_MOUSE_LEFT) && hovered) {
+    ta_set_focus(ctx, id);
+    focused = 1;
+  }
+  if (focused && (ctx->mouse_down & TA_MOUSE_LEFT) &&
+      ctx->mouse_pressed_id == id && rect.w > 0) {
+    float next;
+    percentage = (float) (ctx->mouse_pos.x - rect.x) / (float) rect.w;
+    percentage = tui_clampf(percentage, 0.0f, 1.0f);
+    next = window_minimum + percentage * window_range;
+    if (config->step > 0.0f) {
+      next = config->minimum +
+        floorf((next - config->minimum) / config->step + 0.5f) *
+        config->step;
+    }
+    next = tui_clampf(next, config->minimum, config->maximum);
+    if (next != *value) {
+      *value = next;
+      changed = 1;
+    }
+  }
+  if (focused && (ctx->key_pressed &
+      (TA_KEY_LEFT | TA_KEY_RIGHT | TA_KEY_UP | TA_KEY_DOWN |
+       TA_KEY_HOME | TA_KEY_END))) {
+    float keyboard_step = config->step > 0.0f ? config->step :
+      (range > 0.0f ? range / 100.0f : 1.0f);
+    float next = *value;
+    if (keyboard_step <= 0.0f) { keyboard_step = 1.0f; }
+    if (ctx->key_down & TA_KEY_SHIFT) { keyboard_step *= 0.1f; }
+    if (ctx->key_down & TA_KEY_ALT) { keyboard_step *= 10.0f; }
+    if (ctx->key_pressed & (TA_KEY_LEFT | TA_KEY_DOWN)) {
+      next -= keyboard_step;
+    }
+    if (ctx->key_pressed & (TA_KEY_RIGHT | TA_KEY_UP)) {
+      next += keyboard_step;
+    }
+    if (ctx->key_pressed & TA_KEY_HOME) { next = config->minimum; }
+    if (ctx->key_pressed & TA_KEY_END) { next = config->maximum; }
+    next = tui_clampf(next, config->minimum, config->maximum);
+    if (config->step > 0.0f) {
+      next = config->minimum +
+        floorf((next - config->minimum) / config->step + 0.5f) *
+        config->step;
+      next = tui_clampf(next, config->minimum, config->maximum);
+    }
+    if (next != *value) {
+      *value = next;
+      changed = 1;
+    }
+  }
+  percentage = window_range > 0.0f
+    ? (*value - window_minimum) / window_range : 0.0f;
+  percentage = tui_clampf(percentage, 0.0f, 1.0f);
+  track_height = config->track_height > 0 ? config->track_height : 4;
+  if (track_height > rect.h) { track_height = rect.h; }
+  thumb_size = config->thumb_size > 0 ? config->thumb_size : 0;
+  if (thumb_size > rect.h) { thumb_size = rect.h; }
+  track_color = config->track_color.a > 0 ? config->track_color : t->track;
+  fill_color = config->fill_color.a > 0 ? config->fill_color : t->track_active;
+  thumb_color = config->thumb_color.a > 0 ? config->thumb_color : t->brand;
+  if (focused && ctx->focus_visible && t->focus_width > 0) {
+    ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
+      t->focus_ring);
+  }
+  if (!(config->flags & TA_UI_SCRUBBER_HIDE_TRACK)) {
+    ta_Rect track = ta_rect(rect.x, rect.y + (rect.h - track_height) / 2,
+      rect.w, track_height);
+    ta_ui_round_rect(ctx, track, (float) track_height * 0.5f, track_color);
+    if (percentage > 0.0f) {
+      ta_Rect fill = track;
+      fill.w = (int) ((float) rect.w * percentage + 0.5f);
+      if (fill.w > 0) {
+        ta_ui_round_rect(ctx, fill, (float) track_height * 0.5f, fill_color);
+      }
+    }
+  }
+  if (thumb_size > 0 && !(config->flags & TA_UI_SCRUBBER_HIDE_TRACK)) {
+    int thumb_x = rect.x + (int) ((float) rect.w * percentage + 0.5f) -
+      thumb_size / 2;
+    int thumb_y = rect.y + (rect.h - thumb_size) / 2;
+    if (thumb_x < rect.x) { thumb_x = rect.x; }
+    if (thumb_x + thumb_size > rect.x + rect.w) {
+      thumb_x = rect.x + rect.w - thumb_size;
+    }
+    ta_ui_round_rect(ctx, ta_rect(thumb_x, thumb_y, thumb_size, thumb_size),
+      (float) thumb_size * 0.5f, thumb_color);
+  }
+  snprintf(value_text, sizeof(value_text), "%.2f", (double) *value);
+  {
+    ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
+      TA_ACCESSIBILITY_ROLE_SLIDER, rect, config->label, value_text);
+    if (node) {
+      node->is_focused = focused;
+      node->has_numeric_value = 1;
+      node->numeric_value = *value;
+      node->numeric_minimum = config->minimum;
+      node->numeric_maximum = config->maximum;
+    }
+  }
+  (void) hovered;
+  return changed ? TA_RES_CHANGE : 0;
 }
 
 int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,

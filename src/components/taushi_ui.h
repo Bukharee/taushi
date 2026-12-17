@@ -47,6 +47,10 @@ enum {
   TA_UI_BUTTON_OUTLINE,
   TA_UI_BUTTON_GHOST,
   TA_UI_BUTTON_DANGER,
+  /* Brand-filled primary action (green in the editor theme). */
+  TA_UI_BUTTON_BRAND,
+  /* Tinted brand secondary action with a brand outline. */
+  TA_UI_BUTTON_BRAND_SOFT,
   /* Inset field-like button: transparent at rest, surface hover, raised when
   ** selected. Intended for compact icon/toggle buttons. */
   TA_UI_BUTTON_TOGGLE
@@ -102,6 +106,8 @@ typedef struct {
   /* Optional state skin overrides. Alpha 0 means use the theme default. */
   ta_Color selected_fill;
   ta_Color icon_tint;
+  /* Optional icon edge in layout units. 0 uses the theme/control default. */
+  int icon_size;
 } ta_UiButtonDesc;
 
 /* Custom-drawn interactive target state passed to a draw callback. */
@@ -316,12 +322,41 @@ typedef struct {
   int precision;
   int flags;
 } ta_UiSliderConfig;
+/* Bare slider/scrubber for custom surfaces such as a playback progress bar,
+** a timeline zoom control or a ruler. It has no label/value text inside the
+** track; the label is published to accessibility. Track and thumb sizes are
+** in layout units; zero sizes use 4px and no thumb. Zero colors use theme
+** tokens. `visible_minimum..visible_maximum`, when set, is the sub-range the
+** pointer maps onto while keyboard Home/End and accessibility still use the
+** full minimum..maximum range (for scrollable surfaces such as a ruler). */
+typedef struct {
+  float minimum;
+  float maximum;
+  float step;
+  const char *label;
+  int track_height;
+  int thumb_size;
+  ta_Color track_color;
+  ta_Color fill_color;
+  ta_Color thumb_color;
+  float visible_minimum;
+  float visible_maximum;
+  uint16_t flags;
+} ta_UiScrubberConfig;
+
+enum {
+  /* Keep input, focus and accessibility behavior but let the caller paint the
+  ** surface (for example a timeline ruler). */
+  TA_UI_SCRUBBER_HIDE_TRACK = 1u << 0
+};
 
 /* Label-inside slider used by property panels. The label sits left, the value
 ** is right-aligned and the filled track carries the state. */
 int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, float *value, const ta_UiSliderConfig *config,
   ta_Id id);
+int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  float *value, const ta_UiScrubberConfig *config, ta_Id id);
 int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   const char *label, char *hex, int capacity, ta_Id id);
 int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
@@ -369,6 +404,10 @@ typedef struct {
   int label_always_bright;
   int icon_inset;
   int icon_size;
+  /* Place the disclosure icon right after the measured title instead of at
+  ** the row's trailing edge. */
+  int icon_follows_title;
+  int icon_gap;
 } ta_UiSectionHeaderOptions;
 /* Publishes a heading node that keeps the disclosure state and press action. */
 int ta_ui_section_header(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
