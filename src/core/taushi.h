@@ -120,6 +120,19 @@ enum {
   TA_MOUSE_MIDDLE     = (1 << 2)
 };
 
+/* Pointer shape requested by the hovered control for this frame. Hosts read
+** it after ta_end and map it to their platform cursor. */
+enum {
+  TA_CURSOR_DEFAULT = 0,
+  TA_CURSOR_HAND,
+  TA_CURSOR_TEXT,
+  TA_CURSOR_HORIZONTAL_RESIZE,
+  TA_CURSOR_VERTICAL_RESIZE,
+  TA_CURSOR_CROSSHAIR,
+  TA_CURSOR_GRAB,
+  TA_CURSOR_GRABBING
+};
+
 enum {
   TA_KEY_SHIFT        = (1 << 0),
   TA_KEY_CTRL         = (1 << 1),
@@ -656,6 +669,9 @@ struct ta_Context {
   int mouse_click_count;
   int mouse_released;
   ta_Id mouse_pressed_id;
+  ta_Rect mouse_pressed_rect;
+  int mouse_press_cancelled;
+  int cursor;
   int key_down;
   int key_pressed;
   int key_released;
@@ -788,6 +804,16 @@ int ta_pool_init(ta_Context *context, ta_PoolItem *items, int length, ta_Id id);
 int ta_pool_get(ta_Context *context, ta_PoolItem *items, int length, ta_Id id);
 void ta_pool_update(ta_Context *context, ta_PoolItem *items, int index);
 
+/* Request the pointer shape for this frame. Controls call this while hovered;
+** ta_begin resets it to TA_CURSOR_DEFAULT. */
+void ta_set_cursor(ta_Context *context, int shape);
+int ta_get_cursor(const ta_Context *context);
+/* True while the left button is held on `id` and the pointer has not left
+** `rect`. A press that leaves its control is cancelled and never activates. */
+int ta_control_pressed(const ta_Context *context, ta_Id id, ta_Rect rect);
+/* True on the frame the left button is released over `id`, when the press
+** started on `id` and never left `rect`. */
+int ta_control_released(ta_Context *context, ta_Id id, ta_Rect rect);
 void ta_input_mousemove(ta_Context *context, int x, int y);
 void ta_input_mousedown(ta_Context *context, int x, int y, int button);
 /* Hosts with native click counting pass 1, 2 or 3 here. `ta_input_mousedown`

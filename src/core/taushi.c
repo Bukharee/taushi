@@ -331,6 +331,7 @@ void ta_begin(ta_Context *context) {
   context->textbox_caret_rect = ta_rect(0, 0, 0, 0);
   context->hover_root = context->next_hover_root;
   context->next_hover_root = NULL;
+  context->cursor = TA_CURSOR_DEFAULT;
   context->mouse_delta.x = context->mouse_pos.x - context->last_mouse_pos.x;
   context->mouse_delta.y = context->mouse_pos.y - context->last_mouse_pos.y;
   context->frame++;
@@ -427,6 +428,8 @@ void ta_end(ta_Context *context) {
   context->mouse_released = 0;
   if (!(context->mouse_down & TA_MOUSE_LEFT)) {
     context->mouse_pressed_id = 0;
+    context->mouse_pressed_rect = ta_rect(0, 0, 0, 0);
+    context->mouse_press_cancelled = 0;
   }
   context->edit_event_count = 0;
   context->input_text[0] = '\0';
@@ -672,8 +675,48 @@ void ta_pool_update(ta_Context *context, ta_PoolItem *items, int index) {
 ** input handlers
 **============================================================================*/
 
+void ta_set_cursor(ta_Context *context, int shape) {
+  if (context) { context->cursor = shape; }
+}
+
+
+int ta_get_cursor(const ta_Context *context) {
+  return context ? context->cursor : TA_CURSOR_DEFAULT;
+}
+
+
+static int ta_point_in_rect(ta_Rect rect, ta_Vec2 point) {
+  return point.x >= rect.x && point.y >= rect.y &&
+    point.x < rect.x + rect.w && point.y < rect.y + rect.h;
+}
+
+
+int ta_control_pressed(const ta_Context *context, ta_Id id, ta_Rect rect) {
+  if (!context || !id) { return 0; }
+  return (context->mouse_down & TA_MOUSE_LEFT) != 0 &&
+    context->mouse_pressed_id == id &&
+    !context->mouse_press_cancelled &&
+    ta_point_in_rect(rect, context->mouse_pos);
+}
+
+
+int ta_control_released(ta_Context *context, ta_Id id, ta_Rect rect) {
+  if (!context || !id) { return 0; }
+  return (context->mouse_released & TA_MOUSE_LEFT) != 0 &&
+    context->mouse_pressed_id == id &&
+    !context->mouse_press_cancelled &&
+    ta_mouse_over(context, rect);
+}
+
+
 void ta_input_mousemove(ta_Context *context, int x, int y) {
+  if (!context) { return; }
   context->mouse_pos = ta_vec2(x, y);
+  if ((context->mouse_down & TA_MOUSE_LEFT) &&
+      !context->mouse_press_cancelled &&
+      !ta_point_in_rect(context->mouse_pressed_rect, context->mouse_pos)) {
+    context->mouse_press_cancelled = 1;
+  }
 }
 
 
@@ -1656,8 +1699,13 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
   int mouse_over = ta_mouse_over(context, rect);
   int i;
 
+  /* Disabled controls are not focusable: do not refresh focus for them, so a
+  ** control that becomes disabled releases focus at the end of the frame. */
+  if (options & TA_OPT_NOINTERACT) {
+    if (context->hover == id) { context->hover = 0; }
+    return;
+  }
   if (context->focus == id) { context->updated_focus = 1; }
-  if (options & TA_OPT_NOINTERACT) { return; }
   if (context->popup_modal && !(options & TA_OPT_POPUP_CHILD)) { return; }
   if ((options & TA_OPT_FOCUSABLE) &&
       context->focus_order_count < TA_FOCUS_ORDER_CAPACITY) {
@@ -1673,6 +1721,12 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
     ta_set_focus(context, id);
     context->focus_visible = 0;
     context->mouse_pressed_id = id;
+    context->mouse_pressed_rect = rect;
+    context->mouse_press_cancelled = 0;
+  }
+  if ((context->mouse_down & TA_MOUSE_LEFT) &&
+      context->mouse_pressed_id == id && !mouse_over) {
+    context->mouse_press_cancelled = 1;
   }
 
   if (context->focus == id) {

@@ -146,6 +146,67 @@ int main(void) {
   assert(ta_mouse_over(ctx, ta_rect(0, 0, 8, 8)));
   assert(!ta_mouse_over(ctx, ta_rect(8, 8, 8, 8)));
 
+  /* A press that leaves its control is cancelled even when the pointer comes
+  ** back before release. Re-entering does not activate the control. */
+  {
+    ta_Rect control = ta_rect(10, 10, 80, 24);
+    ta_input_mousemove(ctx, 20, 20);
+    ta_begin(ctx);
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    ta_end(ctx);
+    ta_input_mousedown(ctx, 20, 20, TA_MOUSE_LEFT);
+    ta_begin(ctx);
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    assert(ta_control_pressed(ctx, 77, control));
+    ta_end(ctx);
+    ta_input_mousemove(ctx, 200, 200);
+    ta_begin(ctx);
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    assert(!ta_control_pressed(ctx, 77, control));
+    ta_end(ctx);
+    ta_input_mousemove(ctx, 20, 20);
+    ta_input_mouseup(ctx, 20, 20, TA_MOUSE_LEFT);
+    ta_begin(ctx);
+    assert(!ta_control_released(ctx, 77, control));
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    ta_end(ctx);
+
+    /* A clean press and release on the same control still activates. */
+    ta_input_mousedown(ctx, 20, 20, TA_MOUSE_LEFT);
+    ta_begin(ctx);
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    assert(ta_control_pressed(ctx, 77, control));
+    ta_end(ctx);
+    ta_input_mouseup(ctx, 20, 20, TA_MOUSE_LEFT);
+    ta_begin(ctx);
+    assert(ta_control_released(ctx, 77, control));
+    ta_update_control(ctx, 77, control, TA_OPT_FOCUSABLE);
+    ta_end(ctx);
+  }
+
+  /* Disabled controls are not focusable and release focus at frame end. */
+  {
+    ta_Rect control = ta_rect(10, 10, 80, 24);
+    ta_begin(ctx);
+    ta_set_focus(ctx, 91);
+    ta_update_control(ctx, 91, control, TA_OPT_FOCUSABLE);
+    ta_end(ctx);
+    assert(ctx->focus == 91);
+    ta_begin(ctx);
+    ta_update_control(ctx, 91, control, TA_OPT_NOINTERACT);
+    ta_end(ctx);
+    assert(ctx->focus == 0);
+  }
+
+  /* The hovered control may request a pointer shape; it resets each frame. */
+  ta_begin(ctx);
+  ta_set_cursor(ctx, TA_CURSOR_HAND);
+  assert(ta_get_cursor(ctx) == TA_CURSOR_HAND);
+  ta_end(ctx);
+  ta_begin(ctx);
+  assert(ta_get_cursor(ctx) == TA_CURSOR_DEFAULT);
+  ta_end(ctx);
+
   printf("input text ok: capacity=%d\n", TA_INPUT_TEXT_CAPACITY);
   return 0;
 }
