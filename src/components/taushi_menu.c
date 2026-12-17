@@ -272,7 +272,7 @@ static void menu_draw_opener(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if (focus && ctx->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) theme->radius_md,
-      theme->focus_width, theme->border_strong);
+      theme->focus_width, theme->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) theme->radius_md,
     theme->border_width);
@@ -310,6 +310,7 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     ta_pop_id(ctx);
     ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
     hover = ctx->hover == item_id;
+    if (hover) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
     item_requested = ta_accessibility_consume_press(ctx, item_id);
     if (is_deepest ? i == ctx->ui_menu_active : expanded) {
       ta_ui_round_rect(ctx, tui_inset(item, 1), (float) theme->radius_xs,
@@ -378,8 +379,7 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
       requests->open_level = level;
       requests->open_row = i;
     }
-    if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-        ctx->mouse_pressed_id == item_id) {
+    if (ta_control_released(ctx, item_id, item)) {
       if (has_submenu) {
         requests->open_level = level;
         requests->open_row = i;

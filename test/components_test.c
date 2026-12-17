@@ -179,6 +179,31 @@ static void test_button_state(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
   assert(res == 0);
   assert(ctx->focus != 43);
+
+  /* Dragging off a pressed button cancels it, even if the pointer returns
+  ** before release. Hovering requests the hand cursor. */
+  desc.id = 44;
+  desc.flags = 0;
+  ta_input_mousemove(ctx, 8, 14);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  assert(ta_get_cursor(ctx) == TA_CURSOR_HAND);
+  end(ctx);
+  ta_input_mousedown(ctx, 8, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  ta_input_mousemove(ctx, 300, 200);
+  begin(ctx);
+  ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  ta_input_mousemove(ctx, 8, 14);
+  ta_input_mouseup(ctx, 8, 14, TA_MOUSE_LEFT);
+  begin(ctx);
+  res = ta_ui_button(ctx, ui, rect, &desc);
+  end(ctx);
+  assert((res & TA_RES_ACTIVE) == 0);
+  ta_input_mousemove(ctx, 500, 500);
 }
 
 static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {

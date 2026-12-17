@@ -52,8 +52,9 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   focus = !disabled && ctx->focus == id;
   activate_requested = !disabled &&
     ta_accessibility_consume_press(ctx, id);
-  pressed = !disabled && hover && ctx->mouse_pressed_id == id &&
-    (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
+  pressed = !disabled && (ta_control_pressed(ctx, id, rect) ||
+    (focus && (ctx->key_down & TA_KEY_SPACE) != 0));
+  if (hover || pressed) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
   fill = t->surface_raised;
   border = tui_with_alpha(t->border, 0);
   text = t->text;
@@ -73,6 +74,7 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       else if (hover) { fill = tui_scale_rgb(fill, 1.10f); }
       break;
     case TA_UI_BUTTON_OUTLINE:
+      draw_shadow = 0;
       fill = selected ? button_selected_fill(t, desc) :
         pressed ? t->surface_pressed : hover ? t->surface_hover
         : tui_with_alpha(t->surface, 0);
@@ -107,7 +109,9 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       else if (hover) { fill = tui_scale_rgb(fill, 1.08f); }
       break;
     case TA_UI_BUTTON_BRAND_SOFT:
-      fill = tui_with_alpha(t->brand, hover ? 48 : 28);
+      draw_shadow = 0;
+      fill = selected ? button_selected_fill(t, desc) :
+        tui_with_alpha(t->brand, pressed ? 64 : hover ? 48 : 28);
       border = tui_with_alpha(t->brand, 130);
       text = t->text;
       break;
@@ -176,8 +180,7 @@ int ta_ui_button(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_pop_clip_rect(ctx);
   if (!disabled &&
       (activate_requested ||
-       ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-         ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+       ta_control_released(ctx, id, rect) ||
        (focus && ((ctx->key_released & TA_KEY_SPACE) ||
          (ctx->key_pressed & TA_KEY_RETURN))))) {
     result |= TA_RES_ACTIVE;
@@ -237,8 +240,9 @@ int ta_ui_interactive(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (disabled && ctx->focus == id) { ta_set_focus(ctx, 0); }
   hovered = !disabled && ctx->hover == id;
   focused = !disabled && ctx->focus == id;
-  pressed = hovered && ctx->mouse_pressed_id == id &&
-    (ctx->mouse_down & TA_MOUSE_LEFT) != 0;
+  pressed = !disabled && (ta_control_pressed(ctx, id, rect) ||
+    (focused && (ctx->key_down & TA_KEY_SPACE) != 0));
+  if (hovered || pressed) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
   if (hovered) { state |= TA_UI_STATE_HOVERED; }
   if (selected) { state |= TA_UI_STATE_SELECTED; }
   if (focused) { state |= TA_UI_STATE_FOCUSED; }
@@ -252,8 +256,7 @@ int ta_ui_interactive(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if (!disabled &&
       (ta_accessibility_consume_press(ctx, id) ||
-       ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-         ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+       ta_control_released(ctx, id, rect) ||
        (focused && ((ctx->key_released & TA_KEY_SPACE) ||
          (ctx->key_pressed & TA_KEY_RETURN))))) {
     activated = 1;
@@ -345,6 +348,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (index < TA_MAX_WIDTHS) { segment_ids[index] = segment_id; }
       ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
       hovered = ctx->hover == segment_id;
+      if (hovered) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
       if (*selected == index) {
         ta_ui_round_rect(ctx, tui_inset(segment, 2), (float) t->radius_sm,
           t->surface_pressed);
@@ -360,8 +364,8 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
           (float) t->radius_sm, t->focus_width, t->focus_ring);
       }
       if (ta_accessibility_consume_press(ctx, segment_id) ||
-          ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
-           ctx->mouse_pressed_id == segment_id && *selected != index)) {
+          (ta_control_released(ctx, segment_id, segment) &&
+           *selected != index)) {
         if (*selected != index) {
           *selected = index;
           changed = 1;

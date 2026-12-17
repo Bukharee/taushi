@@ -23,7 +23,7 @@ static void text_input_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ** changes the perceived value area and reads as selection, not focus. */
   if (focus && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->border_strong);
+      t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect, fill, border, (float) t->radius_md,
     (border.a > 0) ? t->border_width : 0);
@@ -47,6 +47,9 @@ int ta_ui_text_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect,
     TA_OPT_HOLDFOCUS |
     ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
+  if (!(flags & TA_UI_DISABLED) && ctx->hover == id) {
+    ta_set_cursor(ctx, TA_CURSOR_TEXT);
+  }
   text_input_frame(ctx, ui, rect, id, flags);
   textbox_options = textbox_options_for_flags(flags);
   res = ta_textbox_raw(ctx, buffer, capacity, id, rect, textbox_options);
@@ -79,6 +82,9 @@ int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   theme = ui->theme;
   ta_update_control(ctx, id, rect, TA_OPT_HOLDFOCUS |
     ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE));
+  if (!(flags & TA_UI_DISABLED) && ctx->hover == id) {
+    ta_set_cursor(ctx, TA_CURSOR_TEXT);
+  }
   text_input_frame(ctx, ui, rect, id, flags);
   editor_options = TA_OPT_NOFRAME |
     ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
@@ -364,6 +370,12 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     }
   }
 
+  if (interactive && ctx->hover == id) {
+    ta_set_cursor(ctx, ta_mouse_over(ctx, scrub_rect)
+      ? TA_CURSOR_HORIZONTAL_RESIZE : TA_CURSOR_TEXT);
+  }
+  if (scrubbing) { ta_set_cursor(ctx, TA_CURSOR_HORIZONTAL_RESIZE); }
+
   if (property_row) {
     ta_Font saved_font = ctx->style->font;
     int saved_padding = ctx->style->padding;
@@ -373,7 +385,7 @@ int ta_ui_number_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ? ctx->text_width(ui->fonts.mono, suffix, (int) strlen(suffix)) : 0;
     if (focus && ui->theme->focus_width > 0) {
       ta_ui_focus_outline(ctx, rect, (float) ui->theme->radius_md,
-        ui->theme->focus_width, ui->theme->border_strong);
+        ui->theme->focus_width, ui->theme->focus_ring);
     }
     ta_ui_frame(ctx, ui, rect,
       (!interactive ? ui->theme->input :
@@ -483,8 +495,7 @@ static ta_Id radio_item_id(ta_Context *context, int value)
 static int radio_item_activated(ta_Context *context, ta_Id id, ta_Rect rect)
 {
   return ta_accessibility_consume_press(context, id) ||
-    ((context->mouse_released & TA_MOUSE_LEFT) &&
-      context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+    ta_control_released(context, id, rect) ||
     (context->focus == id && (context->key_released & TA_KEY_SPACE));
 }
 
@@ -497,6 +508,7 @@ static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
   int circle_size = 14;
   ta_Rect circle;
   ta_Rect label_rect;
+  if (is_hovered) { ta_set_cursor(context, TA_CURSOR_HAND); }
   ta_ui_frame(context, ui, rect,
     is_hovered ? theme->surface_hover : theme->input,
     tui_with_alpha(theme->border, 0), (float) theme->radius_md, 0);
@@ -510,7 +522,7 @@ static void radio_item_frame(ta_Context *context, const ta_Ui *ui,
     rect.y + (rect.h - circle_size) / 2, circle_size, circle_size);
   if (has_focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_circle_ring(context, tui_expand(circle, 2), theme->focus_width,
-      theme->border_strong);
+      theme->focus_ring);
   }
   ta_ui_frame(context, ui, circle,
     is_selected ? theme->brand : tui_with_alpha(theme->surface, 0),
@@ -713,6 +725,9 @@ int ta_ui_slider_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
+  if (hovered || ctx->mouse_pressed_id == id) {
+    ta_set_cursor(ctx, TA_CURSOR_HAND);
+  }
   if (ta_accessibility_consume_press(ctx, id)) {
     ta_set_focus(ctx, id);
     focused = 1;
@@ -890,6 +905,9 @@ int ta_ui_scrubber(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
+  if (hovered || ctx->mouse_pressed_id == id) {
+    ta_set_cursor(ctx, TA_CURSOR_HAND);
+  }
   if (ta_accessibility_consume_press(ctx, id)) {
     ta_set_focus(ctx, id);
     focused = 1;
@@ -1054,6 +1072,9 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
   focus = ctx->focus == id;
+  if (hover || ctx->mouse_pressed_id == id) {
+    ta_set_cursor(ctx, TA_CURSOR_HAND);
+  }
   if (ta_accessibility_consume_press(ctx, id)) {
     ta_set_focus(ctx, id);
     focus = 1;
@@ -1115,7 +1136,7 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     !(ctx->mouse_pressed & TA_MOUSE_LEFT));
   if (focus && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_md, t->focus_width,
-      t->border_strong);
+      t->focus_ring);
   }
   ta_ui_frame(ctx, ui, rect,
     hover ? t->surface_hover : t->input, tui_with_alpha(t->border, 0),
@@ -1169,9 +1190,9 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   id = ta_get_id(ctx, &checked, (int) sizeof(checked));
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
+  if (hover) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
   if (ta_accessibility_consume_press(ctx, id) ||
-      ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-        ctx->mouse_pressed_id == id && ta_mouse_over(ctx, rect)) ||
+      ta_control_released(ctx, id, rect) ||
       (ctx->focus == id && (ctx->key_released & TA_KEY_SPACE))) {
     *checked = !*checked;
     res |= TA_RES_CHANGE;
@@ -1190,7 +1211,7 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     rect.y + (rect.h - size) / 2, size, size);
   if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, tui_expand(box, 2),
-      (float) (t->radius_xs + 2), t->focus_width, t->border_strong);
+      (float) (t->radius_xs + 2), t->focus_width, t->focus_ring);
   }
   ta_ui_frame(ctx, ui, box,
     *checked ? t->brand : tui_with_alpha(t->surface, 0), t->border_strong,
@@ -1316,6 +1337,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     (was_open ? TA_OPT_POPUP_CHILD : 0));
   hovered = ctx->hover == id;
   focused = ctx->focus == id;
+  if (hovered) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
   swatch_size = t->control_md - t->pad_x * 3 / 2;
   swatch = ta_rect(rect.x + rect.w - t->pad_x - swatch_size,
     rect.y + (rect.h - swatch_size) / 2, swatch_size, swatch_size);
@@ -1404,8 +1426,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (ctx->ui_popup_owner != id &&
       !(ctx->popup_modal && ctx->ui_popup_frame == ctx->frame) &&
       (ta_accessibility_consume_press(ctx, id) ||
-       ((ctx->mouse_released & TA_MOUSE_LEFT) && hovered &&
-        ctx->mouse_pressed_id == id) ||
+       ta_control_released(ctx, id, rect) ||
        (focused && ((ctx->key_released & TA_KEY_SPACE) ||
         (ctx->key_pressed & TA_KEY_RETURN))))) {
     ta_Rect popup_rect = color_input_popup_rect(ctx, t, rect);
@@ -1461,9 +1482,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
             t->focus_width, t->focus_ring);
         }
         item_requested = ta_accessibility_consume_press(ctx, item_id);
-        if (item_requested ||
-            ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-             ctx->mouse_pressed_id == item_id && item_hovered)) {
+        if (item_requested || ta_control_released(ctx, item_id, item)) {
           snprintf(hex, (size_t) capacity, "%s", palette[index]);
           changed = 1;
           color_input_close(ctx, id);

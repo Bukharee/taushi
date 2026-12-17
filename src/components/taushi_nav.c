@@ -182,6 +182,7 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     ta_Rect item = tab_rect(ctx, ui, rect, labels, rects, i);
     ta_Id id = tab_id(ctx, active, labels[i]);
     ta_update_control(ctx, id, item, i == *active ? TA_OPT_FOCUSABLE : 0);
+    if (ctx->hover == id) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
     if (ta_accessibility_consume_press(ctx, id)) {
       ta_set_focus(ctx, id);
       if (*active != i) {
@@ -212,13 +213,12 @@ int ta_ui_tabs(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     int hover = ctx->hover == id;
     if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
       ta_ui_focus_outline(ctx, item, (float) t->radius_sm,
-        t->focus_width, t->border_strong);
+        t->focus_width, t->focus_ring);
     }
     ta_ui_label(ctx, ui, tab_font(ui), item, labels[i],
       i == *active || hover ? t->text : t->text_muted,
       TA_UI_TEXT_CENTER);
-    if ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-        ctx->mouse_pressed_id == id && hover && *active != i) {
+    if (ta_control_released(ctx, id, item) && *active != i) {
       *active = i;
       changed = 1;
     }
@@ -295,6 +295,7 @@ int ta_ui_section_header_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   if (icon_size < 6) { icon_size = 6; }
   ta_update_control(ctx, id, rect, TA_OPT_FOCUSABLE);
   hover = ctx->hover == id;
+  if (hover && open) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
   if (ctx->focus == id && ctx->focus_visible && t->focus_width > 0) {
     ta_ui_focus_outline(ctx, rect, (float) t->radius_xs, t->focus_width,
       t->focus_ring);
@@ -337,8 +338,7 @@ int ta_ui_section_header_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   if (open &&
       (ta_accessibility_consume_press(ctx, id) ||
-       ((ctx->mouse_released & TA_MOUSE_LEFT) &&
-         ctx->mouse_pressed_id == id && hover) ||
+       ta_control_released(ctx, id, rect) ||
        (ctx->focus == id &&
          ((ctx->key_released & TA_KEY_SPACE) ||
           (ctx->key_pressed & TA_KEY_RETURN))))) {

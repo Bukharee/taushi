@@ -141,7 +141,7 @@ static void select_draw_control(ta_Context *context, const ta_Ui *ui,
   if (prefix_rect.w < 0) { prefix_rect.w = 0; }
   if (focus && context->focus_visible && theme->focus_width > 0) {
     ta_ui_focus_outline(context, rect, (float) theme->radius_md,
-      theme->focus_width, theme->border_strong);
+      theme->focus_width, theme->focus_ring);
   }
   /* A labeled select is usually a row inside a form; keep its surface flat
   ** like the surrounding rows instead of framing it as a standalone field. */
@@ -182,6 +182,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
   ta_update_control(context, id, rect,
     TA_OPT_FOCUSABLE | (was_open ? TA_OPT_POPUP_CHILD : 0));
   focus = context->focus == id;
+  if (context->hover == id) { ta_set_cursor(context, TA_CURSOR_HAND); }
   activation_requested = interactive &&
     ta_accessibility_consume_press(context, id);
   {
@@ -237,8 +238,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
 
   if (interactive && !was_open &&
       (activation_requested ||
-       ((context->mouse_released & TA_MOUSE_LEFT) &&
-         context->mouse_pressed_id == id && ta_mouse_over(context, rect)) ||
+       ta_control_released(context, id, rect) ||
        (focus && ((context->key_released & TA_KEY_SPACE) ||
          (context->key_pressed & TA_KEY_RETURN))))) {
     ta_Rect popup_rect = select_popup_rect(context, theme, rect, count);
@@ -296,9 +296,12 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
         /* Rows outside the visible window keep their layout advance so the
         ** visible rows stay pixel-aligned, but draw and hit-test nothing. */
         if (i < first || i >= last) { continue; }
+        ta_push_id(context, &id, (int) sizeof(id));
         item_id = ta_get_id(context, labels[i], (int) strlen(labels[i]));
+        ta_pop_id(context);
         ta_update_control(context, item_id, item, TA_OPT_POPUP_CHILD);
         item_hover = context->hover == item_id;
+        if (item_hover) { ta_set_cursor(context, TA_CURSOR_HAND); }
         item_requested = ta_accessibility_consume_press(context, item_id);
         if (i == *selected) {
           ta_ui_round_rect(context, tui_inset(item, 1),
@@ -310,7 +313,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
         if (i == context->ui_select_active && theme->focus_width > 0) {
           ta_ui_focus_outline(context, tui_inset(item, 1),
             (float) theme->radius_xs, theme->focus_width,
-            theme->border_strong);
+            theme->focus_ring);
         }
         {
           ta_Rect label_rect = tui_inset(item, theme->pad_x / 2);
@@ -318,10 +321,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
             i == *selected || i == context->ui_select_active
               ? theme->text : theme->text_muted, TA_UI_TEXT_LEFT);
         }
-        if (item_requested ||
-            ((context->mouse_released & TA_MOUSE_LEFT) &&
-              context->mouse_pressed_id == item_id &&
-              ta_mouse_over(context, item))) {
+        if (item_requested || ta_control_released(context, item_id, item)) {
           *selected = i;
           context->ui_select_active = i;
           changed = 1;
