@@ -189,6 +189,24 @@ enum {
 #define TA_TAB_MOTION_CAPACITY 8
 #define TA_SLIDER_MOTION_CAPACITY 16
 #define TA_TOGGLE_MOTION_CAPACITY 8
+#define TA_SCROLLBAR_STATE_CAPACITY 8
+#define TA_SCROLLBAR_HOLD_SECONDS 0.75
+#define TA_SCROLLBAR_FADE_SECONDS 0.28
+#define TA_SCROLLBAR_WIDEN_SECONDS 0.12
+
+typedef struct {
+  const void *key;
+  int dragging;
+  float grab_offset;
+  double last_use_time;
+  float last_scroll;
+  int has_last_scroll;
+  int overlay;
+  int hovering;
+  double width_start;
+  float width_from;
+  float width_to;
+} ta_UiScrollbarState;
 
 typedef struct {
   const void *key;
@@ -794,6 +812,8 @@ struct ta_Context {
   int slider_motion_count;
   ta_ToggleMotionState toggle_motions[TA_TOGGLE_MOTION_CAPACITY];
   int toggle_motion_count;
+  ta_UiScrollbarState scrollbar_states[TA_SCROLLBAR_STATE_CAPACITY];
+  int scrollbar_state_count;
   /* Host opt-in reduced motion: structural motion snaps instead of sliding.
   ** Tooltip delays still apply; only travel/scale animation is suppressed. */
   int reduced_motion;

@@ -298,6 +298,51 @@ int ta_ui_stack_form_input(ta_Context *ctx, const ta_Ui *ui, ta_UiStack *stack,
   int height, int label_width, const char *label, char *buffer, int capacity,
   ta_Id id, const char *placeholder, int flags);
 
+/*============================================================================
+** overlay scrollbar
+**
+** A track rect is the hit strip (for example a 14px strip on a panel edge).
+** The thumb rests at thumb_size, widens to hover_size on hover/drag, has a
+** minimum length, drags with a grab offset outside the track, pages or jumps
+** on track press, and supports arrow/page/Home/End keys and accessibility
+** set-value/increment/decrement. Overlay scrollbars fade out after a short
+** hold and ask for frames through ta_needs_frame while fading.
+**============================================================================*/
+enum {
+  TA_UI_SCROLL_VERTICAL = 0,
+  TA_UI_SCROLL_HORIZONTAL
+};
+
+enum {
+  /* Fade out after use unless hovered or dragging. */
+  TA_UI_SCROLLBAR_OVERLAY = 1u << 0,
+  /* Track press centers the thumb at the pointer instead of paging. */
+  TA_UI_SCROLLBAR_JUMP_ON_TRACK = 1u << 1,
+  /* Disable pointer, keyboard and accessibility interaction. */
+  TA_UI_SCROLLBAR_DISABLED = 1u << 2
+};
+
+typedef struct {
+  float *scroll;
+  float content_size;
+  float view_size;
+  int orientation;          /* TA_UI_SCROLL_* */
+  int flags;                /* TA_UI_SCROLLBAR_* */
+  int thumb_size;           /* resting thickness; 0 = 6 */
+  int hover_size;           /* hovered/dragging thickness; 0 = 10 */
+  int min_thumb;            /* minimum thumb length; 0 = 24 */
+  const char *label;        /* accessibility label; NULL = orientation name */
+  ta_Id id;
+} ta_UiScrollbarConfig;
+
+/* Pure geometry: thumb rect spans the track's cross axis with the resting
+** geometry and the thumb length along the scroll axis. `max_scroll` may be
+** NULL. Returns nonzero when the content overflows the view. */
+int ta_ui_scrollbar_geometry(const ta_UiScrollbarConfig *config, ta_Rect track,
+  ta_Rect *out_thumb, float *max_scroll);
+int ta_ui_scrollbar(ta_Context *ctx, const ta_Ui *ui, ta_Rect track,
+  const ta_UiScrollbarConfig *config);
+
 /* primitive drawing (usable by editor-specific widgets) */
 void ta_ui_round_rect(ta_Context *ctx, ta_Rect rect, float radius,
   ta_Color color);

@@ -4287,6 +4287,169 @@ static void test_modal_dialog(ta_Context *ctx, const ta_Ui *ui) {
   end(ctx);
 }
 
+static int scrollbar_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect track,
+  const ta_UiScrollbarConfig *config)
+{
+  int res;
+  begin(ctx);
+  res = ta_ui_scrollbar(ctx, ui, track, config);
+  end(ctx);
+  return res;
+}
+
+static void test_scrollbar(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiScrollbarConfig config;
+  ta_Rect track = ta_rect(100, 10, 14, 100);
+  ta_Rect htrack = ta_rect(10, 10, 100, 14);
+  ta_Rect thumb;
+  float max_scroll = 0.0f;
+  float scroll = 0.0f;
+  int res;
+  const ta_AccessibilityNode *node;
+
+  memset(&config, 0, sizeof(config));
+  config.scroll = &scroll;
+  config.content_size = 1000.0f;
+  config.view_size = 100.0f;
+  config.orientation = TA_UI_SCROLL_VERTICAL;
+  config.id = 2001;
+  assert(ta_ui_scrollbar_geometry(&config, track, &thumb, &max_scroll));
+  assert(max_scroll == 900.0f);
+  assert(thumb.h == 24 && thumb.x == 100 && thumb.w == 14 && thumb.y == 10);
+  scroll = 450.0f;
+  assert(ta_ui_scrollbar_geometry(&config, track, &thumb, NULL));
+  assert(thumb.y == 10 + 38);
+  config.orientation = TA_UI_SCROLL_HORIZONTAL;
+  scroll = 900.0f;
+  assert(ta_ui_scrollbar_geometry(&config, htrack, &thumb, NULL));
+  assert(thumb.w == 24 && thumb.h == 14 && thumb.y == 10 && thumb.x == 86);
+  config.orientation = TA_UI_SCROLL_VERTICAL;
+  config.min_thumb = 40;
+  scroll = 0.0f;
+  assert(ta_ui_scrollbar_geometry(&config, track, &thumb, NULL));
+  assert(thumb.h == 40);
+  config.min_thumb = 0;
+
+  /* Drag the thumb; the grab offset keeps the thumb under the pointer and the
+  ** drag continues even when the pointer leaves the track. */
+  scroll = 0.0f;
+  ta_set_time(ctx, 1.0);
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_mousemove(ctx, 107, 22);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(ctx->hover == 2001);
+  ta_input_mousedown(ctx, 107, 22, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(ctx->focus == 2001);
+  ta_input_mousemove(ctx, 107, 52);
+  res = scrollbar_frame(ctx, ui, track, &config);
+  assert(res & TA_RES_CHANGE);
+  assert(fabsf(scroll - (40.0f / 76.0f) * 900.0f) < 1.0f);
+  ta_input_mousemove(ctx, 107, 400);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 900.0f);
+  ta_input_mouseup(ctx, 107, 400, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 900.0f);
+
+  /* Track press pages one viewport toward the pointer. */
+  scroll = 450.0f;
+  ta_input_mousemove(ctx, 107, 90);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_mousedown(ctx, 107, 90, TA_MOUSE_LEFT);
+  res = scrollbar_frame(ctx, ui, track, &config);
+  assert(res & TA_RES_CHANGE);
+  assert(scroll == 550.0f);
+  ta_input_mouseup(ctx, 107, 90, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+
+  /* Jump-on-track centers the thumb at the pointer. */
+  config.flags = TA_UI_SCROLLBAR_JUMP_ON_TRACK;
+  scroll = 0.0f;
+  ta_input_mousemove(ctx, 107, 90);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_mousedown(ctx, 107, 90, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 900.0f);
+  ta_input_mouseup(ctx, 107, 90, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  config.flags = 0;
+
+  /* Keyboard and accessibility actions. */
+  scroll = 0.0f;
+  ta_set_focus(ctx, 2001);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(ctx->focus == 2001);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(scroll == 10.0f);
+  ta_input_keydown(ctx, TA_KEY_PAGE_DOWN);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_keyup(ctx, TA_KEY_PAGE_DOWN);
+  assert(scroll == 110.0f);
+  ta_input_keydown(ctx, TA_KEY_END);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(scroll == 900.0f);
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  assert(scroll == 0.0f);
+  ta_accessibility_request_set_value(ctx, 2001, "300");
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 300.0f);
+  ta_accessibility_request_increment(ctx, 2001);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 310.0f);
+  node = ta_accessibility_find_node(ctx, 2001);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SLIDER);
+  assert(strcmp(node->label, "Vertical scroll") == 0);
+  assert(node->has_numeric_value && node->numeric_value == 310.0f);
+  assert(node->numeric_maximum == 900.0f);
+
+  /* Overlay scrollbars request frames while fading, then settle. */
+  config.flags = TA_UI_SCROLLBAR_OVERLAY;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  scroll = 100.0f;
+  ta_set_time(ctx, 5.0);
+  scrollbar_frame(ctx, ui, track, &config);
+  scroll = 200.0f;
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(ta_needs_frame(ctx));
+  ta_set_time(ctx, 5.5);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(ta_needs_frame(ctx));
+  ta_set_time(ctx, 6.1);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(!ta_needs_frame(ctx));
+
+  /* Disabled scrollbar ignores input and accessibility actions. */
+  config.flags = TA_UI_SCROLLBAR_DISABLED;
+  config.id = 2002;
+  scroll = 100.0f;
+  ta_set_time(ctx, 0.0);
+  ta_input_mousemove(ctx, 107, 22);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_mousedown(ctx, 107, 22, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_mouseup(ctx, 107, 22, TA_MOUSE_LEFT);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 100.0f && ctx->focus != 2002);
+  ta_accessibility_request_increment(ctx, 2002);
+  scrollbar_frame(ctx, ui, track, &config);
+  assert(scroll == 100.0f);
+  node = ta_accessibility_find_node(ctx, 2002);
+  assert(node && node->is_disabled);
+  ta_set_time(ctx, 0.0);
+  ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  end(ctx);
+}
+
 int main(void) {
   static _Alignas(16) unsigned char memory[2 * 1024 * 1024];
   ta_MemoryArena arena;
@@ -4369,6 +4532,7 @@ int main(void) {
   test_color_input_keyboard(ctx, &ui);
   test_text_input_actions_and_password(ctx, &ui);
   test_modal_dialog(ctx, &ui);
+  test_scrollbar(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"
     " slider, number, radio, radio group, select, input, icons\n");

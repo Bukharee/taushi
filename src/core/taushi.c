@@ -323,6 +323,14 @@ int ta_needs_frame(const ta_Context *context) {
       }
     }
   }
+  for (index = 0; index < context->scrollbar_state_count; index++) {
+    const ta_UiScrollbarState *state = &context->scrollbar_states[index];
+    if (state->overlay && state->last_use_time > 0.0 &&
+        context->time < state->last_use_time + TA_SCROLLBAR_HOLD_SECONDS +
+        TA_SCROLLBAR_FADE_SECONDS) {
+      return 1;
+    }
+  }
   return 0;
 }
 
