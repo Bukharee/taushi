@@ -19,11 +19,27 @@ static ta_Rect tooltip_frame_rect(ta_Context *ctx, const ta_Ui *ui,
   int height = ctx->text_height(font) + theme->pad_y * 2;
   int x;
   int y;
-  if (width > TA_UI_TOOLTIP_MAX_WIDTH) { width = TA_UI_TOOLTIP_MAX_WIDTH; }
+  ta_Rect bounds = ta_get_screen_bounds(ctx);
+  int max_width = TA_UI_TOOLTIP_MAX_WIDTH;
+  if (bounds.w > 0 && bounds.w < max_width) { max_width = bounds.w; }
+  if (width > max_width) { width = max_width; }
   x = target.x + (target.w - width) / 2;
   y = target.y - height - theme->gap / 2;
-  if (y < 0) { y = target.y + target.h + theme->gap / 2; }
-  if (x < 0) { x = 0; }
+  if (bounds.w > 0 && bounds.h > 0) {
+    if (y < bounds.y) { y = target.y + target.h + theme->gap / 2; }
+    if (y + height > bounds.y + bounds.h) {
+      y = bounds.y + bounds.h - height;
+    }
+    if (y < bounds.y) { y = bounds.y; }
+    if (x < bounds.x) { x = bounds.x; }
+    if (x + width > bounds.x + bounds.w) {
+      x = bounds.x + bounds.w - width;
+    }
+    if (x < bounds.x) { x = bounds.x; }
+  } else {
+    if (y < 0) { y = target.y + target.h + theme->gap / 2; }
+    if (x < 0) { x = 0; }
+  }
   return ta_rect(x, y, width, height);
 }
 

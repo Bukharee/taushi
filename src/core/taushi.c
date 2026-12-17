@@ -427,6 +427,7 @@ void ta_end(ta_Context *context) {
   /* reset input state */
   context->key_pressed = 0;
   context->key_released = 0;
+  context->key_repeat = 0;
   context->mouse_released = 0;
   if (!(context->mouse_down & TA_MOUSE_LEFT)) {
     context->mouse_pressed_id = 0;
@@ -781,8 +782,15 @@ void ta_input_edit(ta_Context *context, ta_EditCommand command) {
 
 void ta_input_keydown(ta_Context *context, int key) {
   int edit_flags;
+  int modifiers = TA_KEY_SHIFT | TA_KEY_CTRL | TA_KEY_ALT | TA_KEY_SUPER;
+  int is_repeat;
   if (!context) { return; }
-  context->key_pressed |= key;
+  is_repeat = (context->key_down & key) != 0 && (key & modifiers) == 0;
+  if (is_repeat) {
+    context->key_repeat |= key;
+  } else {
+    context->key_pressed |= key;
+  }
   if (!(key & (TA_KEY_SELECT_ALL | TA_KEY_COPY | TA_KEY_CUT |
       TA_KEY_PASTE | TA_KEY_UNDO | TA_KEY_REDO))) {
     context->key_down |= key;

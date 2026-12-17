@@ -1317,7 +1317,8 @@ int ta_ui_slider(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
     }
   }
-  if (focus && (ctx->mouse_down & TA_MOUSE_LEFT) && rect.w > 0) {
+  if (focus && (ctx->mouse_down & TA_MOUSE_LEFT) &&
+      ctx->mouse_pressed_id == id && rect.w > 0) {
     float nv;
     pct = (float) (ctx->mouse_pos.x - rect.x) / (float) rect.w;
     pct = tui_clampf(pct, 0.0f, 1.0f);
@@ -1597,7 +1598,9 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ctx->mouse_pressed_id = 0;
     }
     if (close_requested) {
+      int from_pointer = ctx->mouse_pressed != 0;
       color_input_close(ctx, id);
+      if (from_pointer) { ctx->focus_visible = 0; }
     } else if (commit_requested) {
       snprintf(hex, (size_t) capacity, "%s", palette[ctx->ui_color_active]);
       changed = 1;
@@ -1700,9 +1703,11 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
         }
         item_requested = ta_accessibility_consume_press(ctx, item_id);
         if (item_requested || ta_control_released(ctx, item_id, item)) {
+          int from_pointer = !item_requested;
           snprintf(hex, (size_t) capacity, "%s", palette[index]);
           changed = 1;
           color_input_close(ctx, id);
+          if (from_pointer) { ctx->focus_visible = 0; }
           closed = 1;
         }
         {

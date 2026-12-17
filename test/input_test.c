@@ -198,6 +198,30 @@ int main(void) {
     assert(ctx->focus == 0);
   }
 
+  /* A keydown for a key that is already held is an auto-repeat: it still
+  ** reaches the ordered edit queue but does not set key_pressed for controls. */
+  ctx->key_down = 0;
+  ctx->key_pressed = 0;
+  ctx->key_released = 0;
+  ctx->edit_event_count = 0;
+  ta_begin(ctx);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  assert((ctx->key_pressed & TA_KEY_RETURN) != 0);
+  ta_end(ctx);
+  ta_begin(ctx);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  assert((ctx->key_pressed & TA_KEY_RETURN) == 0);
+  assert((ctx->key_repeat & TA_KEY_RETURN) != 0);
+  assert(ctx->edit_event_count == 1);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  ta_end(ctx);
+  ta_begin(ctx);
+  ta_input_keydown(ctx, TA_KEY_RETURN);
+  assert((ctx->key_pressed & TA_KEY_RETURN) != 0);
+  ta_input_keyup(ctx, TA_KEY_RETURN);
+  ta_end(ctx);
+  ctx->edit_event_count = 0;
+
   /* The hovered control may request a pointer shape; it resets each frame. */
   ta_begin(ctx);
   ta_set_cursor(ctx, TA_CURSOR_HAND);

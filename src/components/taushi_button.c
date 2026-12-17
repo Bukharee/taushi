@@ -287,6 +287,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Id base_id;
   ta_Id focused_segment;
   ta_Id segment_ids[TA_MAX_WIDTHS];
+  ta_Rect segment_rects[TA_MAX_WIDTHS];
   if (!ctx || !ui || !ui->theme || !labels || count <= 0 || !selected) {
     return 0;
   }
@@ -345,7 +346,10 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       ta_Id segment_id = base_id ^
         ((ta_Id) (index + 1) * 0x9e3779b9u);
       int hovered;
-      if (index < TA_MAX_WIDTHS) { segment_ids[index] = segment_id; }
+      if (index < TA_MAX_WIDTHS) {
+        segment_ids[index] = segment_id;
+        segment_rects[index] = segment;
+      }
       ta_update_control(ctx, segment_id, segment, TA_OPT_FOCUSABLE);
       hovered = ctx->hover == segment_id;
       if (hovered) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
@@ -418,8 +422,7 @@ int ta_ui_toggle_group(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       node->active_descendant = active_segment_id;
     }
     for (index = 0; index < count && index < TA_MAX_WIDTHS; index++) {
-      ta_Rect segment = ta_rect(cluster.x + cluster.w * index / count,
-        cluster.y, cluster.w / count, cluster.h);
+      ta_Rect segment = segment_rects[index];
       node = ta_accessibility_register(ctx, segment_ids[index],
         TA_ACCESSIBILITY_ROLE_RADIO_BUTTON, segment, labels[index], NULL);
       if (node) {

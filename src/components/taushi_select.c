@@ -258,6 +258,7 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
       if (context->mouse_pressed &&
           !select_contains_point(popup_rect, context->mouse_pos)) {
         select_close_popup(context, id);
+        context->focus_visible = 0;
         /* Do not let the matching release re-open the control. */
         context->mouse_pressed_id = 0;
       }
@@ -345,10 +346,12 @@ static int select_impl(ta_Context *context, const ta_Ui *ui, ta_Rect rect,
               ? theme->text : theme->text_muted, TA_UI_TEXT_LEFT);
         }
         if (item_requested || ta_control_released(context, item_id, item)) {
+          int from_pointer = !item_requested;
           *selected = i;
           context->ui_select_active = i;
           changed = 1;
           select_close_popup(context, id);
+          if (from_pointer) { context->focus_visible = 0; }
         }
         {
           ta_AccessibilityNode *node = ta_accessibility_register(context,

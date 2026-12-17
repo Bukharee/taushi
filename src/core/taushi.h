@@ -745,6 +745,10 @@ struct ta_Context {
   int key_down;
   int key_pressed;
   int key_released;
+  /* Keys whose latest keydown was an auto-repeat while already held. Repeat
+  ** events still reach the ordered text edit queue, but controls that act on
+  ** key_pressed ignore them so holding Enter cannot re-activate a popup. */
+  int key_repeat;
   ta_EditEvent edit_events[TA_EDIT_EVENT_CAPACITY];
   int edit_event_count;
   ta_NumericStepHook numeric_step_hook;
@@ -781,6 +785,11 @@ struct ta_Context {
   int ui_menu_levels;
   int ui_menu_path[TA_MENU_DEPTH];
   int ui_menu_parent_scroll[TA_MENU_DEPTH];
+  /* Hover row tracking so a stationary pointer does not open or truncate
+  ** submenus while the keyboard moves the active row. */
+  ta_Id ui_menu_hover_id;
+  int ui_menu_hover_frame;
+  int ui_menu_opened_frame;
   /* Numeric-field edit session. `ui_number_commit_id` names the field whose
   ** last committed model value is `ui_number_commit_value`; Escape restores
   ** it. `ui_number_scrub_id` owns an active drag-scrub and

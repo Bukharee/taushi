@@ -21,6 +21,7 @@ typedef struct {
   int truncate_to;   /* -1, or the new visible level count */
   int focus_row;     /* row to focus after truncating; -1 uses the path */
   int committed;
+  int from_pointer;
   int value;
 } ta_MenuRequests;
 
@@ -193,6 +194,9 @@ static void menu_reset_open_state(ta_Context *ctx)
     ctx->ui_menu_path[i] = 0;
     ctx->ui_menu_parent_scroll[i] = 0;
   }
+  ctx->ui_menu_hover_id = 0;
+  ctx->ui_menu_hover_frame = 0;
+  ctx->ui_menu_opened_frame = ctx->frame;
 }
 
 /* Open the submenu of `row` at `level`, remembering that level's scroll. */
@@ -298,6 +302,7 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     ta_Rect item = menu_item_rect(panel, theme, i - first);
     ta_Id item_id;
     int hover;
+    int hover_entered = 0;
     int item_requested;
     int has_submenu = menu_row_has_submenu(&items[i]);
     int expanded = is_deepest ? 0 : ctx->ui_menu_path[level] == i;
@@ -310,7 +315,14 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     ta_pop_id(ctx);
     ta_update_control(ctx, item_id, item, TA_OPT_POPUP_CHILD);
     hover = ctx->hover == item_id;
-    if (hover) { ta_set_cursor(ctx, TA_CURSOR_HAND); }
+    if (hover) {
+      hover_entered = ctx->ui_menu_hover_id != item_id ||
+        ctx->ui_menu_hover_frame + 1 < ctx->frame;
+      if (ctx->ui_menu_opened_frame >= ctx->frame) { hover_entered = 0; }
+      ctx->ui_menu_hover_id = item_id;
+      ctx->ui_menu_hover_frame = ctx->frame;
+      ta_set_cursor(ctx, TA_CURSOR_HAND);
+    }
     item_requested = ta_accessibility_consume_press(ctx, item_id);
     if (is_deepest ? i == ctx->ui_menu_active : expanded) {
       ta_ui_round_rect(ctx, tui_inset(item, 1), (float) theme->radius_xs,
@@ -364,28 +376,28 @@ static void menu_draw_level(ta_Context *ctx, const ta_Ui *ui,
     if (!hover) { continue; }
     if (!is_deepest) {
       /* A pointer over the deepest panel owns the interaction; a parent row
-      ** underneath it must not steal the focus. */
+      ** underneath it must not steal the focus. Only pointer motion or
+      ** entering the row follows it, so a stationary pointer cannot fight
+      ** keyboard navigation. */
       if (pointer_in_deepest) { continue; }
-      /* Pointer moved back up into a parent panel: follow it. A parent row
-      ** opens its submenu; a leaf row closes the deeper panels. */
-      if (has_submenu) {
-        requests->open_level = level;
-        requests->open_row = i;
-      } else {
-        requests->truncate_to = level + 1;
-        requests->focus_row = i;
+      if (mouse_moved || hover_entered) {
+        if (has_submenu) {
+          requests->open_level = level;
+          requests->open_row = i;
+        } else {
+          requests->truncate_to = level + 1;
+          requests->focus_row = i;
+        }
       }
       continue;
     }
     if (mouse_moved) { ctx->ui_menu_active = i; }
-    /* Hovering a row with children opens its submenu, like a menu bar. The
-    ** request is idempotent, so re-requesting an already open submenu while
-    ** the pointer rests on its parent row is harmless. */
-    if (has_submenu && hover) {
+    if (has_submenu && hover && (mouse_moved || hover_entered)) {
       requests->open_level = level;
       requests->open_row = i;
     }
     if (ta_control_released(ctx, item_id, item)) {
+      requests->from_pointer = 1;
       if (has_submenu) {
         requests->open_level = level;
         requests->open_row = i;
@@ -440,6 +452,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       }
       if (pointer_on_opener || activation_requested) {
         menu_close_popup(ctx, id);
+        if (pointer_on_opener) { ctx->focus_visible = 0; }
         was_open = 0;
       } else if (ctx->key_pressed & TA_KEY_ESCAPE) {
         /* Escape unwinds one level at a time and only closes the whole menu
@@ -623,6 +636,7 @@ int ta_ui_menu(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       if (chosen) { *chosen = requests.value; }
       result = 1;
       menu_close_popup(ctx, id);
+      if (requests.from_pointer) { ctx->focus_visible = 0; }
     } else if (requests.open_level >= 0) {
       menu_open_child(ctx, requests.open_level, requests.open_row);
     } else if (requests.truncate_to >= 0) {

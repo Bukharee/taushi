@@ -232,21 +232,25 @@ static void test_tabs(ta_Context *ctx, const ta_Ui *ui) {
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_LEFT);
   assert(active == 0);
   ta_input_keydown(ctx, TA_KEY_RIGHT);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
   assert(active == 1);
   ta_input_keydown(ctx, TA_KEY_END);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
   assert(active == 2);
   ta_input_keydown(ctx, TA_KEY_HOME);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 3, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_HOME);
   assert(active == 0);
 }
 
@@ -291,11 +295,13 @@ static void test_tabs_past_storage(ta_Context *ctx, const ta_Ui *ui) {
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_HOME);
   assert(active == 0);
   ta_input_keydown(ctx, TA_KEY_END);
   begin(ctx);
   ta_ui_tabs(ctx, ui, rect, labels, 20, &active);
   end(ctx);
+  ta_input_keyup(ctx, TA_KEY_END);
   assert(active == 19);
 }
 
