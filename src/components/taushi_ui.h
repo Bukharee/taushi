@@ -84,7 +84,9 @@ enum {
   /* Draw a trailing clear action inside the field. */
   TA_UI_CLEAR_BUTTON = 1u << 8,
   /* Draw a trailing copy action inside the field (ignored for passwords). */
-  TA_UI_COPY_BUTTON = 1u << 9
+  TA_UI_COPY_BUTTON = 1u << 9,
+  /* Focusable, selectable and copyable, but editing/clear/undo are refused. */
+  TA_UI_READ_ONLY   = 1u << 10
 };
 
 enum {
@@ -345,6 +347,52 @@ int ta_ui_scrollbar_geometry(const ta_UiScrollbarConfig *config, ta_Rect track,
   ta_Rect *out_thumb, float *max_scroll);
 int ta_ui_scrollbar(ta_Context *ctx, const ta_Ui *ui, ta_Rect track,
   const ta_UiScrollbarConfig *config);
+
+/*============================================================================
+** splitter
+**
+** A draggable divider between two panes. `rect` is the hit strip (for example
+** an 8px strip centered on the pane boundary); the visible 1px line widens on
+** hover/drag with the theme's fast motion. `*size` is the first pane's size in
+** pixels and is clamped between minimum_first and total_size - minimum_second.
+** The splitter drags 1:1 with the pointer, remembers the grab offset, handles
+** lost releases, resets to default_size on double-click (animated unless
+** reduced motion is set), steps with arrows (Shift = coarse), jumps with
+** Home/End, and exposes a SEPARATOR accessibility node with range actions.
+**============================================================================*/
+enum {
+  /* Vertical divider: panes sit side by side and resize horizontally. */
+  TA_UI_SPLIT_VERTICAL = 0,
+  /* Horizontal divider: panes stack and resize vertically. */
+  TA_UI_SPLIT_HORIZONTAL
+};
+
+enum {
+  TA_UI_SPLITTER_DISABLED = 1u << 0,
+  /* Keep the divider out of the Tab order; pointer and accessibility range
+  ** actions still work. */
+  TA_UI_SPLITTER_NO_TAB_STOP = 1u << 1
+};
+
+/* Extra return bit on ta_ui_splitter(): the size changed because of a user
+** action (drag, key, double-click reset, accessibility), not layout clamp. */
+#define TA_UI_SPLITTER_USER_CHANGE (1 << 8)
+
+typedef struct {
+  float *size;
+  float total_size;
+  float minimum_first;
+  float minimum_second;
+  float default_size;       /* double-click reset; <= 0 keeps current size */
+  float step;               /* keyboard fine step; 0 = 8 */
+  int orientation;          /* TA_UI_SPLIT_VERTICAL / HORIZONTAL */
+  int flags;                /* TA_UI_SPLITTER_* */
+  const char *label;        /* accessibility label; NULL = "Resize panes" */
+  ta_Id id;
+} ta_UiSplitterConfig;
+
+int ta_ui_splitter(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  const ta_UiSplitterConfig *config);
 
 /*============================================================================
 ** toast region

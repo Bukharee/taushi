@@ -141,6 +141,8 @@ static NSAccessibilityRole accessibility_role_for_node(
       return NSAccessibilityLinkRole;
     case TA_ACCESSIBILITY_ROLE_COLOR_WELL:
       return NSAccessibilityColorWellRole;
+    case TA_ACCESSIBILITY_ROLE_SEPARATOR:
+      return NSAccessibilitySplitterRole;
     default:
       return NSAccessibilityUnknownRole;
   }
@@ -160,7 +162,8 @@ static BOOL node_is_numeric_slider(const ta_AccessibilityNode *node) {
   return node->has_numeric_value &&
     (node->role == TA_ACCESSIBILITY_ROLE_SLIDER ||
      node->role == TA_ACCESSIBILITY_ROLE_SPIN_BUTTON ||
-     node->role == TA_ACCESSIBILITY_ROLE_PROGRESS_BAR);
+     node->role == TA_ACCESSIBILITY_ROLE_PROGRESS_BAR ||
+     node->role == TA_ACCESSIBILITY_ROLE_SEPARATOR);
 }
 
 
@@ -408,6 +411,7 @@ enum {
   if (selector == @selector(accessibilityPerformIncrement) ||
       selector == @selector(accessibilityPerformDecrement)) {
     return self.accessibilityRole == NSAccessibilitySliderRole ||
+      self.accessibilityRole == NSAccessibilitySplitterRole ||
       self.accessibilityRole == NSAccessibilityIncrementorRole ||
       ((self.accessibilityRole == NSAccessibilityTextFieldRole ||
         self.accessibilityRole == NSAccessibilityIncrementorRole) &&

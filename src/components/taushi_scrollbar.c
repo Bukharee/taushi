@@ -19,16 +19,21 @@ static float scrollbar_clamp(float value, float low, float high) {
 static void scrollbar_thumb_rect(const ta_UiScrollbarConfig *config,
   ta_Rect track, float scroll, float *max_scroll_out, ta_Rect *out_thumb)
 {
-  float view = config->view_size > 0.0f ? config->view_size : 1.0f;
-  float content = config->content_size > 0.0f ? config->content_size : view;
+  float view = config->view_size > 0.0f && isfinite(config->view_size)
+    ? config->view_size : 1.0f;
+  float content = config->content_size > 0.0f && isfinite(config->content_size)
+    ? config->content_size : view;
   float max_scroll = content > view ? content - view : 0.0f;
   float track_length = config->orientation == TA_UI_SCROLL_HORIZONTAL
     ? (float) track.w : (float) track.h;
   float ratio = content > 0.0f ? view / content : 1.0f;
   float thumb_length;
-  float min_thumb = config->min_thumb > 0 ? (float) config->min_thumb : 24.0f;
+  float min_thumb = config->min_thumb > 0 && isfinite((float) config->min_thumb)
+    ? (float) config->min_thumb : 24.0f;
   float travel;
   float position;
+  if (!isfinite(track_length) || track_length < 0.0f) { track_length = 0.0f; }
+  if (!isfinite(scroll)) { scroll = 0.0f; }
   if (max_scroll_out) { *max_scroll_out = max_scroll; }
   if (ratio < 0.0f) { ratio = 0.0f; }
   if (ratio > 1.0f) { ratio = 1.0f; }
@@ -39,6 +44,7 @@ static void scrollbar_thumb_rect(const ta_UiScrollbarConfig *config,
   scroll = scrollbar_clamp(scroll, 0.0f, max_scroll);
   position = max_scroll > 0.0f && travel > 0.0f
     ? (scroll / max_scroll) * travel : 0.0f;
+  if (!isfinite(position)) { position = 0.0f; }
   if (out_thumb) {
     if (config->orientation == TA_UI_SCROLL_HORIZONTAL) {
       *out_thumb = ta_rect(track.x + (int) (position + 0.5f), track.y,
@@ -48,6 +54,10 @@ static void scrollbar_thumb_rect(const ta_UiScrollbarConfig *config,
         track.w, (int) (thumb_length + 0.5f));
     }
   }
+}
+
+static float scrollbar_finite_size(float value, float fallback) {
+  return value > 0.0f && isfinite(value) ? value : fallback;
 }
 
 int ta_ui_scrollbar_geometry(const ta_UiScrollbarConfig *config, ta_Rect track,
@@ -149,14 +159,20 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
     return 0;
   }
   theme = ui->theme;
-  view = config->view_size > 0.0f ? config->view_size : 1.0f;
-  content = config->content_size > 0.0f ? config->content_size : view;
+  view = scrollbar_finite_size(config->view_size, 1.0f);
+  content = scrollbar_finite_size(config->content_size, view);
+  if (content < view) { content = view; }
   max_scroll = content > view ? content - view : 0.0f;
   scrollable = max_scroll > 0.0f;
   disabled = (config->flags & TA_UI_SCROLLBAR_DISABLED) != 0;
   interactive = !disabled && scrollable;
   key = config->id ? (const void*) (size_t) config->id
     : (const void*) config->scroll;
+  if (config->id) {
+    id = config->id;
+  } else {
+    id = ta_get_id(context, &config->scroll, (int) sizeof(config->scroll));
+  }
   state = scrollbar_state(context, key, &local_state);
   state->overlay = (config->flags & TA_UI_SCROLLBAR_OVERLAY) != 0;
   if (!isfinite(*config->scroll)) { *config->scroll = 0.0f; }
@@ -172,11 +188,22 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
     state->last_use_time = context->time;
   }
 
-  if (!config->id) {
-    id = ta_get_id(context, &config->scroll, (int) sizeof(config->scroll));
-  } else {
-    id = config->id;
+  /* When everything fits there is no scrollbar at all: no full-length thumb,
+  ** no hit target and no accessibility node. Clamp any stale offset back to
+  ** zero and drop a drag that outlived the content. */
+  if (!scrollable) {
+    if (state->dragging) { state->dragging = 0; }
+    state->hovering = 0;
+    state->last_scroll = 0.0f;
+    if (context->hover == id) { context->hover = 0; }
+    if (context->focus == id) {
+      context->focus = 0;
+      context->focus_visible = 0;
+      context->updated_focus = 0;
+    }
+    return changed ? TA_RES_CHANGE : 0;
   }
+
   ta_update_control(context, id, track,
     interactive ? TA_OPT_FOCUSABLE : TA_OPT_NOINTERACT);
   hovered = interactive && context->hover == id;
@@ -237,6 +264,26 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
         if (step < 1.0f) { step = 1.0f; }
         next = scrollbar_clamp(*config->scroll +
           (float) (increments - decrements) * step, 0.0f, max_scroll);
+        if (next != *config->scroll) {
+          *config->scroll = next;
+          changed = 1;
+          state->last_use_time = context->time;
+        }
+      }
+    }
+    /* A wheel over the bar scrolls the viewport it belongs to, as a native
+    ** scrollbar does; consume that axis so the parent does not apply it twice. */
+    if (hovered &&
+        (context->scroll_delta.x != 0.0f || context->scroll_delta.y != 0.0f)) {
+      float wheel = config->orientation == TA_UI_SCROLL_HORIZONTAL
+        ? context->scroll_delta.x : context->scroll_delta.y;
+      if (wheel != 0.0f) {
+        float next = scrollbar_clamp(*config->scroll + wheel, 0.0f, max_scroll);
+        if (config->orientation == TA_UI_SCROLL_HORIZONTAL) {
+          context->scroll_delta.x = 0.0f;
+        } else {
+          context->scroll_delta.y = 0.0f;
+        }
         if (next != *config->scroll) {
           *config->scroll = next;
           changed = 1;

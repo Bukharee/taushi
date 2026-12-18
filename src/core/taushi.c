@@ -304,20 +304,23 @@ int ta_needs_frame(const ta_Context *context) {
     return 1;
   }
   for (index = 0; index < context->tab_motion_count; index++) {
-    if (context->time < context->tab_motions[index].start_time +
+    if (context->time >= context->tab_motions[index].start_time &&
+        context->time < context->tab_motions[index].start_time +
         context->tab_motions[index].duration) {
       return 1;
     }
   }
   for (index = 0; index < context->slider_motion_count; index++) {
-    if (context->time < context->slider_motions[index].start_time +
+    if (context->time >= context->slider_motions[index].start_time &&
+        context->time < context->slider_motions[index].start_time +
         context->slider_motions[index].duration) {
       return 1;
     }
   }
   if (!context->reduced_motion) {
     for (index = 0; index < context->toggle_motion_count; index++) {
-      if (context->time < context->toggle_motions[index].start_time +
+      if (context->time >= context->toggle_motions[index].start_time &&
+          context->time < context->toggle_motions[index].start_time +
           context->toggle_motions[index].duration) {
         return 1;
       }
@@ -325,9 +328,19 @@ int ta_needs_frame(const ta_Context *context) {
   }
   for (index = 0; index < context->scrollbar_state_count; index++) {
     const ta_UiScrollbarState *state = &context->scrollbar_states[index];
-    if (state->overlay && state->last_use_time > 0.0 &&
-        context->time < state->last_use_time + TA_SCROLLBAR_HOLD_SECONDS +
-        TA_SCROLLBAR_FADE_SECONDS) {
+    if (state->overlay && state->last_use_time > 0.0) {
+      double elapsed = context->time - state->last_use_time;
+      if (elapsed >= 0.0 &&
+          elapsed < TA_SCROLLBAR_HOLD_SECONDS + TA_SCROLLBAR_FADE_SECONDS) {
+        return 1;
+      }
+    }
+  }
+  for (index = 0; index < context->splitter_state_count; index++) {
+    const ta_UiSplitterState *state = &context->splitter_states[index];
+    if (state->anim_until > state->anim_start &&
+        context->time >= state->anim_start &&
+        context->time < state->anim_until) {
       return 1;
     }
   }
@@ -429,8 +442,18 @@ void ta_end(ta_Context *context) {
 
   /* handle scroll input */
   if (context->scroll_target) {
-    context->scroll_target->scroll.x += context->scroll_delta.x;
-    context->scroll_target->scroll.y += context->scroll_delta.y;
+    ta_Container *target = context->scroll_target;
+    float padding = (float) context->style->padding * 2.0f;
+    float max_x = target->content_size.x + padding -
+      (float) target->body.w;
+    float max_y = target->content_size.y + padding -
+      (float) target->body.h;
+    if (max_x < 0.0f) { max_x = 0.0f; }
+    if (max_y < 0.0f) { max_y = 0.0f; }
+    target->scroll.x = ta_clamp(target->scroll.x + context->scroll_delta.x,
+      0.0f, max_x);
+    target->scroll.y = ta_clamp(target->scroll.y + context->scroll_delta.y,
+      0.0f, max_y);
   }
 
   /* Move focus after the whole frame has registered its Tab order. */
@@ -467,6 +490,9 @@ void ta_end(ta_Context *context) {
     context->mouse_pressed_id = 0;
     context->mouse_pressed_rect = ta_rect(0, 0, 0, 0);
     context->mouse_press_cancelled = 0;
+    context->ui_pointer_drag_owner = 0;
+    context->scrollbar_drag_id = 0;
+    context->scrollbar_drag_offset = 0.0f;
   }
   context->edit_event_count = 0;
   context->input_text[0] = '\0';
@@ -778,6 +804,45 @@ void ta_input_mouseup(ta_Context *context, int x, int y, int button) {
   ta_input_mousemove(context, x, y);
   context->mouse_down &= ~button;
   context->mouse_released |= button;
+}
+
+
+int ta_pointer_drag_active(const ta_Context *context) {
+  return context && context->ui_pointer_drag_owner != 0;
+}
+
+
+void ta_cancel_pointer_drag(ta_Context *context) {
+  if (!context) { return; }
+  context->ui_pointer_drag_owner = 0;
+  context->scrollbar_drag_id = 0;
+  context->scrollbar_drag_offset = 0.0f;
+  context->mouse_down &= ~TA_MOUSE_LEFT;
+  context->mouse_pressed &= ~TA_MOUSE_LEFT;
+  context->mouse_pressed_id = 0;
+}
+
+
+void ta_input_focus_lost(ta_Context *context) {
+  if (!context) { return; }
+  context->mouse_down = 0;
+  context->mouse_pressed = 0;
+  context->mouse_released = 0;
+  context->mouse_pressed_id = 0;
+  context->mouse_press_cancelled = 0;
+  context->key_down = 0;
+  context->key_pressed = 0;
+  context->key_released = 0;
+  context->key_repeat = 0;
+  context->scroll_delta = ta_vec2(0, 0);
+  context->scroll_target = NULL;
+  context->hover = 0;
+  context->ui_pointer_drag_owner = 0;
+  context->scrollbar_drag_id = 0;
+  context->scrollbar_drag_offset = 0.0f;
+  context->composition_text[0] = '\0';
+  context->composition_cursor = 0;
+  context->cursor = TA_CURSOR_DEFAULT;
 }
 
 
@@ -1748,6 +1813,13 @@ void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options)
   /* Disabled controls are not focusable: do not refresh focus for them, so a
   ** control that becomes disabled releases focus at the end of the frame. */
   if (options & TA_OPT_NOINTERACT) {
+    if (context->hover == id) { context->hover = 0; }
+    return;
+  }
+  /* While a control owns a pointer drag, nothing underneath it may hover,
+  ** take focus or react to the press. The owner itself still updates. */
+  if (context->ui_pointer_drag_owner &&
+      context->ui_pointer_drag_owner != id) {
     if (context->hover == id) { context->hover = 0; }
     return;
   }
@@ -2832,6 +2904,27 @@ static void textbox_draw_spellcheck(ta_Context *context, const char *buffer,
 }
 
 
+static int edit_command_mutates(int command) {
+  switch (command) {
+    case TA_EDIT_INSERT_TEXT:
+    case TA_EDIT_INSERT_NEWLINE:
+    case TA_EDIT_BACKSPACE:
+    case TA_EDIT_DELETE:
+    case TA_EDIT_DELETE_WORD_BACKWARD:
+    case TA_EDIT_DELETE_WORD_FORWARD:
+    case TA_EDIT_DELETE_TO_LINE_START:
+    case TA_EDIT_DELETE_TO_LINE_END:
+    case TA_EDIT_CUT:
+    case TA_EDIT_PASTE:
+    case TA_EDIT_UNDO:
+    case TA_EDIT_REDO:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+
 int ta_textbox_raw(ta_Context *context, char *buffer, int buffer_size, ta_Id id, ta_Rect rect,
   int options)
 {
@@ -2893,6 +2986,7 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   int interactive;
   int numeric;
   int secure;
+  int read_only;
   ta_Font font;
   int focused;
   int accessibility_value_changed = 0;
@@ -2913,10 +3007,12 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   interactive = !(options & TA_OPT_NOINTERACT);
   numeric = (options & TA_OPT_NUMERIC) != 0;
   secure = (options & TA_OPT_SECURE) != 0;
+  read_only = (options & TA_OPT_READ_ONLY) != 0;
   if (interactive) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
     int pressed = ta_accessibility_consume_press(context, id);
-    if (!secure && ta_accessibility_consume_set_value(context, id, requested,
+    if (!secure && !read_only &&
+        ta_accessibility_consume_set_value(context, id, requested,
         (int) sizeof(requested))) {
       if (numeric) {
         buffer[0] = '\0';
@@ -3048,6 +3144,7 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
         int event_shift = (event->flags & TA_EDIT_FLAG_SHIFT) != 0;
         int event_has_selection = textbox_selection(&context->textbox,
           &selection_start, &selection_end);
+        if (read_only && edit_command_mutates(event->command)) { continue; }
         switch (event->command) {
           case TA_EDIT_INSERT_TEXT: {
             char input[TA_INPUT_TEXT_CAPACITY];
@@ -3351,10 +3448,11 @@ int ta_textbox_raw_ex(ta_Context *context, char *buffer, int buffer_size,
   {
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
       TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL,
-      secure ? secure_display : buffer);
+      secure ? "" : buffer);
     if (node) {
       node->is_focused = context->focus == id;
       node->is_disabled = !interactive;
+      node->is_read_only = read_only;
       if (secure) {
         node->has_text_selection = 0;
         node->text_caret = 0;
@@ -3978,6 +4076,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   uint32_t selection_end = 0;
   int interactive;
   int pointer_enabled;
+  int read_only;
   int focused;
   int has_selection;
   int padding;
@@ -4016,13 +4115,14 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
   ta_update_control(context, id, rect,
     options | TA_OPT_HOLDFOCUS | TA_OPT_FOCUSABLE);
   interactive = !(options & TA_OPT_NOINTERACT);
+  read_only = (options & TA_OPT_READ_ONLY) != 0;
   pointer_enabled = interactive &&
     (!context->popup_modal || (options & TA_OPT_POPUP_CHILD));
   if (interactive) {
     char requested[TA_ACCESSIBILITY_VALUE_CAPACITY];
     int pressed = ta_accessibility_consume_press(context, id);
-    if (ta_accessibility_consume_set_value(context, id, requested,
-        (int) sizeof(requested))) {
+    if (!read_only && ta_accessibility_consume_set_value(context, id,
+        requested, (int) sizeof(requested))) {
       text_editor_normalize_line_endings(requested, (int) strlen(requested));
       length = text_editor_copy_buffer(buffer, buffer_size, requested);
       memset(&state->history, 0, sizeof(state->history));
@@ -4135,6 +4235,7 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
       event_shift = (event->flags & TA_EDIT_FLAG_SHIFT) != 0;
       event_has_selection = text_editor_selection(state, &event_selection_start,
         &event_selection_end);
+      if (read_only && edit_command_mutates(event->command)) { continue; }
       switch (event->command) {
         case TA_EDIT_INSERT_TEXT: {
           char input[TA_INPUT_TEXT_CAPACITY];
@@ -4394,11 +4495,20 @@ int ta_text_editor_ex(ta_Context *context, char *buffer, int buffer_size,
 
   {
     ta_AccessibilityNode *node = ta_accessibility_register(context, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, NULL, buffer);
+      TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD, rect, NULL, buffer);
     if (node) {
       node->is_focused = focused;
       node->is_disabled = !interactive;
+      node->is_read_only = read_only;
       node->is_selected = has_selection;
+      if (focused) {
+        uint32_t caret = state->cursor;
+        uint32_t anchor = state->anchor;
+        node->has_text_selection = 1;
+        node->text_caret = (int) caret;
+        node->text_selection_start = (int) (anchor < caret ? anchor : caret);
+        node->text_selection_end = (int) (anchor < caret ? caret : anchor);
+      }
     }
   }
   if (state->was_focused && !focused) {
@@ -4684,65 +4794,124 @@ void ta_end_treenode(ta_Context *context) {
 }
 
 
-#define scrollbar(context, container, body, content_size, x, y, w, h)        \
-  do {                                                                       \
-    /* only add scrollbar if content size is larger than body */             \
-    int max_scroll = content_size.y - body->h;                               \
-                                                                             \
-    if (max_scroll > 0 && body->h > 0) {                                     \
-      ta_Rect scrollbar_rect, thumb;                                         \
-      ta_Id id = ta_get_id(context, "!scrollbar" #y, 11);                    \
-                                                                             \
-      /* get sizing / positioning */                                         \
-      scrollbar_rect = *body;                                                \
-      scrollbar_rect.x = body->x + body->w;                                  \
-      scrollbar_rect.w = context->style->scrollbar_size;                     \
-                                                                             \
-      /* handle input */                                                     \
-      ta_update_control(context, id, scrollbar_rect, 0);                     \
-      if (context->focus == id && context->mouse_down == TA_MOUSE_LEFT) {    \
-        container->scroll.y +=                                               \
-          context->mouse_delta.y * content_size.y / scrollbar_rect.h;        \
-      }                                                                      \
-      /* clamp scroll to limits */                                           \
-      container->scroll.y = ta_clamp(container->scroll.y, 0, max_scroll);    \
-                                                                             \
-      /* draw scrollbar and thumb */                                         \
-      context->draw_frame(context, scrollbar_rect, TA_COLOR_SCROLLBASE);     \
-      thumb = scrollbar_rect;                                                \
-      thumb.h = ta_max(context->style->thumb_size,                           \
-        scrollbar_rect.h * body->h / content_size.y);                        \
-      thumb.y += container->scroll.y *                                       \
-        (scrollbar_rect.h - thumb.h) / max_scroll;                           \
-      context->draw_frame(context, thumb, TA_COLOR_SCROLLTHUMB);             \
-                                                                             \
-      /* set this as the scroll_target (will get scrolled on mousewheel) */  \
-      /* if the mouse is over it */                                          \
-      if (ta_mouse_over(context, *body)) {                                   \
-        context->scroll_target = container;                                  \
-      }                                                                      \
-    } else {                                                                 \
-      container->scroll.y = 0;                                               \
-    }                                                                        \
-  } while (0)
+/* Legacy container scrollbar. `track` is the bar strip in device pixels and
+** `vertical` selects the axis. The context keeps the grab offset so a drag
+** continues when the pointer leaves the strip. */
+static void core_scrollbar(ta_Context *context, ta_Container *container,
+  ta_Rect body, ta_Vec2 content_size, int vertical, ta_Rect track)
+{
+  int *scroll_int = vertical ? &container->scroll.y : &container->scroll.x;
+  float scroll_value = (float) *scroll_int;
+  float view = vertical ? (float) body.h : (float) body.w;
+  float content = vertical ? content_size.y : content_size.x;
+  float max_scroll = content - view;
+  float track_length = vertical ? (float) track.h : (float) track.w;
+  float thumb_length;
+  float travel;
+  float thumb_start;
+  float pointer_along;
+  ta_Rect thumb;
+  int bar_size = context->style->scrollbar_size;
+  ta_Id id;
+  if (max_scroll <= 0.0f || view <= 0.0f || track_length <= 0.0f) {
+    *scroll_int = 0;
+    return;
+  }
+  id = ta_get_id(context, vertical ? "!scrollbary" : "!scrollbarx", 11);
+  if (scroll_value < 0.0f) { scroll_value = 0.0f; }
+  if (scroll_value > max_scroll) { scroll_value = max_scroll; }
+  thumb_length = ta_max((float) context->style->thumb_size,
+    track_length * view / content);
+  if (thumb_length > track_length) { thumb_length = track_length; }
+  travel = track_length - thumb_length;
+  thumb_start = travel > 0.0f ? (scroll_value / max_scroll) * travel : 0.0f;
 
+  ta_update_control(context, id, track, 0);
+  pointer_along = vertical ? context->mouse_pos.y : context->mouse_pos.x;
+  if (context->focus == id && (context->mouse_down & TA_MOUSE_LEFT)) {
+    if (context->mouse_pressed & TA_MOUSE_LEFT) {
+      float local = pointer_along -
+        (float) (vertical ? track.y : track.x);
+      if (local >= thumb_start && local < thumb_start + thumb_length) {
+        context->scrollbar_drag_id = id;
+        context->scrollbar_drag_offset = local - thumb_start;
+      } else {
+        scroll_value += local < thumb_start ? -view : view;
+        context->scrollbar_drag_id = 0;
+        context->scrollbar_drag_offset = 0.0f;
+      }
+    } else if (context->scrollbar_drag_id == id) {
+      float local = pointer_along -
+        (float) (vertical ? track.y : track.x) -
+        context->scrollbar_drag_offset;
+      if (local < 0.0f) { local = 0.0f; }
+      if (local > travel) { local = travel; }
+      scroll_value = travel > 0.0f ? (local / travel) * max_scroll : 0.0f;
+    }
+  } else if (context->scrollbar_drag_id == id) {
+    context->scrollbar_drag_id = 0;
+    context->scrollbar_drag_offset = 0.0f;
+  }
+  if (scroll_value < 0.0f) { scroll_value = 0.0f; }
+  if (scroll_value > max_scroll) { scroll_value = max_scroll; }
+  *scroll_int = (int) (scroll_value + 0.5f);
+  thumb_start = travel > 0.0f ? (scroll_value / max_scroll) * travel : 0.0f;
+
+  context->draw_frame(context, track, TA_COLOR_SCROLLBASE);
+  if (vertical) {
+    thumb = ta_rect(track.x, track.y + (int) (thumb_start + 0.5f),
+      bar_size > 0 ? bar_size : track.w, (int) (thumb_length + 0.5f));
+  } else {
+    thumb = ta_rect(track.x + (int) (thumb_start + 0.5f), track.y,
+      (int) (thumb_length + 0.5f), bar_size > 0 ? bar_size : track.h);
+  }
+  context->draw_frame(context, thumb, TA_COLOR_SCROLLTHUMB);
+}
 
 static void scrollbars(ta_Context *context, ta_Container *container, ta_Rect *body) {
   int bar_size = context->style->scrollbar_size;
   ta_Vec2 content_size = container->content_size;
+  ta_Rect full = *body;
+  ta_Rect vertical_track;
+  ta_Rect horizontal_track;
+  ta_Rect inner;
+  int has_vertical;
+  int has_horizontal;
   content_size.x += context->style->padding * 2;
   content_size.y += context->style->padding * 2;
-  ta_push_clip_rect(context, *body);
-  /* resize body to make room for scrollbars. use the current body rather than
-  ** `container->body` (which is from the previous frame and not yet initialised on
-  ** the first frame) so layout is stable from the very first frame */
-  if (content_size.y > body->h) { body->w -= bar_size; }
-  if (content_size.x > body->w) { body->h -= bar_size; }
-  /* to create a horizontal or vertical scrollbar almost-identical code is
-  ** used; only the references to `x|y` `w|h` need to be switched */
-  scrollbar(context, container, body, content_size, x, y, w, h);
-  scrollbar(context, container, body, content_size, y, x, h, w);
+  if (content_size.y > body->h) {
+    body->w -= bar_size;
+    if (body->w < 0) { body->w = 0; }
+  }
+  if (content_size.x > body->w) {
+    body->h -= bar_size;
+    if (body->h < 0) { body->h = 0; }
+  }
+  inner = *body;
+  has_vertical = content_size.y > inner.h && inner.h > 0 && bar_size > 0 &&
+    inner.w > 0;
+  has_horizontal = content_size.x > inner.w && inner.w > 0 && bar_size > 0 &&
+    inner.h > 0;
+  vertical_track = ta_rect(inner.x + inner.w, inner.y, bar_size, inner.h);
+  horizontal_track = ta_rect(inner.x, inner.y + inner.h, inner.w, bar_size);
+  ta_push_clip_rect(context, full);
+  if (has_vertical) {
+    core_scrollbar(context, container, inner, content_size, 1, vertical_track);
+  } else {
+    container->scroll.y = 0;
+  }
+  if (has_horizontal) {
+    core_scrollbar(context, container, inner, content_size, 0,
+      horizontal_track);
+  } else {
+    container->scroll.x = 0;
+  }
   ta_pop_clip_rect(context);
+  /* Wheel over the panel or either bar scrolls this container. The last
+  ** (innermost) container under the pointer wins. */
+  if (!context->popup_modal && ta_mouse_over(context, full)) {
+    context->scroll_target = container;
+  }
 }
 
 

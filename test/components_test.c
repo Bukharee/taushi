@@ -4038,9 +4038,7 @@ static void test_text_input_actions_and_password(ta_Context *ctx,
   assert(find_label_node(ctx, "Clear") != NULL);
   field = ta_accessibility_find_node(ctx, 1802);
   assert(field && field->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
-  assert(strcmp(field->value,
-    "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2")
-    == 0);
+  assert(strcmp(field->value, "") == 0);
   assert(!field->has_text_selection);
   ta_accessibility_request_set_value(ctx, 1802, "hacked");
   begin(ctx);
@@ -4048,8 +4046,7 @@ static void test_text_input_actions_and_password(ta_Context *ctx,
   end(ctx);
   assert(strcmp(buffer, "s3cret") == 0);
   field = ta_accessibility_find_node(ctx, 1802);
-  assert(field && strstr(field->value, "s3cret") == NULL);
-  assert(strstr(field->value, "\xe2\x80\xa2") != NULL);
+  assert(field && strcmp(field->value, "") == 0);
 
   /* Select-all + copy does not leak the password to the clipboard. */
   ta_set_focus(ctx, 1802);
@@ -4457,6 +4454,38 @@ static void test_scrollbar(ta_Context *ctx, const ta_Ui *ui) {
   scrollbar_frame(ctx, ui, track, &config);
   assert(!ta_needs_frame(ctx));
 
+  /* Content that fits has no scrollbar at all: no thumb and no node. */
+  config.flags = 0;
+  config.content_size = 100.0f;
+  config.view_size = 100.0f;
+  scroll = 30.0f;
+  config.id = 2003;
+  res = scrollbar_frame(ctx, ui, track, &config);
+  assert(res & TA_RES_CHANGE);
+  assert(scroll == 0.0f);
+  assert(ta_accessibility_find_node(ctx, 2003) == NULL);
+  assert(!ta_ui_scrollbar_geometry(&config, track, &thumb, &max_scroll));
+  assert(max_scroll == 0.0f);
+
+  /* A wheel over the bar scrolls its viewport and consumes that axis. */
+  config.content_size = 1000.0f;
+  config.view_size = 100.0f;
+  scroll = 0.0f;
+  ta_set_time(ctx, 0.0);
+  ta_input_mousemove(ctx, 107, 22);
+  scrollbar_frame(ctx, ui, track, &config);
+  ta_input_scroll(ctx, 0, 60);
+  ta_input_scroll(ctx, 12, 0);
+  begin(ctx);
+  res = ta_ui_scrollbar(ctx, ui, track, &config);
+  assert(ctx->scroll_delta.y == 0.0f);
+  assert(ctx->scroll_delta.x == 12.0f);
+  end(ctx);
+  assert(res & TA_RES_CHANGE);
+  assert(scroll == 60.0f);
+  ta_input_mousemove(ctx, 500, 500);
+  scrollbar_frame(ctx, ui, track, &config);
+
   /* Disabled scrollbar ignores input and accessibility actions. */
   config.flags = TA_UI_SCROLLBAR_DISABLED;
   config.id = 2002;
@@ -4476,6 +4505,282 @@ static void test_scrollbar(ta_Context *ctx, const ta_Ui *ui) {
   assert(node && node->is_disabled);
   ta_set_time(ctx, 0.0);
   ta_input_mousemove(ctx, 500, 500);
+  begin(ctx);
+  end(ctx);
+}
+
+static int splitter_frame(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
+  ta_UiSplitterConfig *config)
+{
+  int res;
+  begin(ctx);
+  res = ta_ui_splitter(ctx, ui, rect, config);
+  end(ctx);
+  return res;
+}
+
+static void test_splitter(ta_Context *ctx, const ta_Ui *ui) {
+  ta_UiSplitterConfig config;
+  ta_Rect rect = ta_rect(100, 10, 8, 120);
+  float size = 100.0f;
+  int res;
+  const ta_AccessibilityNode *node;
+
+  memset(&config, 0, sizeof(config));
+  config.size = &size;
+  config.total_size = 400.0f;
+  config.minimum_first = 50.0f;
+  config.minimum_second = 50.0f;
+  config.default_size = 120.0f;
+  config.step = 8.0f;
+  config.orientation = TA_UI_SPLIT_VERTICAL;
+  config.label = "Resize panes";
+  config.id = 2101;
+  ta_set_time(ctx, 1.0);
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  splitter_frame(ctx, ui, rect, &config);
+  node = ta_accessibility_find_node(ctx, 2101);
+  assert(node && node->role == TA_ACCESSIBILITY_ROLE_SEPARATOR);
+  assert(node->has_numeric_value && node->numeric_value == 100.0f);
+  assert(node->numeric_minimum == 50.0f && node->numeric_maximum == 350.0f);
+  assert(node->numeric_step == 8.0f);
+
+  /* Hover shows the resize cursor; dragging follows the pointer 1:1 and
+  ** clamps at the pane minimums. */
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ctx->hover == 2101);
+  assert(ctx->cursor == TA_CURSOR_HORIZONTAL_RESIZE);
+  ta_input_mousedown(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ctx->focus == 2101);
+  ta_input_mousemove(ctx, 144, 60);
+  res = splitter_frame(ctx, ui, rect, &config);
+  assert(res & TA_RES_CHANGE);
+  assert(size == 140.0f);
+  ta_input_mousemove(ctx, 900, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 350.0f);
+  ta_input_mouseup(ctx, 900, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 350.0f);
+
+  /* Keyboard stepping, Shift coarse step and Home/End. */
+  size = 100.0f;
+  ta_set_focus(ctx, 2101);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  assert(size == 108.0f);
+  ta_input_keydown(ctx, TA_KEY_SHIFT);
+  ta_input_keydown(ctx, TA_KEY_RIGHT);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_keyup(ctx, TA_KEY_RIGHT);
+  ta_input_keyup(ctx, TA_KEY_SHIFT);
+  assert(size == 148.0f);
+  ta_input_keydown(ctx, TA_KEY_HOME);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_keyup(ctx, TA_KEY_HOME);
+  assert(size == 50.0f);
+  ta_input_keydown(ctx, TA_KEY_END);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_keyup(ctx, TA_KEY_END);
+  assert(size == 350.0f);
+  ta_accessibility_request_set_value(ctx, 2101, "200");
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 200.0f);
+  ta_accessibility_request_increment(ctx, 2101);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 208.0f);
+
+  /* Double-click resets to the default with eased motion, and requests
+  ** frames while the reset runs. */
+  size = 200.0f;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_time(ctx, 2.0);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousedown_ex(ctx, 104, 60, TA_MOUSE_LEFT, 2);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mouseup(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 200.0f);
+  assert(ta_needs_frame(ctx));
+  ta_set_time(ctx, 2.06);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size < 200.0f && size > 120.0f);
+  ta_set_time(ctx, 2.5);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 120.0f);
+  assert(!ta_needs_frame(ctx));
+
+  /* Reduced motion snaps the reset immediately. */
+  size = 200.0f;
+  ta_set_reduced_motion(ctx, 1);
+  ta_set_time(ctx, 3.0);
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousedown_ex(ctx, 104, 60, TA_MOUSE_LEFT, 2);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 120.0f);
+  assert(!ta_needs_frame(ctx));
+  ta_input_mouseup(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_set_reduced_motion(ctx, 0);
+
+  /* Horizontal splitter reports vertical resize and clamps the cross axis. */
+  config.orientation = TA_UI_SPLIT_HORIZONTAL;
+  config.id = 2102;
+  size = 100.0f;
+  rect = ta_rect(10, 100, 120, 8);
+  ta_set_time(ctx, 4.0);
+  ta_input_mousemove(ctx, 60, 104);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ctx->cursor == TA_CURSOR_VERTICAL_RESIZE);
+  ta_input_mousedown_ex(ctx, 60, 104, TA_MOUSE_LEFT, 2);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ta_needs_frame(ctx));
+  ta_set_time(ctx, 4.5);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 120.0f);
+  ta_input_mouseup(ctx, 60, 104, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+
+  /* Proportional degradation when both minimums cannot fit. */
+  config.orientation = TA_UI_SPLIT_VERTICAL;
+  config.flags = 0;
+  config.total_size = 200.0f;
+  config.minimum_first = 120.0f;
+  config.minimum_second = 180.0f;
+  config.id = 2110;
+  size = 100.0f;
+  rect = ta_rect(100, 10, 8, 120);
+  ta_set_time(ctx, 4.6);
+  ta_input_mousemove(ctx, 500, 500);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(fabsf(size - 80.0f) < 0.01f);
+  node = ta_accessibility_find_node(ctx, 2110);
+  assert(node && fabs(node->numeric_minimum - 80.0) < 0.01);
+  assert(fabs(node->numeric_maximum - 80.0) < 0.01);
+  config.total_size = 400.0f;
+  config.minimum_first = 50.0f;
+  config.minimum_second = 50.0f;
+
+  /* Layout clamps report TA_RES_CHANGE without the user-change bit. */
+  size = 350.0f;
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 350.0f);
+  config.total_size = 300.0f;
+  res = splitter_frame(ctx, ui, rect, &config);
+  assert(res & TA_RES_CHANGE);
+  assert(!(res & TA_UI_SPLITTER_USER_CHANGE));
+  assert(size == 250.0f);
+  config.total_size = 400.0f;
+
+  /* Escape cancels an active drag and restores the starting size. */
+  config.id = 2112;
+  size = 160.0f;
+  ta_set_time(ctx, 4.8);
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousedown(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ta_pointer_drag_active(ctx));
+  ta_input_mousemove(ctx, 134, 60);
+  res = splitter_frame(ctx, ui, rect, &config);
+  assert((res & TA_UI_SPLITTER_USER_CHANGE) != 0);
+  assert(size == 190.0f);
+  {
+    int result;
+    ta_input_keydown(ctx, TA_KEY_ESCAPE);
+    begin(ctx);
+    result = ta_ui_splitter(ctx, ui, rect, &config);
+    ta_update_control(ctx, 9999, ta_rect(100, 10, 80, 120),
+      TA_OPT_FOCUSABLE);
+    end(ctx);
+    assert(result & TA_RES_CHANGE);
+    assert(result & TA_UI_SPLITTER_USER_CHANGE);
+    assert(size == 160.0f);
+    assert(!ta_pointer_drag_active(ctx));
+    ta_input_keyup(ctx, TA_KEY_ESCAPE);
+  }
+  ta_input_mouseup(ctx, 134, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  /* Pointer shielding: while dragging, controls under the pointer are
+  ** ignored and cannot take hover/focus. */
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousedown(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(ta_pointer_drag_active(ctx));
+  ta_input_mousemove(ctx, 140, 60);
+  begin(ctx);
+  ta_ui_splitter(ctx, ui, rect, &config);
+  ta_update_control(ctx, 9999, ta_rect(100, 10, 120, 120),
+    TA_OPT_FOCUSABLE);
+  assert(ctx->hover != 9999);
+  end(ctx);
+  ta_input_mouseup(ctx, 140, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(!ta_pointer_drag_active(ctx));
+
+  /* NO_TAB_STOP keeps the divider out of the Tab order while pointer and
+  ** accessibility actions still work. */
+  config.id = 2113;
+  config.flags = TA_UI_SPLITTER_NO_TAB_STOP;
+  size = 200.0f;
+  ta_set_focus(ctx, 0);
+  ta_input_mousemove(ctx, 500, 500);
+  splitter_frame(ctx, ui, rect, &config);
+  {
+    int index;
+    int found = 0;
+    for (index = 0; index < ctx->focus_order_count; index++) {
+      if (ctx->focus_order[index] == 2113) { found = 1; break; }
+    }
+    assert(!found);
+  }
+  ta_accessibility_request_increment(ctx, 2113);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 208.0f);
+  config.flags = 0;
+  splitter_frame(ctx, ui, rect, &config);
+  {
+    int index;
+    int found = 0;
+    for (index = 0; index < ctx->focus_order_count; index++) {
+      if (ctx->focus_order[index] == 2113) { found = 1; break; }
+    }
+    assert(found);
+  }
+
+  /* Disabled splitter ignores pointer, keyboard and accessibility actions. */
+  config.orientation = TA_UI_SPLIT_VERTICAL;
+  config.flags = TA_UI_SPLITTER_DISABLED;
+  config.id = 2103;
+  size = 180.0f;
+  rect = ta_rect(100, 10, 8, 120);
+  ta_set_time(ctx, 5.0);
+  ta_input_mousemove(ctx, 104, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousedown(ctx, 104, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mousemove(ctx, 150, 60);
+  splitter_frame(ctx, ui, rect, &config);
+  ta_input_mouseup(ctx, 150, 60, TA_MOUSE_LEFT);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 180.0f && ctx->focus != 2103);
+  ta_accessibility_request_increment(ctx, 2103);
+  splitter_frame(ctx, ui, rect, &config);
+  assert(size == 180.0f);
+  node = ta_accessibility_find_node(ctx, 2103);
+  assert(node && node->is_disabled);
+  ta_input_mousemove(ctx, 500, 500);
+  ta_set_time(ctx, 0.0);
   begin(ctx);
   end(ctx);
 }
@@ -4703,6 +5008,7 @@ int main(void) {
   test_text_input_actions_and_password(ctx, &ui);
   test_modal_dialog(ctx, &ui);
   test_scrollbar(ctx, &ui);
+  test_splitter(ctx, &ui);
   test_toasts(ctx, &ui);
 
   printf("components ok: theme, button, focus, tabs, section, checkbox,"

@@ -115,7 +115,10 @@ enum {
   /* Secure/password field: render bullets, suppress copy/cut, spellcheck,
   ** undo history, accessibility text and selection ranges, and ignore
   ** accessibility set-value requests. */
-  TA_OPT_SECURE      = (1 << 18)
+  TA_OPT_SECURE      = (1 << 18),
+  /* Focusable and selectable/copyable, but edits, cuts, pastes, undo/redo
+  ** and accessibility SetValue are refused. */
+  TA_OPT_READ_ONLY   = (1 << 19)
 };
 
 enum {
@@ -190,6 +193,7 @@ enum {
 #define TA_SLIDER_MOTION_CAPACITY 16
 #define TA_TOGGLE_MOTION_CAPACITY 8
 #define TA_SCROLLBAR_STATE_CAPACITY 8
+#define TA_SPLITTER_STATE_CAPACITY 8
 #define TA_SCROLLBAR_HOLD_SECONDS 0.75
 #define TA_SCROLLBAR_FADE_SECONDS 0.28
 #define TA_SCROLLBAR_WIDEN_SECONDS 0.12
@@ -207,6 +211,25 @@ typedef struct {
   float width_from;
   float width_to;
 } ta_UiScrollbarState;
+
+typedef struct {
+  const void *key;
+  int dragging;
+  int start_pointer;
+  float start_size;
+  int hovering;
+  double anim_start;
+  double anim_until;
+  double width_start;
+  float width_from;
+  float width_to;
+  float width_duration;
+  int reset_active;
+  float reset_from;
+  float reset_to;
+  double reset_start;
+  double reset_duration;
+} ta_UiSplitterState;
 
 typedef struct {
   const void *key;
@@ -352,7 +375,8 @@ enum {
   TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD,
   TA_ACCESSIBILITY_ROLE_LINK,
   TA_ACCESSIBILITY_ROLE_STATIC_TEXT,
-  TA_ACCESSIBILITY_ROLE_COLOR_WELL
+  TA_ACCESSIBILITY_ROLE_COLOR_WELL,
+  TA_ACCESSIBILITY_ROLE_SEPARATOR
 };
 
 /* Live-region politeness for nodes and announcements. */
@@ -685,6 +709,8 @@ struct ta_Context {
   ta_Container *hover_root;
   ta_Container *next_hover_root;
   ta_Container *scroll_target;
+  ta_Id scrollbar_drag_id;
+  float scrollbar_drag_offset;
   char number_edit_buf[TA_MAX_FMT];
   ta_Id number_edit;
   ta_TextBoxState textbox;
@@ -816,6 +842,12 @@ struct ta_Context {
   int toggle_motion_count;
   ta_UiScrollbarState scrollbar_states[TA_SCROLLBAR_STATE_CAPACITY];
   int scrollbar_state_count;
+  ta_UiSplitterState splitter_states[TA_SPLITTER_STATE_CAPACITY];
+  int splitter_state_count;
+  /* Control that owns the active pointer drag (splitter, scrollbar, ...).
+  ** Other controls ignore hover/press while it is non-zero, so a drag that
+  ** crosses panels cannot activate or highlight controls underneath. */
+  ta_Id ui_pointer_drag_owner;
   /* Host opt-in reduced motion: structural motion snaps instead of sliding.
   ** Tooltip delays still apply; only travel/scale animation is suppressed. */
   int reduced_motion;
@@ -1272,6 +1304,15 @@ void ta_draw_control_frame(ta_Context *context, ta_Id id, ta_Rect rect, int colo
 void ta_draw_control_text(ta_Context *context, const char *string, ta_Rect rect, int color_index, int options);
 int ta_mouse_over(ta_Context *context, ta_Rect rect);
 void ta_update_control(ta_Context *context, ta_Id id, ta_Rect rect, int options);
+/* Non-zero while a control owns an active pointer drag. */
+int ta_pointer_drag_active(const ta_Context *context);
+/* Cancel the active pointer drag owner (for example when a modal opens or
+** the window loses key focus). */
+void ta_cancel_pointer_drag(ta_Context *context);
+/* Host reports that the window/app lost key focus: clear held pointer,
+** keyboard and modifier state, hover and IME composition so nothing stays
+** stuck when focus returns. Focus identity itself is preserved. */
+void ta_input_focus_lost(ta_Context *context);
 
 #define ta_button(context, label)             ta_button_ex(context, label, 0, TA_OPT_ALIGNCENTER)
 #define ta_textbox(context, buffer, buffer_size)       ta_textbox_ex(context, buffer, buffer_size, 0)

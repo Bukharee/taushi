@@ -170,10 +170,20 @@ the component kit for its inspector gallery and control surfaces.
   widening, grab-offset dragging, track paging, keyboard and accessibility
   actions, and fade-out frame requests; `ta_ui_toasts` queues a fixed-capacity
   deduplicating toast region with expiry, hover pause, enter/exit animation,
-  optional action buttons and live-region announcements. Tab order is explicit through
+  optional action buttons and live-region announcements; `ta_ui_splitter` is a
+  draggable pane divider with pointer-drag ownership shielding, Escape cancel,
+  proportional minimum clamping, keyboard/accessibility range actions,
+  double-click eased reset and optional tab-stop suppression. Scrollbars hide
+  completely when content fits, consume wheel input over their own strip, and
+  support proportional drag. Text fields support `TA_UI_READ_ONLY` (focus,
+  selection and copy stay available while edits, cuts, pastes and SetValue
+  are refused), publish redacted values for secure fields, and multi-line
+  editors register as multiline text fields with caret/selection ranges.
+  Tab order is explicit through
   `TA_OPT_FOCUSABLE`; buttons, checkboxes, radio groups, tabs, sliders and
   sections have keyboard activation/navigation. A radio group is one Tab stop
-  with arrow-key selection over its caller-laid-out rows. Tab pills slide
+  with arrow-key selection over its caller-laid-out rows; toggle groups use a
+  roving Tab stop on the selected segment. Tab pills slide
   between items and slider fills ease to new values over short ease-outs when
   `ta_set_time` supplies the clock; direct slider dragging stays 1:1 with the
   pointer. Theme motion durations drive the slides; `ta_set_reduced_motion`

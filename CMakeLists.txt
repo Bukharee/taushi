@@ -140,6 +140,7 @@ add_library(taushi_components STATIC
   src/components/taushi_tooltip.c
   src/components/taushi_modal.c
   src/components/taushi_scrollbar.c
+  src/components/taushi_splitter.c
   src/components/taushi_toast.c)
 taushi_target(taushi_components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/components

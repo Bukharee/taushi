@@ -409,6 +409,15 @@ static int ta_ui_toggle_group_impl(ta_Context *ctx, const ta_Ui *ui,
   base_id = id ? id : ta_get_id(ctx, &selected, (int) sizeof(selected));
   focused_segment = ctx->focus;
   {
+    /* Roving Tab stop: the group is entered once on its selected segment;
+    ** arrows move focus and selection, clicks focus the segment directly. */
+    int tab_stop = *selected;
+    if (toggle_segment_disabled(config, tab_stop)) {
+      tab_stop = toggle_next_enabled(config, count, tab_stop, 1);
+      if (tab_stop < 0) {
+        tab_stop = toggle_next_enabled(config, count, *selected, -1);
+      }
+    }
     /* Equal-width segments: flex grows every slot, so remainders spread over
     ** the prefix sums instead of leaving a ragged last segment. Longer groups
     ** than the fixed storage keep the plain division. */
@@ -439,7 +448,8 @@ static int ta_ui_toggle_group_impl(ta_Context *ctx, const ta_Ui *ui,
         segment_rects[index] = segment;
       }
       ta_update_control(ctx, segment_id, segment,
-        disabled ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
+        disabled ? TA_OPT_NOINTERACT
+          : (index == tab_stop ? TA_OPT_FOCUSABLE : 0));
       if (!disabled && ctx->hover == segment_id) {
         ta_set_cursor(ctx, TA_CURSOR_HAND);
       }

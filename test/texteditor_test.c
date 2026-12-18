@@ -204,10 +204,13 @@ int main(void) {
   draw_frame(buffer, sizeof(buffer), 0);
   node = ta_accessibility_find_node(ctx, EDITOR_ID);
   assert(node);
-  assert(node->role == TA_ACCESSIBILITY_ROLE_TEXT_FIELD);
+  assert(node->role == TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD);
   assert(strcmp(node->value, "one\ntwo") == 0);
   assert(node->is_focused);
   assert(node->is_selected);
+  assert(node->has_text_selection);
+  assert(node->text_caret == 5);
+  assert(node->text_selection_start == 2 && node->text_selection_end == 5);
 
   /* Disabled editors draw no caret and report the disabled state. */
   editor.anchor = editor.cursor;
@@ -216,6 +219,27 @@ int main(void) {
   node = ta_accessibility_find_node(ctx, EDITOR_ID);
   assert(node);
   assert(node->is_disabled);
+
+  /* Read-only editors stay focusable and copyable but refuse edits. */
+  reset_editor(buffer, sizeof(buffer), "read only");
+  editor.anchor = 0;
+  editor.cursor = 4;
+  ta_set_focus(ctx, EDITOR_ID);
+  draw_frame(buffer, sizeof(buffer), TA_OPT_READ_ONLY);
+  ta_input_text(ctx, "XX");
+  draw_frame(buffer, sizeof(buffer), TA_OPT_READ_ONLY);
+  assert(strcmp(buffer, "read only") == 0);
+  ta_input_keydown(ctx, TA_KEY_BACKSPACE);
+  draw_frame(buffer, sizeof(buffer), TA_OPT_READ_ONLY);
+  ta_input_keyup(ctx, TA_KEY_BACKSPACE);
+  assert(strcmp(buffer, "read only") == 0);
+  node = ta_accessibility_find_node(ctx, EDITOR_ID);
+  assert(node && node->is_read_only);
+  ta_input_keydown(ctx, TA_KEY_COPY);
+  draw_frame(buffer, sizeof(buffer), TA_OPT_READ_ONLY);
+  ta_input_keyup(ctx, TA_KEY_COPY);
+  assert(clipboard_length == 4 && strncmp(clipboard, "read", 4) == 0);
+  assert(strcmp(buffer, "read only") == 0);
 
   /* Typing inserts at the caret and Enter inserts a real line break. */
   reset_editor(buffer, sizeof(buffer), "");

@@ -36,7 +36,8 @@ static int textbox_options_for_flags(int flags)
   return TA_OPT_NOFRAME |
     ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE) |
     ((flags & TA_UI_NUMERIC) ? TA_OPT_NUMERIC : 0) |
-    ((flags & TA_UI_PASSWORD) ? TA_OPT_SECURE : 0);
+    ((flags & TA_UI_PASSWORD) ? TA_OPT_SECURE : 0) |
+    ((flags & TA_UI_READ_ONLY) ? TA_OPT_READ_ONLY : 0);
 }
 
 typedef struct {
@@ -71,24 +72,6 @@ static void text_input_action_draw(void *user, ta_Context *ctx,
   ta_ui_icon(ctx, ui, draw->icon, icon_rect, color);
 }
 
-static void text_input_secure_mask(const char *buffer, char *masked,
-  int capacity)
-{
-  static const char bullet[3] = { (char) 0xe2, (char) 0x80, (char) 0xa2 };
-  size_t length = strlen(buffer);
-  size_t offset = 0;
-  int used = 0;
-  if (!masked || capacity <= 0) { return; }
-  while (offset < length && used + 3 < capacity) {
-    size_t next = ta_utf8_next_grapheme(buffer, length, offset);
-    if (next <= offset) { break; }
-    memcpy(masked + used, bullet, 3);
-    used += 3;
-    offset = next;
-  }
-  masked[used] = '\0';
-}
-
 int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   char *buffer, int capacity, ta_Id id,
   const ta_UiTextInputConfig *config)
@@ -100,7 +83,9 @@ int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   int flags = config ? config->flags : 0;
   int password = (flags & TA_UI_PASSWORD) != 0;
   int disabled = (flags & TA_UI_DISABLED) != 0;
-  int show_clear = (flags & TA_UI_CLEAR_BUTTON) != 0;
+  int read_only = (flags & TA_UI_READ_ONLY) != 0;
+  int show_clear = (flags & TA_UI_CLEAR_BUTTON) != 0 &&
+    !(flags & TA_UI_READ_ONLY);
   int show_copy = (flags & TA_UI_COPY_BUTTON) != 0 && !password;
   int action_count = (show_clear ? 1 : 0) + (show_copy ? 1 : 0);
   int action_size = 0;
@@ -161,8 +146,9 @@ int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
       draw.ui = ui;
       draw.icon = TA_UI_ICON_CLOSE;
       if (ta_ui_interactive(ctx, ui, button, id ^ 0x51c1ea12u, "Clear", NULL,
-          0, action_disabled ? TA_UI_DISABLED : 0, (float) t->radius_sm,
-          text_input_action_draw, &draw) & TA_RES_ACTIVE) {
+          0, (action_disabled || read_only) ? TA_UI_DISABLED : 0,
+          (float) t->radius_sm, text_input_action_draw, &draw) &
+          TA_RES_ACTIVE) {
         int visible = ctx->focus_visible;
         buffer[0] = '\0';
         if (ctx->textbox.id == id) {
@@ -180,18 +166,16 @@ int ta_ui_text_input_ex(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   {
     const char *node_label = accessible_label && accessible_label[0]
       ? accessible_label : placeholder;
-    char masked[TA_ACCESSIBILITY_VALUE_CAPACITY];
-    const char *node_value = buffer;
+    /* Secure fields never publish their contents (not even the bullet
+    ** count, which leaks password length). */
+    const char *node_value = password ? "" : buffer;
     ta_AccessibilityNode *node;
-    if (password) {
-      text_input_secure_mask(buffer, masked, (int) sizeof(masked));
-      node_value = masked;
-    }
     node = ta_accessibility_register(ctx, id,
       TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, node_label, node_value);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_disabled = disabled != 0;
+      node->is_read_only = read_only != 0;
       node->is_invalid = (flags & TA_UI_INVALID) != 0;
       if (password) {
         node->has_text_selection = 0;
@@ -245,7 +229,8 @@ int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   text_input_frame(ctx, ui, rect, id, flags);
   editor_options = TA_OPT_NOFRAME |
-    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE);
+    ((flags & TA_UI_DISABLED) ? TA_OPT_NOINTERACT : TA_OPT_FOCUSABLE) |
+    ((flags & TA_UI_READ_ONLY) ? TA_OPT_READ_ONLY : 0);
   result = ta_text_editor_ex(ctx, buffer, capacity, state, id, rect,
     editor_options);
   if (buffer[0] == '\0' && placeholder && ctx->focus != id) {
@@ -259,11 +244,21 @@ int ta_ui_text_area(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   }
   {
     ta_AccessibilityNode *node = ta_accessibility_register(ctx, id,
-      TA_ACCESSIBILITY_ROLE_TEXT_FIELD, rect, placeholder, buffer);
+      TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD, rect, placeholder, buffer);
     if (node) {
       node->is_focused = ctx->focus == id;
       node->is_disabled = (flags & TA_UI_DISABLED) != 0;
+      node->is_read_only = (flags & TA_UI_READ_ONLY) != 0;
+      node->is_invalid = (flags & TA_UI_INVALID) != 0;
       node->is_selected = state->anchor != state->cursor;
+      if (ctx->focus == id) {
+        uint32_t caret = state->cursor;
+        uint32_t anchor = state->anchor;
+        node->has_text_selection = 1;
+        node->text_caret = (int) caret;
+        node->text_selection_start = (int) (anchor < caret ? anchor : caret);
+        node->text_selection_end = (int) (anchor < caret ? caret : anchor);
+      }
     }
   }
   return result;
@@ -1623,10 +1618,23 @@ int ta_ui_checkbox(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   return res;
 }
 
+static int color_hex_digit(char value) {
+  if (value >= '0' && value <= '9') { return value - '0'; }
+  if (value >= 'a' && value <= 'f') { return value - 'a' + 10; }
+  if (value >= 'A' && value <= 'F') { return value - 'A' + 10; }
+  return -1;
+}
+
 static ta_Color color_input_parse(const char *hex, ta_Color fallback) {
   unsigned int value = 0;
-  if (!hex || hex[0] != '#') { return fallback; }
-  if (sscanf(hex + 1, "%6x", &value) != 1) { return fallback; }
+  int index;
+  if (!hex || hex[0] != '#' || hex[1] == '\0') { return fallback; }
+  for (index = 0; index < 6; index++) {
+    int digit = color_hex_digit(hex[1 + index]);
+    if (digit < 0) { return fallback; }
+    value = (value << 4) | (unsigned int) digit;
+  }
+  if (hex[7] != '\0') { return fallback; }
   return ta_color((int) ((value >> 16) & 0xff), (int) ((value >> 8) & 0xff),
     (int) (value & 0xff), 255);
 }
@@ -1721,7 +1729,7 @@ int ta_ui_color_input(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
   ta_Rect swatch;
   char upper[10];
   int index;
-  if (!ctx || !ui || !ui->theme || !hex || capacity < 10) { return 0; }
+  if (!ctx || !ui || !ui->theme || !hex || capacity < 8) { return 0; }
   t = ui->theme;
   if (!id) { id = ta_get_id(ctx, &hex, (int) sizeof(hex)); }
   was_open = ctx->ui_popup_owner == id;
