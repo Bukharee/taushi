@@ -553,6 +553,7 @@ int ta_glyph_cache_get_subpixel(ta_GlyphCache *cache, ta_FontFaceId face,
     if (entry->quad.page != TA_GLYPH_PAGE_NONE &&
         entry->quad.page < cache->pages_used) {
       cache->pages[entry->quad.page].last_used = entry->last_used;
+      cache->pages[entry->quad.page].touched_frame = cache->frame;
     }
     *out = entry->quad;
     cache->stats.hits++;
@@ -566,6 +567,13 @@ int ta_glyph_cache_get_subpixel(ta_GlyphCache *cache, ta_FontFaceId face,
     }
     entry = find_entry(cache, key, &slot);
     if (entry) {
+      entry->last_used = tick(cache);
+      entry->touched_frame = cache->frame;
+      if (entry->quad.page != TA_GLYPH_PAGE_NONE &&
+          entry->quad.page < cache->pages_used) {
+        cache->pages[entry->quad.page].last_used = entry->last_used;
+        cache->pages[entry->quad.page].touched_frame = cache->frame;
+      }
       *out = entry->quad;
       cache->stats.hits++;
       return TA_TEXT_OK;

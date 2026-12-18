@@ -260,6 +260,46 @@ int main(void) {
   assert(layout->height == 20.0f);
   assert(layout->lines[0].width == 6.0f);
   assert(layout->lines[1].width == 12.0f);
+  {
+    ta_TextCaret caret;
+    assert(ta_text_layout_hit_test(layout, 100.0f, 5.0f, &caret) ==
+      TA_TEXT_OK);
+    assert(caret.line == 0 && caret.cluster == 1);
+    assert(ta_text_layout_caret(layout, 1, &caret) == TA_TEXT_OK);
+    assert(caret.line == 0 && caret.x == 6.0f && caret.cluster == 1);
+    assert(ta_text_layout_caret(layout, 2, &caret) == TA_TEXT_OK);
+    assert(caret.line == 1 && caret.x == 0.0f && caret.cluster == 2);
+  }
+
+  desc = desc_for("a\n\nb", base);
+  id = get_layout(engine, &desc);
+  assert(id != TA_TEXT_LAYOUT_NONE);
+  layout = ta_text_layout_ptr(engine, id);
+  assert(layout->line_count == 3);
+  {
+    ta_TextCaret caret;
+    ta_TextCaret round;
+    assert(ta_text_layout_caret(layout, 2, &caret) == TA_TEXT_OK);
+    assert(caret.line == 1 && caret.x == 0.0f && caret.cluster == 2);
+    assert(ta_text_layout_hit_test(layout, 0.0f, caret.y + 1.0f, &round) ==
+      TA_TEXT_OK);
+    assert(round.line == 1 && round.cluster == 2);
+    assert(ta_text_layout_caret(layout, 1, &caret) == TA_TEXT_OK);
+    assert(caret.line == 0 && caret.x == 6.0f);
+    assert(ta_text_layout_caret(layout, 3, &caret) == TA_TEXT_OK);
+    assert(caret.line == 2 && caret.x == 0.0f && caret.cluster == 3);
+  }
+
+  desc = desc_for("\n", base);
+  desc.constraints.line_height = 16.0f;
+  id = get_layout(engine, &desc);
+  assert(id != TA_TEXT_LAYOUT_NONE);
+  layout = ta_text_layout_ptr(engine, id);
+  assert(layout->line_count == 2);
+  assert(layout->height == 32.0f);
+  assert(layout->lines[0].height == 16.0f &&
+    layout->lines[1].height == 16.0f);
+  desc.constraints.line_height = 0.0f;
 
   desc = desc_for("\n", base);
   id = get_layout(engine, &desc);

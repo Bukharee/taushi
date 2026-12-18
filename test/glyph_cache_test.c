@@ -301,6 +301,15 @@ int main(void) {
     assert(ta_glyph_cache_get(evict_cache, face, 'F', 10.0f, 2.0f, &q) ==
       TA_TEXT_ERROR_CAPACITY);
     assert(ta_glyph_cache_stats(evict_cache)->evictions == 0);
+    /* A page hit early in a frame protects that page from reuse later in
+    ** the same frame, even when a new glyph does not fit. */
+    ta_glyph_cache_begin_frame(evict_cache);
+    assert(ta_glyph_cache_get(evict_cache, face, 'B', 10.0f, 2.0f, &q) ==
+      TA_TEXT_OK);
+    assert(ta_glyph_cache_get(evict_cache, face, 'F', 10.0f, 2.0f, &q) ==
+      TA_TEXT_ERROR_CAPACITY);
+    assert(ta_glyph_cache_stats(evict_cache)->evictions == 0);
+    assert(ta_glyph_cache_page_revision(evict_cache, 0) == revision_before);
     ta_glyph_cache_begin_frame(evict_cache);
     assert(ta_glyph_cache_get(evict_cache, face, 'F', 10.0f, 2.0f, &q) ==
       TA_TEXT_OK);

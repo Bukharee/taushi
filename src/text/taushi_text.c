@@ -750,9 +750,11 @@ static int flush_line(TaBuild *b, uint32_t cluster_start,
   }
   if (b->glyph_count == b->line_first_glyph) {
     ta_FontMetrics *m = &b->engine->style_metrics[0];
-    line_height = slot->styles[0].line_height > 0.0f
-      ? slot->styles[0].line_height
-      : b->engine->style_line_heights[0];
+    line_height = slot->constraints.line_height > 0.0f
+      ? slot->constraints.line_height
+      : slot->styles[0].line_height > 0.0f
+        ? slot->styles[0].line_height
+        : b->engine->style_line_heights[0];
     b->max_ascent = m->ascent;
     b->max_descent = m->descent;
     b->line_width = 0.0f;
@@ -1180,13 +1182,42 @@ int ta_text_layout_caret(const ta_TextLayout *layout, uint32_t cluster,
     out->height = 0.0f;
     return TA_TEXT_OK;
   }
-  for (i = 0; i < layout->line_count; i++) {
-    line = &layout->lines[i];
-    if (cluster < line->first_cluster + line->cluster_count) {
-      out->line = i;
-      break;
+  {
+    int at_line_end = 0;
+    for (i = 0; i < layout->line_count; i++) {
+      uint32_t line_end;
+      uint32_t next_start;
+      line = &layout->lines[i];
+      line_end = line->first_cluster + line->cluster_count;
+      if (cluster < line_end) {
+        out->line = i;
+        break;
+      }
+      next_start = i + 1 < layout->line_count
+        ? layout->lines[i + 1].first_cluster : line_end;
+      /* A hard break or trailing newline creates a gap between this line's
+      ** last cluster and the next line's start; a caret in that gap belongs
+      ** to the end of this line. At a wrapped boundary (no gap) it belongs
+      ** to the start of the next line. */
+      if (cluster == line_end && (i + 1 >= layout->line_count ||
+          cluster < next_start)) {
+        at_line_end = 1;
+        break;
+      }
+      if (cluster > line_end && cluster < next_start) {
+        at_line_end = 1;
+        break;
+      }
+      line = NULL;
     }
-    line = NULL;
+    if (line && at_line_end) {
+      out->line = i;
+      out->cluster = cluster;
+      out->x = line->x + line->width;
+      out->y = line->y;
+      out->height = line->height;
+      return TA_TEXT_OK;
+    }
   }
   if (!line) {
     line = &layout->lines[layout->line_count - 1];
