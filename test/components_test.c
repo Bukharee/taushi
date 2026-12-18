@@ -801,6 +801,26 @@ static void test_toggle_group(ta_Context *ctx, const ta_Ui *ui) {
   ta_input_keyup(ctx, TA_KEY_RIGHT);
   assert(changed == 1);
   assert(selected == 1);
+
+  /* Roving Tab stop: only the selected segment joins the focus order. */
+  begin(ctx);
+  ta_ui_toggle_group(ctx, ui, rect, "Align", labels, 3, &selected, 502);
+  {
+    int index;
+    int tab_stops = 0;
+    for (index = 0; index < 3; index++) {
+      ta_Id segment_id = 502u ^ ((ta_Id) (index + 1) * 0x9e3779b9u);
+      int slot;
+      for (slot = 0; slot < ctx->focus_order_count; slot++) {
+        if (ctx->focus_order[slot] == segment_id) {
+          tab_stops++;
+          assert(index == selected);
+        }
+      }
+    }
+    assert(tab_stops == 1);
+  }
+  end(ctx);
 }
 
 /* Equal slots must tile the cluster exactly. A width that does not divide by
