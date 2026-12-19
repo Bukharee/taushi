@@ -378,6 +378,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(components_test PRIVATE taushi_components)
   add_test(NAME components_test COMMAND components_test)
 
+  taushi_test(tiling_test test/test_tiling.c)
+  target_link_libraries(tiling_test PRIVATE taushi_components)
+  add_test(NAME tiling_test COMMAND tiling_test)
+
   taushi_test(utf8_test test/utf8_test.c)
   target_link_libraries(utf8_test PRIVATE taushi_core)
   add_test(NAME utf8_test COMMAND utf8_test)
