@@ -129,8 +129,8 @@ static ta_Rect tab_motion_update(ta_Context *ctx, const ta_Ui *ui, ta_Rect rect,
     state->to_index = active;
     state->from_rect = target;
     state->current_rect = target;
-    state->start_time = ctx->time;
     state->duration = duration > 0.0 ? duration : 0.0;
+    state->start_time = ctx->time - state->duration;
     return target;
   }
   state->duration = duration;

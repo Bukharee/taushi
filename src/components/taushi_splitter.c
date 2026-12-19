@@ -77,10 +77,13 @@ static float splitter_thickness(ta_Context *context, ta_UiSplitterState *state,
   float target = state->hovering || state->dragging ? hovered : resting;
   float elapsed;
   float t;
-  if (duration <= 0.0 || context->time <= 0.0 || context->reduced_motion) {
+  if (duration <= 0.0 || context->time <= 0.0 || context->reduced_motion ||
+      state->width_to <= 0.0f) {
     state->width_from = target;
     state->width_to = target;
     state->width_start = context->time;
+    state->width_duration = duration > 0.0 ? (float) duration : 0.0f;
+    state->anim_start = context->time;
     state->anim_until = context->time;
     return target;
   }
@@ -92,6 +95,7 @@ static float splitter_thickness(ta_Context *context, ta_UiSplitterState *state,
     state->width_from = previous;
     state->width_to = target;
     state->width_start = context->time;
+    state->width_duration = (float) duration;
     state->anim_start = context->time;
     state->anim_until = context->time + duration;
   }

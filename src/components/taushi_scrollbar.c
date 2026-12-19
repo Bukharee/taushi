@@ -151,6 +151,7 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
   int scrollable;
   int hovered;
   int focused;
+  int was_hovering_or_dragging;
   int changed = 0;
   ta_Id id;
   char value_text[32];
@@ -174,6 +175,7 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
     id = ta_get_id(context, &config->scroll, (int) sizeof(config->scroll));
   }
   state = scrollbar_state(context, key, &local_state);
+  was_hovering_or_dragging = state->hovering || state->dragging;
   state->overlay = (config->flags & TA_UI_SCROLLBAR_OVERLAY) != 0;
   if (!isfinite(*config->scroll)) { *config->scroll = 0.0f; }
   old_scroll = *config->scroll;
@@ -195,6 +197,10 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
     if (state->dragging) { state->dragging = 0; }
     state->hovering = 0;
     state->last_scroll = 0.0f;
+    state->last_use_time = 0.0;
+    state->width_from = 0.0f;
+    state->width_to = 0.0f;
+    state->width_start = 0.0;
     if (context->hover == id) { context->hover = 0; }
     if (context->focus == id) {
       context->focus = 0;
@@ -210,7 +216,7 @@ int ta_ui_scrollbar(ta_Context *context, const ta_Ui *ui, ta_Rect track,
   focused = interactive && context->focus == id;
   if (!(context->mouse_down & TA_MOUSE_LEFT)) { state->dragging = 0; }
   state->hovering = hovered || state->dragging;
-  if (state->hovering || state->dragging) {
+  if (was_hovering_or_dragging || state->hovering || state->dragging) {
     state->last_use_time = context->time;
   }
 

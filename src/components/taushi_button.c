@@ -312,8 +312,8 @@ static ta_Rect toggle_motion_rect(ta_Context *ctx, const void *key,
     state->to_index = selected;
     state->from_rect = target;
     state->current_rect = target;
-    state->start_time = ctx->time;
     state->duration = duration;
+    state->start_time = ctx->time - state->duration;
     return target;
   }
   state->duration = duration;
