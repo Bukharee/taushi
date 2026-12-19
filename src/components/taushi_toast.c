@@ -148,6 +148,8 @@ void ta_ui_toasts_draw(ta_Context *context, const ta_Ui *ui,
   ta_Rect pills[TA_UI_TOAST_CAPACITY];
   int index;
   int hovered = 0;
+  int needs_immediate = 0;
+  double earliest_deadline = TA_NO_FRAME_DEADLINE;
   int height;
   ta_Rect root_rect;
   if (result) { result->activated_action = 0; }
@@ -221,6 +223,39 @@ void ta_ui_toasts_draw(ta_Context *context, const ta_Ui *ui,
   toasts->last_time = now;
   toasts->has_last_time = 1;
   if (toasts->count == 0) { return; }
+
+  /* Report the earliest timed need for this queue to the context. Hovering
+  ** pauses entry/exit/expiry timers, so no wake deadline is needed until the
+  ** pointer moves away. */
+  if (now > 0.0 && !hovered) {
+    for (index = 0; index < toasts->count; index++) {
+      const ta_UiToastEntry *entry = &toasts->entries[index];
+      double expiry_time;
+      if (entry->ending) {
+        needs_immediate = 1;
+        break;
+      }
+      if (now - entry->start_time < TA_TOAST_ENTER_SECONDS) {
+        needs_immediate = 1;
+        break;
+      }
+      expiry_time = entry->start_time + entry->duration;
+      if (expiry_time > now) {
+        if (earliest_deadline == TA_NO_FRAME_DEADLINE ||
+            expiry_time < earliest_deadline) {
+          earliest_deadline = expiry_time;
+        }
+      } else if (expiry_time <= now) {
+        needs_immediate = 1;
+        break;
+      }
+    }
+  }
+  if (needs_immediate) {
+    ta_request_repaint(context);
+  } else if (earliest_deadline != TA_NO_FRAME_DEADLINE) {
+    ta_request_frame_at(context, earliest_deadline);
+  }
 
   /* Recompute pill rects after compaction. */
   {
@@ -316,6 +351,7 @@ void ta_ui_toasts_draw(ta_Context *context, const ta_Ui *ui,
         if (result) { result->activated_action = entry->id; }
         entry->ending = 1;
         entry->end_time = now;
+        ta_request_repaint(context);
       }
     }
     if (alpha < 0.999f) { ta_end_alpha(context); }
