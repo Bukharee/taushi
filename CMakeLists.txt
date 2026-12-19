@@ -64,7 +64,8 @@ add_library(taushi_core STATIC
   src/core/taushi_grid.c
   src/core/taushi_memory.c
   src/core/taushi_cache.c
-  src/core/taushi_utf8.c)
+  src/core/taushi_utf8.c
+  src/core/taushi_snap.c)
 taushi_target(taushi_core ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 taushi_export_name(taushi_core core)
 
