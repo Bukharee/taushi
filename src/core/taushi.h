@@ -895,6 +895,13 @@ struct ta_Context {
   double ui_tooltip_start;
   double ui_tooltip_delay;
   char input_text[TA_INPUT_TEXT_CAPACITY];
+  /* Idle frame scheduling state, appended so earlier field offsets stay
+  ** stable. `requested_frame_deadline` is the earliest explicit wake time
+  ** registered since the last ta_begin(), or TA_NO_FRAME_DEADLINE when none.
+  ** `repaint_requested` holds an immediate frame request until the next
+  ** ta_begin(). */
+  double requested_frame_deadline;
+  int repaint_requested;
 };
 
 
@@ -924,11 +931,37 @@ void ta_set_time(ta_Context *context, double seconds);
 ** instead of animating them. Pointer-driven values are never delayed. */
 void ta_set_reduced_motion(ta_Context *context, int reduced);
 int ta_get_reduced_motion(const ta_Context *context);
-/* True when a time-driven UI transition is still pending: a tooltip delay, a
-** tab/slider ease, or another component's motion state. A host that sleeps
-** when nothing paints should keep its animation timer alive while this
-** returns nonzero. The answer is stable after ta_end(). */
+#define TA_NO_FRAME_DEADLINE (-1.0)
+/* Return the absolute deadline, on the ta_set_time() clock, for the next
+** host frame:
+**   - context->time when an animation/ease/fade is active now or a repaint
+**     was requested. The host should schedule its next display tick; do not
+**     spin on an unchanged clock.
+**   - a later absolute timestamp when only a delayed event is pending, such
+**     as a tooltip reveal, overlay scrollbar fade start or toast expiry.
+**   - TA_NO_FRAME_DEADLINE when no timed state is pending and the host may
+**     wait for input events.
+** Components register extra deadlines during a frame with
+** ta_request_frame_at() or ta_request_repaint(). The schedule is stable after
+** ta_end(), and explicit requests are consumed by the next ta_begin(). */
+double ta_next_frame_deadline(const ta_Context *context);
+/* Evaluate the stored timed state at `time` without changing context->time.
+** Returns nonzero when a frame is pending at that timestamp; equals
+** ta_needs_frame() when `time` is context->time. */
+int ta_needs_frame_at(const ta_Context *context, double time);
+/* True when a time-driven transition or explicit frame request is pending:
+** a tooltip delay, a motion/fade, or a component timer. Equivalent to
+** ta_needs_frame_at(context, context->time) and to
+** ta_next_frame_deadline(context) != TA_NO_FRAME_DEADLINE. The answer is
+** stable after ta_end(). */
 int ta_needs_frame(const ta_Context *context);
+/* Request an immediate frame until the next ta_begin(). */
+void ta_request_repaint(ta_Context *context);
+/* Register an absolute frame deadline for idle scheduling. The earliest
+** registered deadline wins and is consumed by the next ta_begin(). Negative
+** values and TA_NO_FRAME_DEADLINE are ignored. Components call this during a
+** frame for one-shot timers such as toast expiry. */
+void ta_request_frame_at(ta_Context *context, double time);
 /* Open a popup container at an explicit rect, and draw it at that rect while
 ** it stays open. Popups are roots, so z-order is handled by the core. */
 void ta_open_popup_at(ta_Context *context, const char *name, ta_Rect rect);

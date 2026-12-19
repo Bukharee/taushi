@@ -270,6 +270,7 @@ ta_Context* ta_context_create(ta_MemoryArena *arena,
   context->draw_frame = draw_frame;
   context->_style = default_style;
   context->style = &context->_style;
+  context->requested_frame_deadline = TA_NO_FRAME_DEADLINE;
   return context;
 }
 
@@ -296,61 +297,174 @@ int ta_get_reduced_motion(const ta_Context *context) {
 }
 
 
-int ta_needs_frame(const ta_Context *context) {
+typedef struct {
+  int needs_immediate;
+  int has_pending;
+  double next_deadline;
+} ta_FrameSchedule;
+
+static void frame_schedule_mark_immediate(ta_FrameSchedule *schedule) {
+  schedule->needs_immediate = 1;
+  schedule->has_pending = 1;
+}
+
+static void frame_schedule_add_deadline(ta_FrameSchedule *schedule,
+  double deadline, double time)
+{
+  if (!(deadline > time)) { return; }
+  if (schedule->next_deadline == TA_NO_FRAME_DEADLINE ||
+      deadline < schedule->next_deadline) {
+    schedule->next_deadline = deadline;
+  }
+  schedule->has_pending = 1;
+}
+
+static int motion_active_at(double start_time, double duration,
+  double time)
+{
+  double elapsed;
+  if (!(duration > 0.0)) { return 0; }
+  elapsed = time - start_time;
+  return elapsed >= 0.0 && elapsed < duration - 1.0e-9;
+}
+
+static ta_FrameSchedule frame_schedule_at(const ta_Context *context,
+  double time)
+{
+  ta_FrameSchedule schedule;
   int index;
-  if (!context) { return 0; }
-  if (context->ui_tooltip_id &&
-      context->time - context->ui_tooltip_start < context->ui_tooltip_delay) {
-    return 1;
-  }
-  for (index = 0; index < context->tab_motion_count; index++) {
-    if (context->time >= context->tab_motions[index].start_time &&
-        context->time < context->tab_motions[index].start_time +
-        context->tab_motions[index].duration) {
-      return 1;
-    }
-  }
-  for (index = 0; index < context->slider_motion_count; index++) {
-    if (context->time >= context->slider_motions[index].start_time &&
-        context->time < context->slider_motions[index].start_time +
-        context->slider_motions[index].duration) {
-      return 1;
+  schedule.needs_immediate = 0;
+  schedule.has_pending = 0;
+  schedule.next_deadline = TA_NO_FRAME_DEADLINE;
+  if (context->ui_tooltip_id != 0) {
+    double reveal_time = context->ui_tooltip_start + context->ui_tooltip_delay;
+    if (time < reveal_time) {
+      schedule.has_pending = 1;
+      frame_schedule_add_deadline(&schedule, reveal_time, time);
     }
   }
   if (!context->reduced_motion) {
+    for (index = 0; index < context->tab_motion_count; index++) {
+      const ta_TabMotionState *motion = &context->tab_motions[index];
+      if (motion_active_at(motion->start_time, motion->duration, time)) {
+        frame_schedule_mark_immediate(&schedule);
+      }
+    }
+    for (index = 0; index < context->slider_motion_count; index++) {
+      const ta_SliderMotionState *motion = &context->slider_motions[index];
+      if (motion_active_at(motion->start_time, motion->duration, time)) {
+        frame_schedule_mark_immediate(&schedule);
+      }
+    }
     for (index = 0; index < context->toggle_motion_count; index++) {
-      if (context->time >= context->toggle_motions[index].start_time &&
-          context->time < context->toggle_motions[index].start_time +
-          context->toggle_motions[index].duration) {
-        return 1;
+      const ta_ToggleMotionState *motion = &context->toggle_motions[index];
+      if (motion_active_at(motion->start_time, motion->duration, time)) {
+        frame_schedule_mark_immediate(&schedule);
       }
     }
   }
   for (index = 0; index < context->scrollbar_state_count; index++) {
     const ta_UiScrollbarState *state = &context->scrollbar_states[index];
-    if (state->overlay && state->last_use_time > 0.0) {
-      double elapsed = context->time - state->last_use_time;
-      if (elapsed >= 0.0 &&
-          elapsed < TA_SCROLLBAR_HOLD_SECONDS + TA_SCROLLBAR_FADE_SECONDS) {
-        return 1;
+    if (state->overlay && !state->hovering && !state->dragging &&
+        state->last_use_time > 0.0) {
+      double elapsed = time - state->last_use_time;
+      double fade_start = state->last_use_time + TA_SCROLLBAR_HOLD_SECONDS;
+      double fade_end = fade_start + TA_SCROLLBAR_FADE_SECONDS;
+      if (elapsed >= 0.0 && time < fade_end) {
+        schedule.has_pending = 1;
+        if (time >= fade_start) {
+          frame_schedule_mark_immediate(&schedule);
+        } else {
+          frame_schedule_add_deadline(&schedule, fade_start, time);
+        }
+      }
+    }
+    if (!context->reduced_motion && state->width_to > 0.0f &&
+        state->width_from != state->width_to && state->width_start > 0.0 &&
+        time >= state->width_start &&
+        time < state->width_start + TA_SCROLLBAR_WIDEN_SECONDS) {
+      frame_schedule_mark_immediate(&schedule);
+    }
+  }
+  if (!context->reduced_motion) {
+    for (index = 0; index < context->splitter_state_count; index++) {
+      const ta_UiSplitterState *state = &context->splitter_states[index];
+      if (state->anim_until > state->anim_start &&
+          time >= state->anim_start && time < state->anim_until) {
+        frame_schedule_mark_immediate(&schedule);
+      }
+      if (state->width_duration > 0.0f &&
+          state->width_from != state->width_to &&
+          state->width_start > 0.0 && time >= state->width_start &&
+          time < state->width_start + (double) state->width_duration) {
+        frame_schedule_mark_immediate(&schedule);
+      }
+      if (state->reset_active && state->reset_duration > 0.0 &&
+          time >= state->reset_start &&
+          time < state->reset_start + state->reset_duration) {
+        frame_schedule_mark_immediate(&schedule);
       }
     }
   }
-  for (index = 0; index < context->splitter_state_count; index++) {
-    const ta_UiSplitterState *state = &context->splitter_states[index];
-    if (state->anim_until > state->anim_start &&
-        context->time >= state->anim_start &&
-        context->time < state->anim_until) {
-      return 1;
+  return schedule;
+}
+
+double ta_next_frame_deadline(const ta_Context *context) {
+  ta_FrameSchedule schedule;
+  double earliest;
+  double now;
+  if (!context) { return TA_NO_FRAME_DEADLINE; }
+  now = context->time;
+  if (context->repaint_requested) { return now; }
+  schedule = frame_schedule_at(context, now);
+  if (schedule.needs_immediate) { return now; }
+  earliest = schedule.next_deadline;
+  if (context->requested_frame_deadline != TA_NO_FRAME_DEADLINE) {
+    if (context->requested_frame_deadline <= now) { return now; }
+    if (earliest == TA_NO_FRAME_DEADLINE ||
+        context->requested_frame_deadline < earliest) {
+      earliest = context->requested_frame_deadline;
     }
   }
-  return 0;
+  return earliest;
+}
+
+int ta_needs_frame_at(const ta_Context *context, double time) {
+  ta_FrameSchedule schedule;
+  if (!context) { return 0; }
+  if (context->repaint_requested) { return 1; }
+  if (context->requested_frame_deadline != TA_NO_FRAME_DEADLINE) {
+    return 1;
+  }
+  schedule = frame_schedule_at(context, time);
+  return schedule.has_pending;
+}
+
+int ta_needs_frame(const ta_Context *context) {
+  if (!context) { return 0; }
+  return ta_needs_frame_at(context, context->time);
+}
+
+void ta_request_repaint(ta_Context *context) {
+  if (!context) { return; }
+  context->repaint_requested = 1;
+}
+
+void ta_request_frame_at(ta_Context *context, double time) {
+  if (!context) { return; }
+  if (!(time >= 0.0)) { return; }
+  if (context->requested_frame_deadline == TA_NO_FRAME_DEADLINE ||
+      time < context->requested_frame_deadline) {
+    context->requested_frame_deadline = time;
+  }
 }
 
 
 void ta_begin(ta_Context *context) {
   expect(context->text_width && context->text_height);
   context->failed = 0;
+  context->requested_frame_deadline = TA_NO_FRAME_DEADLINE;
+  context->repaint_requested = 0;
   context->command_count = 0;
   context->display_count = 0;
   context->glyph_count = 0;
