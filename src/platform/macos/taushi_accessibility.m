@@ -134,7 +134,7 @@ static NSAccessibilityRole accessibility_role_for_node(
     case TA_ACCESSIBILITY_ROLE_TOOLBAR:
       return NSAccessibilityToolbarRole;
     case TA_ACCESSIBILITY_ROLE_SEARCH_FIELD:
-      return NSAccessibilitySearchFieldRole;
+      return @"AXSearchField";
     case TA_ACCESSIBILITY_ROLE_MULTILINE_TEXT_FIELD:
       return NSAccessibilityTextAreaRole;
     case TA_ACCESSIBILITY_ROLE_LINK:
