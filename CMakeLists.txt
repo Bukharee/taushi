@@ -142,6 +142,7 @@ add_library(taushi_components STATIC
   src/components/taushi_modal.c
   src/components/taushi_scrollbar.c
   src/components/taushi_splitter.c
+  src/components/taushi_tiling.c
   src/components/taushi_toast.c)
 taushi_target(taushi_components
   ${CMAKE_CURRENT_SOURCE_DIR}/src/components
@@ -649,6 +650,7 @@ install(FILES
   src/effects/taushi_effects_atlas.h
   src/components/taushi_theme.h
   src/components/taushi_ui.h
+  src/components/taushi_tiling.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/taushi)
 
 if(TARGET taushi_metal)
