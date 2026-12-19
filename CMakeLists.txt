@@ -329,6 +329,10 @@ if(TAUSHI_BUILD_TESTS)
   target_link_libraries(accessibility_test PRIVATE taushi_components)
   add_test(NAME accessibility_test COMMAND accessibility_test)
 
+  taushi_test(frame_scheduling_test test/frame_scheduling_test.c)
+  target_link_libraries(frame_scheduling_test PRIVATE taushi_components)
+  add_test(NAME frame_scheduling_test COMMAND frame_scheduling_test)
+
   taushi_test(cache_test test/cache_test.c)
   target_link_libraries(cache_test PRIVATE taushi_core)
   add_test(NAME cache_test COMMAND cache_test)
