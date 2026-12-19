@@ -23,8 +23,11 @@
 ** (BGRA/COLR/bitmap glyphs from the backend). Color glyphs live in a separate
 ** fixed color-page budget and are never converted to alpha.
 **
-** Pages and entries are recycled LRU when the fixed budget is exhausted;
-** pages written in the current frame are protected.
+** Pages and entries are recycled deterministically in least-recently-used
+** order when the fixed budget is exhausted. Pages and entries referenced in
+** the current frame are pinned and cannot be evicted. Callers that keep glyph
+** or page references across frames can pin a page explicitly and validate
+** page generations before sampling or uploading.
 */
 
 #define TA_GLYPH_PAGE_NONE 0xffffffffu
@@ -60,6 +63,9 @@ typedef struct {
   uint32_t width;
   uint32_t height;
   uint32_t format;           /* TA_GLYPH_FORMAT_A8 or RGBA8 */
+  /* Generation of the page slot when this quad was produced. Zero for empty
+  ** glyphs. The quad becomes stale when the page slot is recycled. */
+  uint32_t page_generation;
 } ta_GlyphQuad;
 
 typedef struct {
@@ -74,6 +80,8 @@ typedef struct {
   int32_t dirty_y;
   int32_t dirty_w;
   int32_t dirty_h;
+  /* Page slot generation. It changes every time the slot is recycled. */
+  uint32_t generation;
 } ta_GlyphPageInfo;
 
 typedef struct {
@@ -82,7 +90,20 @@ typedef struct {
   uint32_t page_count;
   uint32_t entry_count;
   uint32_t failures;
+  /* Total eviction operations (entry evictions plus page evictions). */
   uint32_t evictions;
+  /* Breakdown of eviction activity. */
+  uint32_t page_evictions;
+  uint32_t entry_evictions;
+  /* Live entries dropped because their page slot was recycled. */
+  uint32_t entries_invalidated;
+  /* Logical page slot allocations and frees. New pages grow the active page
+  ** array; recycling an evicted page frees and reallocates the same slot. */
+  uint32_t pages_allocated;
+  uint32_t pages_freed;
+  /* Highest simultaneous active page and entry counts observed. */
+  uint32_t page_high_water;
+  uint32_t entry_high_water;
 } ta_GlyphCacheStats;
 
 size_t ta_glyph_cache_memory_required(const ta_GlyphCacheConfig *config);
@@ -120,13 +141,36 @@ void ta_glyph_cache_begin_frame(ta_GlyphCache *cache);
 
 int ta_glyph_cache_last_error(const ta_GlyphCache *cache);
 const ta_GlyphCacheStats *ta_glyph_cache_stats(const ta_GlyphCache *cache);
+/* Copy the current counters into `out`. Returns 1 on success, 0 when either
+** argument is NULL. */
+int ta_glyph_cache_query_stats(const ta_GlyphCache *cache,
+  ta_GlyphCacheStats *out);
 
 uint32_t ta_glyph_cache_page_count(const ta_GlyphCache *cache);
 uint32_t ta_glyph_cache_page_revision(const ta_GlyphCache *cache,
+  uint32_t page);
+uint32_t ta_glyph_cache_page_generation(const ta_GlyphCache *cache,
   uint32_t page);
 int ta_glyph_cache_page_info(const ta_GlyphCache *cache, uint32_t page,
   ta_GlyphPageInfo *out);
 /* Call after the painter has uploaded the dirty rectangle. */
 void ta_glyph_cache_page_clean(ta_GlyphCache *cache, uint32_t page);
+
+/* Generation validation. A stale quad or page reference fails validation after
+** the page slot has been recycled. Empty quads with TA_GLYPH_PAGE_NONE are
+** valid only when their width and height are zero. */
+int ta_glyph_cache_validate_quad(const ta_GlyphCache *cache,
+  const ta_GlyphQuad *quad);
+int ta_glyph_cache_validate_page(const ta_GlyphCache *cache, uint32_t page,
+  uint32_t generation);
+
+/* Explicit pinning for references that outlive the current frame, such as
+** in-flight glyph records. The generation must match the live page slot.
+** Pinned pages are skipped by eviction until every pin is released; unpinning
+** with a stale generation or page index is ignored. */
+int ta_glyph_cache_pin_page(ta_GlyphCache *cache, uint32_t page,
+  uint32_t generation);
+void ta_glyph_cache_unpin_page(ta_GlyphCache *cache, uint32_t page,
+  uint32_t generation);
 
 #endif
